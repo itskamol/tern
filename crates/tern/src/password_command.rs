@@ -276,6 +276,12 @@ pub struct Question {
 }
 
 impl Question {
+    /// Why the command is being asked about (login password, proxy, or fill).
+    #[must_use]
+    pub fn purpose(&self) -> Purpose {
+        self.purpose
+    }
+
     /// What the person reads; control characters in the command cannot reach the terminal.
     pub fn text(&self) -> String {
         let shown = self.command.replace(char::is_control, " ");

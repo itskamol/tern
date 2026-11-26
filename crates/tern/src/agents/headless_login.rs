@@ -1,24 +1,20 @@
-//! Strict headless **Login ladder** over isolated non-PTY [`tern_ssh::exec`] (ADR 0003).
+//! Strict headless **Login ladder** over isolated non-PTY [`tern_ssh::exec_stream`] (ADR 0003).
 //!
-//! Succeeds silently with an already-open vault (`Keeper::lookup`), already-approved
-//! `password_command` or `ProxyCommand`, `ssh-agent`, or unencrypted key files (including when
-//! the vault is locked or absent for vaultless Hosts). Fails closed with
-//! [`AgentErrorCode::UserActionRequired`] and a machine-readable [`UserActionReason`] on a
-//! locked vault (even when `vault_keychain` opt-in is enabled — never calling `Keeper::need_vault`),
-//! an unapproved command, an unknown host key, a password prompt, or a 2FA challenge.
+//! Adapter over [`LoginDriver`] that declines every human-interaction [`Step`] with a structured
+//! [`AgentErrorCode::UserActionRequired`] and [`UserActionReason`]. Succeeds silently with an
+//! already-open vault (`KeeperVault`), already-approved `password_command` or `ProxyCommand`,
+//! `ssh-agent`, or unencrypted key files. Never calls `Keeper::need_vault`.
 
 use std::time::Instant;
 
 use gpui::AsyncApp;
 use tern_ssh::{
     ConnectSpec, ExecCancel, ExecError, ExecStreamEvent, ExecStreamOptions, ExecStreamResult,
-    ExecTimeoutPhase, MemoryKey, Prompt,
+    ExecTimeoutPhase, Prompt,
 };
-use tern_vault::Key;
 
 use super::protocol::{AgentError, AgentErrorCode, TimeoutPhase, UserActionReason};
-use crate::keeper::Keeper;
-use crate::login_ladder::{Facts, InVault, Ladder, Next};
+use crate::login_ladder::{self, KeeperVault, LoginDriver, Note, Outcome, Step};
 use crate::password_command::{self as pc, Approvals, Auth, Purpose};
 use crate::platform::SshRuntime;
 
@@ -32,51 +28,60 @@ pub struct HeadlessExec {
     pub options: ExecStreamOptions,
 }
 
-fn prepare_headless_spec(
-    mut spec: ConnectSpec,
-    auth: &Auth,
-    approvals: &Approvals,
-    cx: &mut AsyncApp,
-) -> Result<ConnectSpec, AgentError> {
-    // 1. Refuse unapproved ProxyCommand before dialing anything.
-    if let Some(proxy_cmd) = &auth.proxy_command
-        && approvals.ask(Purpose::Proxy, proxy_cmd).is_some()
-    {
-        return Err(AgentError::user_action_required(
+/// Maps any human-interaction [`Step`] to a fail-closed [`AgentError`].
+fn decline_step(step: Step, pre_dial: bool) -> AgentError {
+    match step {
+        Step::ApproveCommand(q) => {
+            let msg = match q.purpose() {
+                Purpose::Proxy => {
+                    "proxy command requires approval in tern before agents can use this host"
+                }
+                Purpose::Login | Purpose::Fill => {
+                    "password command requires approval in tern before agents can use this host"
+                }
+            };
+            AgentError::user_action_required(UserActionReason::CommandApprovalRequired, msg)
+        }
+        Step::NeedVault | Step::AskVault { .. } => {
+            let msg = if pre_dial {
+                "unlock the tern vault to use this host's saved ssh key"
+            } else {
+                "unlock the tern vault to authenticate this host"
+            };
+            AgentError::user_action_required(UserActionReason::VaultLocked, msg)
+        }
+        Step::AskPrompt { prompt, .. } => match prompt {
+            Prompt::UnknownHostKey { host, port, .. } => AgentError::user_action_required(
+                UserActionReason::UnknownHostKey,
+                format!(
+                    "host key for {host}:{port} is not in known_hosts; connect interactively in tern first"
+                ),
+            ),
+            Prompt::Challenge { .. } => AgentError::user_action_required(
+                UserActionReason::InteractiveAuthRequired,
+                "host requires interactive 2fa challenge; agents cannot answer interactive prompts",
+            ),
+            Prompt::Password { .. } | Prompt::KeyPassphrase { .. } => {
+                AgentError::user_action_required(
+                    UserActionReason::InteractiveAuthRequired,
+                    "host requires interactive authentication; configure a key, vault entry, or approved password command in tern",
+                )
+            }
+        },
+        Step::ProxyRefused => AgentError::user_action_required(
             UserActionReason::CommandApprovalRequired,
             "proxy command requires approval in tern before agents can use this host",
-        ));
+        ),
+        Step::Done
+        | Step::Dial(_)
+        | Step::RunCommand(_)
+        | Step::AskNewVaultPassphrase { .. }
+        | Step::AdoptAndStore { .. }
+        | Step::StoreInVault { .. } => AgentError::new(
+            AgentErrorCode::SshError,
+            "unexpected login step in headless execution",
+        ),
     }
-
-    // 2. If the Saved connection names a vault SSH key, require an already-open vault.
-    //    NEVER call Keeper::need_vault so vault_keychain opt-in never touches Keychain.
-    if !auth.vault_keys.is_empty() {
-        let memory_keys = cx.update(|cx| -> Result<Vec<MemoryKey>, AgentError> {
-            if Keeper::locked(cx) {
-                return Err(AgentError::user_action_required(
-                    UserActionReason::VaultLocked,
-                    "unlock the tern vault to use this host's saved ssh key",
-                ));
-            }
-            let mut keys = Vec::with_capacity(auth.vault_keys.len());
-            for name in &auth.vault_keys {
-                let key = Key::SshKey { name: name.clone() };
-                if let Some(openssh) = Keeper::lookup(&key, cx) {
-                    keys.push(MemoryKey {
-                        name: name.clone(),
-                        openssh,
-                    });
-                }
-            }
-            Ok(keys)
-        })?;
-        spec.memory_keys.extend(memory_keys);
-    }
-
-    // 3. Enforce isolation defensively (ADR 0003).
-    spec.forward_agent = false;
-    spec.forwards.clear();
-    Ok(spec)
 }
 
 /// Runs an isolated SSH `exec_stream` headlessly, invoking `on_stdout` and `on_stderr` as each
@@ -113,24 +118,23 @@ where
         command,
         options,
     } = req;
-    let spec = prepare_headless_spec(spec, &auth, &approvals, cx)?;
+    let mut driver = LoginDriver::new(spec, auth, approvals);
 
-    let host = spec.host.clone();
-    let port = spec.port;
+    // Pre-dial through the driver using read-only KeeperVault (NEVER Keeper::need_vault).
+    let mut dial_spec = match cx.update(|cx| driver.pre_dial(&KeeperVault(cx))).step {
+        Step::Dial(spec) => spec,
+        other => return Err(decline_step(other, true)),
+    };
+    // Enforce isolation defensively (ADR 0003).
+    dial_spec.forward_agent = false;
+    dial_spec.forwards.clear();
+
     let deadline = options.effective_timeout().map(|t| Instant::now() + t);
     let rt = cx.update(|cx| SshRuntime::handle(cx));
 
-    let mut stream = tern_ssh::exec_stream(spec, command, options, &rt);
+    let mut stream = tern_ssh::exec_stream(dial_spec, command, options, &rt);
     on_dispatched(stream.cancel_handle());
 
-    let prompt_ctx = PromptContext {
-        host: &host,
-        port,
-        password_command: auth.password_command.as_deref(),
-        approvals: &approvals,
-        deadline,
-    };
-    let mut ladder = Ladder::default();
     let mut prompt_failure: Option<AgentError> = None;
 
     while let Some(event) = stream.next().await {
@@ -138,7 +142,8 @@ where
             ExecStreamEvent::Prompt(prompt) => {
                 // Keep only the latest prompt failure; if a later prompt succeeds (returns None),
                 // clear any earlier skipped-key failure so it cannot leak into later outcomes.
-                prompt_failure = handle_prompt(prompt, &mut ladder, &prompt_ctx, cx).await;
+                let outcome = cx.update(|cx| driver.on_prompt(prompt, &KeeperVault(cx)));
+                prompt_failure = drive_headless(&mut driver, outcome, deadline, cx).await;
             }
             ExecStreamEvent::Stdout(bytes) => on_stdout(bytes).await,
             ExecStreamEvent::Stderr(bytes) => on_stderr(bytes).await,
@@ -157,78 +162,26 @@ where
     ))
 }
 
-struct PromptContext<'a> {
-    host: &'a str,
-    port: u16,
-    password_command: Option<&'a str>,
-    approvals: &'a Approvals,
+async fn drive_headless(
+    driver: &mut LoginDriver,
+    mut outcome: Outcome,
     deadline: Option<Instant>,
-}
-
-async fn handle_prompt(
-    mut prompt: Prompt,
-    ladder: &mut Ladder,
-    ctx: &PromptContext<'_>,
     cx: &mut AsyncApp,
 ) -> Option<AgentError> {
-    match &prompt {
-        Prompt::UnknownHostKey {
-            host: key_host,
-            port: key_port,
-            ..
-        } => {
-            let msg = format!(
-                "host key for {key_host}:{key_port} is not in known_hosts; connect interactively in tern first"
-            );
-            drop(prompt);
-            return Some(AgentError::user_action_required(
-                UserActionReason::UnknownHostKey,
-                msg,
-            ));
-        }
-        Prompt::Challenge { .. } => {
-            drop(prompt);
-            return Some(AgentError::user_action_required(
-                UserActionReason::InteractiveAuthRequired,
-                "host requires interactive 2fa challenge; agents cannot answer interactive prompts",
-            ));
-        }
-        Prompt::Password { .. } | Prompt::KeyPassphrase { .. } => {}
-    }
-
     loop {
-        let facts = Facts {
-            host: ctx.host,
-            port: ctx.port,
-            command: ctx.password_command,
-            approval: ctx
-                .password_command
-                .and_then(|c| ctx.approvals.ask(Purpose::Login, c)),
-            vault_skipped: false,
-        };
-        let next = ladder.next(&prompt, facts, |key| {
-            // Read-only Keeper check: NEVER call Keeper::need_vault.
-            cx.update(|cx| match Keeper::lookup(key, cx) {
-                Some(secret) => InVault::Secret(secret),
-                None if Keeper::locked(cx) => InVault::Locked,
-                None => InVault::Nothing,
-            })
-        });
-
-        match next {
-            Next::ApproveCommand(_) => {
-                drop(prompt);
-                return Some(AgentError::user_action_required(
-                    UserActionReason::CommandApprovalRequired,
-                    "password command requires approval in tern before agents can use this host",
-                ));
+        for note in outcome.notes {
+            if let Note::CommandFailed(line) = note {
+                tracing::warn!(error = %line, "agent_password_command_failed");
             }
-            Next::RunCommand(cmd) => {
-                let cmd_timeout = match ctx.deadline {
+        }
+        match outcome.step {
+            Step::Done => return None,
+            Step::RunCommand(cmd) => {
+                let cmd_timeout = match deadline {
                     Some(deadline) => {
                         let remaining = deadline.saturating_duration_since(Instant::now());
                         if remaining.is_zero() {
-                            drop(prompt);
+                            driver.clear_pending();
                             return Some(AgentError::timed_out(
                                 TimeoutPhase::NotDispatched,
                                 "command timed out before password command ran",
@@ -238,45 +191,13 @@ async fn handle_prompt(
                     }
                     None => pc::TIMEOUT,
                 };
-                let res = cx
-                    .background_executor()
-                    .spawn(async move { pc::run(&cmd, cmd_timeout) })
-                    .await;
-                match res {
-                    Ok(secret) => {
-                        if let Some(other) = crate::login::answer(prompt, secret) {
-                            prompt = other;
-                            continue;
-                        }
-                        return None;
-                    }
-                    Err(failure) => {
-                        tracing::warn!(error = %failure.line(), "agent_password_command_failed");
-                        // Turn is spent; fall through the Login ladder (vault -> interactive).
-                        continue;
-                    }
-                }
+                let res =
+                    login_ladder::spawn_command(cmd, cmd_timeout, cx.background_executor()).await;
+                outcome = cx.update(|cx| driver.on_command_done(res, &KeeperVault(cx)));
             }
-            Next::FromVault(_, secret) => {
-                if let Some(other) = crate::login::answer(prompt, secret) {
-                    prompt = other;
-                    continue;
-                }
-                return None;
-            }
-            Next::OpenVault => {
-                drop(prompt);
-                return Some(AgentError::user_action_required(
-                    UserActionReason::VaultLocked,
-                    "unlock the tern vault to authenticate this host",
-                ));
-            }
-            Next::Ask { .. } => {
-                drop(prompt);
-                return Some(AgentError::user_action_required(
-                    UserActionReason::InteractiveAuthRequired,
-                    "host requires interactive authentication; configure a key, vault entry, or approved password command in tern",
-                ));
+            other => {
+                driver.clear_pending();
+                return Some(decline_step(other, false));
             }
         }
     }
@@ -331,10 +252,83 @@ fn map_exec_error(err: &ExecError) -> AgentError {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
+    use std::path::PathBuf;
     use std::time::Duration;
 
+    use tern_ssh::oneshot;
+
     use super::*;
+
+    #[test]
+    fn decline_step_maps_every_interactive_step_to_expected_user_action_reason() {
+        let approvals = Approvals::in_dir(None);
+
+        let proxy_q = approvals.ask(Purpose::Proxy, "ssh -W %h:%p jump").unwrap();
+        let err = decline_step(Step::ApproveCommand(proxy_q), true);
+        assert_eq!(err.error, AgentErrorCode::UserActionRequired);
+        assert_eq!(err.reason, Some(UserActionReason::CommandApprovalRequired));
+        assert!(err.message.contains("proxy command"));
+
+        let login_q = approvals.ask(Purpose::Login, "pass host").unwrap();
+        let err = decline_step(Step::ApproveCommand(login_q), false);
+        assert_eq!(err.reason, Some(UserActionReason::CommandApprovalRequired));
+        assert!(err.message.contains("password command"));
+
+        let err = decline_step(Step::NeedVault, true);
+        assert_eq!(err.reason, Some(UserActionReason::VaultLocked));
+        assert!(err.message.contains("saved ssh key"));
+
+        let err = decline_step(Step::NeedVault, false);
+        assert_eq!(err.reason, Some(UserActionReason::VaultLocked));
+
+        let (tx, _) = oneshot::channel();
+        let err = decline_step(
+            Step::AskPrompt {
+                prompt: Prompt::UnknownHostKey {
+                    host: "prod".into(),
+                    port: 2222,
+                    algorithm: "ssh-ed25519".into(),
+                    fingerprint_sha256: "SHA256:abc".into(),
+                    reply: tx,
+                },
+                refused: false,
+            },
+            false,
+        );
+        assert_eq!(err.reason, Some(UserActionReason::UnknownHostKey));
+        assert!(err.message.contains("prod:2222"));
+
+        let (tx, _) = oneshot::channel();
+        let err = decline_step(
+            Step::AskPrompt {
+                prompt: Prompt::Challenge {
+                    name: String::new(),
+                    instructions: String::new(),
+                    prompts: Vec::new(),
+                    reply: tx,
+                },
+                refused: false,
+            },
+            false,
+        );
+        assert_eq!(err.reason, Some(UserActionReason::InteractiveAuthRequired));
+        assert!(err.message.contains("2fa"));
+
+        let (tx, _) = oneshot::channel();
+        let err = decline_step(
+            Step::AskPrompt {
+                prompt: Prompt::KeyPassphrase {
+                    path: PathBuf::from("/k/id"),
+                    reply: tx,
+                },
+                refused: false,
+            },
+            false,
+        );
+        assert_eq!(err.reason, Some(UserActionReason::InteractiveAuthRequired));
+    }
 
     #[test]
     fn resolve_exec_error_never_lets_stale_prompt_failure_mask_non_auth_failures() {

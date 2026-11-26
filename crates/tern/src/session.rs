@@ -4,15 +4,15 @@
 use gpui::{App, AppContext, Context, Entity, Subscription, Task, WeakEntity, Window};
 use std::time::{Duration, Instant};
 
-use tern_ssh::{ConnectSpec, InputError, MemoryKey, SessionEvent, SessionHandle, TermSize};
+use tern_ssh::{ConnectSpec, InputError, SessionEvent, SessionHandle, TermSize};
 use tern_term::{ShellFolder, Terminal, TerminalEvent, TerminalView};
 
 use crate::indicator::Dot;
-use crate::keeper::Keeper;
 pub use crate::lifecycle::Status;
-use crate::lifecycle::{self, End, Key, Lifecycle, Next, Start};
+use crate::lifecycle::{self, End, Key, Lifecycle, Next};
 use crate::login::Login;
-use crate::password_command::{Approvals, Auth, Purpose, Question};
+use crate::login_ladder::{KeeperVault, LoginDriver};
+use crate::password_command::{Approvals, Auth};
 use crate::platform::SshRuntime;
 use crate::session_log::{self, SessionLog};
 use tern_term::TerminalTheme;
@@ -26,39 +26,18 @@ pub enum Launch {
     SshIdle(ConnectSpec),
 }
 
-/// Where the session connects, and the live connection once there is one.
+/// Where the session connects, its login driver, and the live connection once there is one.
 struct Link {
-    spec: ConnectSpec,
     handle: Option<SessionHandle>,
-    /// Names of vault keys offered at login. They are looked up each time the session dials,
-    /// so the spec never holds key material between connections.
-    vault_keys: Vec<String>,
-    /// Prints the login password; see `password_command`.
-    password_command: Option<String>,
-    /// Prints the password for `sudo` and other prompts after login (`session_fill`).
-    sudo_command: Option<String>,
-    /// A saved connection's ProxyCommand, asked about before it first runs on this Mac.
-    proxy_command: Option<String>,
-    /// Which of these commands may run without asking.
-    approvals: Approvals,
-}
-
-impl Link {
-    /// The question to ask before the saved ProxyCommand runs, when it was never approved.
-    fn proxy_question(&self) -> Option<Question> {
-        let command = self.proxy_command.as_deref()?;
-        self.approvals.ask(Purpose::Proxy, command)
-    }
+    driver: LoginDriver,
 }
 
 /// What one connection has asked and answered. A new connection starts from nothing, so a
-/// close resets it whole; what outlives a connection (`vault_skipped`) is kept on the session.
+/// close resets it whole; what outlives a connection (`vault_skipped`) stays on the driver.
 #[derive(Default)]
 struct Attempt {
     login: Option<Login>,
     flow: Option<vault::Flow>,
-    /// What this connection already tried, and the order of what is tried next.
-    ladder: crate::login_ladder::Ladder,
     /// The vault is being opened or written for tern's own question; its note ("Saved in the
     /// vault.") is still to come, so remote output keeps waiting too.
     vault_busy: bool,
@@ -73,11 +52,6 @@ pub struct Session {
     /// Smoothed round-trip time of the live connection; `None` until the first probe answers.
     latency: Option<Duration>,
     attempt: Attempt,
-    /// The vault passphrase is being asked for only so the connection can then dial.
-    connect_after_unlock: bool,
-    /// The person skipped opening the vault in this tab, so it is not asked again, also not
-    /// by an automatic reconnect (which would otherwise wait on the question).
-    vault_skipped: bool,
     /// How many times the remote has written: a password fill checked the screen at one
     /// count and types only if it is still the same (see `session_fill`).
     output_seq: u64,
@@ -152,13 +126,8 @@ impl Session {
             let idle = matches!(launch, Launch::SshIdle(_));
             let (Launch::Ssh(spec) | Launch::SshIdle(spec)) = launch;
             let link = Link {
-                spec,
                 handle: None,
-                vault_keys: auth.vault_keys,
-                password_command: auth.password_command,
-                sudo_command: auth.sudo_command,
-                proxy_command: auth.proxy_command,
-                approvals: Approvals::here(),
+                driver: LoginDriver::new(spec, auth, Approvals::here()),
             };
             let this = Self {
                 life: Lifecycle::new(idle),
@@ -166,8 +135,6 @@ impl Session {
                 latency: None,
                 ended_at: None,
                 attempt: Attempt::default(),
-                connect_after_unlock: false,
-                vault_skipped: false,
                 output_seq: 0,
                 filling: false,
                 fill_hinted: false,
@@ -206,18 +173,13 @@ impl Session {
 
     /// Starts the connection and the task that feeds its events back. Dropping the task stops
     /// the feed, so a reconnect never hears from the connection it replaced.
-    fn start(link: &mut Link, size: TermSize, cx: &mut Context<Self>) -> Task<()> {
-        tracing::info!(host = %link.spec.host, port = link.spec.port, "session_open");
-        let mut dial = link.spec.clone();
-        for name in &link.vault_keys {
-            let key = tern_vault::Key::SshKey { name: name.clone() };
-            if let Some(openssh) = Keeper::lookup(&key, cx) {
-                dial.memory_keys.push(MemoryKey {
-                    name: name.clone(),
-                    openssh,
-                });
-            }
-        }
+    fn start(
+        link: &mut Link,
+        dial: ConnectSpec,
+        size: TermSize,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        tracing::info!(host = %dial.host, port = dial.port, "session_open");
         let (handle, events) = tern_ssh::connect(dial, size, &SshRuntime::handle(cx));
         link.handle = Some(handle);
         cx.spawn(async move |this, cx| {
@@ -234,11 +196,11 @@ impl Session {
 
     /// The server this session dials.
     pub(super) fn host(&self) -> &str {
-        &self.link.spec.host
+        &self.link.driver.spec().host
     }
 
     pub(super) fn port(&self) -> u16 {
-        self.link.spec.port
+        self.link.driver.spec().port
     }
 
     /// Sends a copy of everything typed in this session to `mirrors`.
@@ -305,7 +267,7 @@ impl Session {
 
     /// What opens another session just like this one: the same server.
     pub fn launch_again(&self) -> Launch {
-        Launch::Ssh(self.link.spec.clone())
+        Launch::Ssh(self.link.driver.spec().clone())
     }
 
     /// The live connection, for features that open their own channel on it (SFTP).
@@ -339,14 +301,12 @@ impl Session {
         cx.notify();
     }
 
-    /// A tab opening and a reconnect both start here: the vault opens first when the
-    /// connection's keys are in it and it is locked, unless the person skipped it in this tab.
+    /// A tab opening and a reconnect both start here: [`LoginDriver::pre_dial`] approves any
+    /// saved ProxyCommand, opens the vault for vault keys if needed, and dials.
     fn begin(&mut self, cx: &mut Context<Self>) {
-        let vault_first = Self::keys_need_unlock(&self.link, cx) && !self.vault_skipped;
-        match self.life.start(vault_first) {
-            Start::UnlockFirst => self.ask_vault_before_dialling(cx),
-            Start::Dial => self.dial(cx),
-        }
+        self.life.start(false);
+        let outcome = self.link.driver.pre_dial(&KeeperVault(cx));
+        self.drive_login(outcome, cx);
     }
 
     /// Where the connection is.
@@ -360,20 +320,6 @@ impl Session {
         self.life.dot(self.attempt.login.is_some())
     }
 
-    /// Starts the connection now.
-    /// Starts the connection now, or first asks to run a saved ProxyCommand not yet approved.
-    fn dial(&mut self, cx: &mut Context<Self>) {
-        if let Some(question) = self.link.proxy_question() {
-            return self.ask_approval(question, vault::Then::Proxy, cx);
-        }
-        self._session_events = Self::start(&mut self.link, self.size, cx);
-    }
-
-    /// The connection names vault keys, and the vault is locked.
-    fn keys_need_unlock(link: &Link, cx: &App) -> bool {
-        !link.vault_keys.is_empty() && Keeper::locked(cx)
-    }
-
     /// The folder the remote shell last said it is in, when it reports one (OSC 7). Its host
     /// may not be this session's: a nested `ssh` reports its own.
     pub fn shell_folder(&self) -> Option<&ShellFolder> {
@@ -382,7 +328,7 @@ impl Session {
 
     /// `user@host:port` for the status line.
     pub fn label(&self) -> String {
-        let spec = &self.link.spec;
+        let spec = self.link.driver.spec();
         crate::statusline::host_label(&spec.user, &spec.host, spec.port)
     }
 
@@ -420,7 +366,9 @@ impl Session {
                 self.connected_at = Some(std::time::Instant::now());
                 self.ended_at = None;
                 self.start_spec_forwards(cx);
-                self.offer_save(cx);
+                if self.link.driver.on_connected() {
+                    self.offer_save(cx);
+                }
                 cx.notify();
             }
             SessionEvent::Closed {
@@ -431,6 +379,7 @@ impl Session {
                 self.forget_forwards();
                 self.ended_at = Some(std::time::Instant::now());
                 self.attempt = Attempt::default();
+                self.link.driver.abort_pending();
                 let held = self.held.take();
                 self.show(&held, cx);
                 let end = match self.life.closed(&reason, Instant::now()) {
@@ -447,7 +396,7 @@ impl Session {
                     // step to the user, because a changed key is also what an attack looks like.
                     End::HostKeyChanged { hop } => format!(
                         "If the server was reinstalled, remove its old key and reconnect:\r\n  {}",
-                        forget_key_command(&self.link.spec, hop.as_ref())
+                        forget_key_command(self.link.driver.spec(), hop.as_ref())
                     ),
                     End::Ended => "Press Enter to reconnect".into(),
                 };

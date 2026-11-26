@@ -1,23 +1,19 @@
-//! A host panel's own connection, with the login questions a session asks in its terminal, asked
-//! in the panel instead: a saved ProxyCommand and password command not yet approved on this Mac,
-//! the host key, the password or key passphrase, the vault passphrase when the vault is locked
-//! (or a new one, when the offer to save a typed password finds no vault). The answers are the same as a
-//! session's (see `session_vault.rs`); only where they are shown differs. A changed host key is
-//! a hard stop here too: the connection ends with the reason and nothing offers to go on.
+//! A host panel's own connection, driving the shared [`LoginDriver`] and showing its questions
+//! inside the panel card instead of a terminal. A changed host key is a hard stop here too: the
+//! connection ends with the reason and nothing offers to go on.
 
 use std::collections::VecDeque;
 
 use gpui::{AppContext, Context, Entity, EventEmitter, Task};
 use tern_ssh::oneshot::Sender;
 use tern_ssh::{
-    ChallengePrompt, ConnectSpec, Disconnect, ExposeSecret, MemoryKey, Prompt, SecretString,
-    SessionEvent, SessionHandle,
+    ChallengePrompt, ConnectSpec, Disconnect, Prompt, SecretString, SessionEvent, SessionHandle,
 };
 use tern_vault::{Key, Vault};
 
-use crate::keeper::{Ask as VaultAsk, Keeper, Tried, Typed};
-use crate::login_ladder::{Facts, InVault, Ladder, Next};
-use crate::password_command::{self as pc, Approvals, Auth, Purpose};
+use crate::keeper::{Ask as VaultAsk, Keeper, Opening, Pending, Typed};
+use crate::login_ladder::{self, KeeperVault, LoginDriver, Note, Outcome, Step as DriverStep};
+use crate::password_command::{self as pc, Approvals, Auth};
 use crate::platform::SshRuntime;
 use crate::text_input::{InputColors, TextInput};
 
@@ -44,32 +40,18 @@ pub struct Question {
 
 enum Kind {
     HostKey(Option<Sender<bool>>),
-    Secret(Option<Sender<Option<SecretString>>>, Option<Key>),
+    Secret(Option<Sender<Option<SecretString>>>),
     Challenge {
         pending: VecDeque<ChallengePrompt>,
         answers: Vec<SecretString>,
         reply: Option<Sender<Option<Vec<SecretString>>>>,
     },
-    /// The vault passphrase or PIN, for what waits on it.
-    Vault(VaultAsk, Then),
-    /// Run this command here? The answer goes on with what waited for it.
-    Approve(Option<pc::Question>, Option<Then>),
-    /// A first vault's passphrase, then again, to keep a typed password.
-    NewVault(Key, SecretString, Option<SecretString>),
-}
-
-/// What waits for the vault to open.
-enum Then {
-    /// The connection, which names vault keys.
-    Dial,
-    /// A server question the vault may answer.
-    Prompt(Prompt),
-    /// A typed password to save.
-    Save(Key, SecretString),
-    /// The saved ProxyCommand, before dialling.
-    Proxy,
-    /// A password question the password command may answer.
-    Login(Prompt),
+    /// The vault passphrase or PIN, handled by [`LoginDriver`].
+    Vault(VaultAsk),
+    /// Run this command here? Handled by [`LoginDriver`].
+    Approve,
+    /// A first vault's passphrase, then again, handled by [`LoginDriver`].
+    NewVault,
 }
 
 /// What a panel hears from its login.
@@ -81,20 +63,12 @@ pub enum LoginEvent {
 }
 
 pub struct PanelLogin {
-    spec: ConnectSpec,
-    vault_keys: Vec<String>,
-    proxy_command: Option<String>,
-    password_command: Option<String>,
-    approvals: Approvals,
+    driver: LoginDriver,
     /// The connection is up, so a question asked now returns to [`Step::Connected`].
     up: bool,
     colors: InputColors,
     step: Step,
     handle: Option<SessionHandle>,
-    ladder: Ladder,
-    /// The offer to save it, once connected.
-    offer: Option<(Key, SecretString)>,
-    skipped_vault: bool,
     note: Option<String>,
     _events: Task<()>,
 }
@@ -122,18 +96,11 @@ impl PanelLogin {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self {
-            spec,
-            vault_keys: auth.vault_keys,
-            proxy_command: auth.proxy_command,
-            password_command: auth.password_command,
-            approvals,
+            driver: LoginDriver::new(spec, auth, approvals),
             up: false,
             colors,
             step: Step::Connecting,
             handle: None,
-            ladder: Ladder::default(),
-            offer: None,
-            skipped_vault: false,
             note: None,
             _events: Task::ready(()),
         };
@@ -150,7 +117,7 @@ impl PanelLogin {
         self.handle.clone()
     }
 
-    /// What the vault did, for the line under the panel ("Wrong vault passphrase.").
+    /// What the vault or command did, for the line under the panel ("Wrong vault passphrase.").
     pub fn note(&self) -> Option<&str> {
         self.note.as_deref()
     }
@@ -164,31 +131,15 @@ impl PanelLogin {
 
     /// The offer to save a typed password, once connected and while it stands.
     pub fn save_offer(&self) -> Option<String> {
-        self.offer
-            .as_ref()
-            .map(|(key, _)| crate::login::describe(key))
+        self.driver.save_offer_description()
     }
 
     fn begin(&mut self, cx: &mut Context<Self>) {
         self.step = Step::Connecting;
         self.up = false;
-        self.ladder.reset();
-        self.offer = None;
         self.note = None;
-        if let Some(command) = self.proxy_command.clone()
-            && let Some(question) = self.approvals.ask(Purpose::Proxy, &command)
-        {
-            return self.ask_approval(question, Then::Proxy, cx);
-        }
-        self.unlock_and_dial(cx);
-    }
-
-    fn unlock_and_dial(&mut self, cx: &mut Context<Self>) {
-        if !self.vault_keys.is_empty() && Keeper::locked(cx) && !self.skipped_vault {
-            // The connection names vault keys and the vault is shut: open it first.
-            return self.need_vault(Then::Dial, cx);
-        }
-        self.dial(cx);
+        let outcome = self.driver.pre_dial(&KeeperVault(cx));
+        self.drive(outcome, cx);
     }
 
     /// What shows when nothing is being asked: connecting, or the connection up.
@@ -200,83 +151,133 @@ impl PanelLogin {
         }
     }
 
-    fn ask_approval(&mut self, question: pc::Question, then: Then, cx: &mut Context<Self>) {
-        let text = question.text();
-        let line = text.trim().trim_end_matches("(yes/no)").trim_end();
-        self.step = Step::Asking(Question {
-            lines: vec![line.to_owned()],
-            input: None,
-            yes_no: true,
-            skippable: false,
-            kind: Kind::Approve(Some(question), Some(then)),
-        });
-        cx.notify();
-    }
-
-    /// A no goes on as each use needs: the password question falls to the vault and the person,
-    /// a proxy leaves the panel failed.
-    fn approval_answered(
-        &mut self,
-        question: pc::Question,
-        then: Then,
-        yes: bool,
-        cx: &mut Context<Self>,
-    ) {
-        match (then, self.approvals.answer(question, yes)) {
-            (Then::Proxy, Some(_)) => self.unlock_and_dial(cx),
-            (Then::Proxy, None) => {
+    fn drive(&mut self, outcome: Outcome, cx: &mut Context<Self>) {
+        for note in outcome.notes {
+            self.note = Some(match note {
+                Note::FromVault(key) => format!("{}.", crate::login::from_vault(&key)),
+                Note::FromCommand => format!("{}.", crate::login::FROM_COMMAND),
+                Note::CommandFailed(line) | Note::Text(line) => line,
+            });
+        }
+        match outcome.step {
+            DriverStep::Done => {}
+            DriverStep::Dial(dial) => self.dial(dial, cx),
+            DriverStep::ApproveCommand(question) => {
+                let text = question.text();
+                let line = text.trim().trim_end_matches("(yes/no)").trim_end();
+                self.step = Step::Asking(Question {
+                    lines: vec![line.to_owned()],
+                    input: None,
+                    yes_no: true,
+                    skippable: false,
+                    kind: Kind::Approve,
+                });
+            }
+            DriverStep::RunCommand(command) => self.run_command(command, cx),
+            DriverStep::NeedVault => self.need_vault(cx),
+            DriverStep::AskVault { ask, skippable } => self.ask_vault(ask, skippable, cx),
+            DriverStep::AskPrompt { prompt, refused } => self.put_question(prompt, refused, cx),
+            DriverStep::ProxyRefused => {
                 self.step = Step::Failed(
                     "Not connected: the proxy command was not run. Retry asks again.".into(),
                 );
             }
-            (Then::Login(prompt), Some(command)) => self.run_command(command, prompt, cx),
-            (Then::Login(prompt), None) => {
-                self.on_prompt(prompt, cx);
+            DriverStep::AskNewVaultPassphrase { repeat } => {
+                let line = if repeat {
+                    "Repeat vault passphrase"
+                } else {
+                    "New vault passphrase"
+                };
+                self.step = Step::Asking(Question {
+                    lines: vec![line.to_owned()],
+                    input: Some(self.field(true, cx)),
+                    yes_no: false,
+                    skippable: false,
+                    kind: Kind::NewVault,
+                });
             }
-            _ => {}
+            DriverStep::AdoptAndStore {
+                passphrase,
+                key,
+                secret,
+            } => {
+                Keeper::adopt(Vault::new(passphrase), cx);
+                self.store(key, secret, cx);
+            }
+            DriverStep::StoreInVault { key, secret } => self.store(key, secret, cx),
         }
         cx.notify();
     }
 
-    fn run_command(&mut self, command: String, prompt: Prompt, cx: &mut Context<Self>) {
+    fn run_command(&mut self, command: String, cx: &mut Context<Self>) {
         self.step = self.between();
         self.note = None;
-        let work = cx.background_spawn(async move { pc::run(&command, pc::TIMEOUT) });
+        let work = login_ladder::spawn_command(command, pc::TIMEOUT, cx.background_executor());
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |s, cx| {
-                match result {
-                    Ok(secret) => {
-                        // Answered straight to the server, never through `typed`, so it is not
-                        // offered for saving in the vault.
-                        s.note = Some(format!("{}.", crate::login::FROM_COMMAND));
-                        if let Some(other) = crate::login::answer(prompt, secret) {
-                            s.on_prompt(other, cx);
-                        }
-                    }
-                    Err(failure) => {
-                        s.note = Some(failure.line());
-                        s.on_prompt(prompt, cx);
-                    }
-                }
+                let outcome = s.driver.on_command_done(result, &KeeperVault(cx));
+                s.drive(outcome, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn need_vault(&mut self, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let need = Keeper::need_vault(cx, (), move |opening, (), cx| {
+            let _ = this.update(cx, |s, cx| s.vault_resolved(opening, cx));
+        });
+        match need {
+            Pending::Waiting => {
+                self.step = self.between();
+                self.note = Some("Asking the Keychain…".into());
+            }
+            Pending::Now(opening, ()) => self.vault_resolved(opening, cx),
+        }
+    }
+
+    fn vault_resolved(&mut self, opening: Opening, cx: &mut Context<Self>) {
+        self.note = None;
+        let outcome = self.driver.on_vault_opening(opening, &KeeperVault(cx));
+        self.drive(outcome, cx);
+    }
+
+    fn ask_vault(&mut self, ask: VaultAsk, skippable: bool, cx: &mut Context<Self>) {
+        let (title, skippable) = match (ask, skippable) {
+            (VaultAsk::Pin, _) => ("Vault PIN (Enter to use the passphrase)", true),
+            (VaultAsk::Passphrase, false) => ("Vault passphrase", false),
+            (VaultAsk::Passphrase, true) => ("Vault passphrase (Enter to skip)", true),
+        };
+        self.step = Step::Asking(Question {
+            lines: vec![title.to_owned()],
+            input: Some(self.field(true, cx)),
+            yes_no: false,
+            skippable,
+            kind: Kind::Vault(ask),
+        });
+    }
+
+    fn store(&mut self, key: Key, secret: SecretString, cx: &mut Context<Self>) {
+        let Some(task) = Keeper::store(key, secret, cx) else {
+            self.note = Some("Not saved: the vault is locked.".into());
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                s.note = Some(match result {
+                    Ok(()) => "Saved in the vault.".to_owned(),
+                    Err(e) => format!("Could not save the vault: {e}"),
+                });
                 cx.notify();
             });
         })
         .detach();
     }
 
-    fn dial(&mut self, cx: &mut Context<Self>) {
-        tracing::info!(host = %self.spec.host, port = self.spec.port, "panel_connect");
-        let mut dial = self.spec.clone();
-        for name in &self.vault_keys {
-            let key = Key::SshKey { name: name.clone() };
-            if let Some(openssh) = Keeper::lookup(&key, cx) {
-                dial.memory_keys.push(MemoryKey {
-                    name: name.clone(),
-                    openssh,
-                });
-            }
-        }
+    fn dial(&mut self, dial: ConnectSpec, cx: &mut Context<Self>) {
+        tracing::info!(host = %dial.host, port = dial.port, "panel_connect");
         let rt = SshRuntime::handle(cx);
         // No shell and no agent forwarding: the panel only needs the connection.
         let (handle, events) = tern_ssh::connect_files(dial, &rt);
@@ -307,11 +308,14 @@ impl PanelLogin {
     fn on_event(&mut self, event: SessionEvent, cx: &mut Context<Self>) {
         match event {
             SessionEvent::Data(_) | SessionEvent::Latency(_) => {}
-            SessionEvent::Prompt(prompt) => self.on_prompt(prompt, cx),
+            SessionEvent::Prompt(prompt) => {
+                let outcome = self.driver.on_prompt(prompt, &KeeperVault(cx));
+                self.drive(outcome, cx);
+            }
             SessionEvent::Connected => {
                 self.step = Step::Connected;
                 self.up = true;
-                self.offer = self.ladder.take_typed();
+                self.driver.on_connected();
                 cx.emit(LoginEvent::Connected);
                 cx.notify();
             }
@@ -320,8 +324,9 @@ impl PanelLogin {
                 exit_status,
                 reason,
             } => {
-                let why = closed_reason(error, exit_status, &reason, &self.spec);
+                let why = closed_reason(error, exit_status, &reason, self.driver.spec());
                 self.handle = None;
+                self.driver.abort_pending();
                 let was_up = std::mem::replace(&mut self.up, false);
                 if was_up {
                     self.step = Step::Failed(why.clone());
@@ -334,37 +339,6 @@ impl PanelLogin {
         }
     }
 
-    fn on_prompt(&mut self, prompt: Prompt, cx: &mut Context<Self>) {
-        let command = self.password_command.as_deref();
-        let facts = Facts {
-            host: &self.spec.host,
-            port: self.spec.port,
-            command,
-            approval: command.and_then(|c| self.approvals.ask(Purpose::Login, c)),
-            vault_skipped: self.skipped_vault,
-        };
-        let next = self
-            .ladder
-            .next(&prompt, facts, |key| match Keeper::lookup(key, cx) {
-                Some(secret) => InVault::Secret(secret),
-                None if Keeper::locked(cx) => InVault::Locked,
-                None => InVault::Nothing,
-            });
-        match next {
-            Next::ApproveCommand(question) => self.ask_approval(question, Then::Login(prompt), cx),
-            Next::RunCommand(command) => self.run_command(command, prompt, cx),
-            Next::FromVault(key, secret) => {
-                self.note = Some(format!("{}.", crate::login::from_vault(&key)));
-                cx.notify();
-                if let Some(other) = crate::login::answer(prompt, secret) {
-                    self.ask_user(other, cx);
-                }
-            }
-            Next::OpenVault => self.need_vault(Then::Prompt(prompt), cx),
-            Next::Ask { refused } => self.put_question(prompt, refused, cx),
-        }
-    }
-
     fn field(&self, masked: bool, cx: &mut Context<Self>) -> Entity<TextInput> {
         let colors = self.colors;
         let input = cx.new(|cx| TextInput::new("", masked, colors, cx));
@@ -372,14 +346,7 @@ impl PanelLogin {
         input
     }
 
-    /// The server's question, put to the person without going down the ladder again.
-    fn ask_user(&mut self, prompt: Prompt, cx: &mut Context<Self>) {
-        let refused = self.ladder.ask(&prompt, &self.spec.host, self.spec.port);
-        self.put_question(prompt, refused, cx);
-    }
-
     fn put_question(&mut self, prompt: Prompt, refused: bool, cx: &mut Context<Self>) {
-        let key = crate::login::key_for(&prompt, &self.spec.host, self.spec.port);
         let mut lines = Vec::new();
         if refused {
             lines.push("Permission denied, please try again.".to_owned());
@@ -387,11 +354,11 @@ impl PanelLogin {
         let question = match prompt {
             Prompt::Password { user, host, reply } => {
                 lines.push(format!("{user}@{host}'s password"));
-                self.secret_question(lines, reply, key, cx)
+                self.secret_question(lines, reply, cx)
             }
             Prompt::KeyPassphrase { path, reply } => {
                 lines.push(format!("Passphrase for key '{}'", path.display()));
-                self.secret_question(lines, reply, key, cx)
+                self.secret_question(lines, reply, cx)
             }
             Prompt::UnknownHostKey {
                 host,
@@ -438,14 +405,12 @@ impl PanelLogin {
             }
         };
         self.step = Step::Asking(question);
-        cx.notify();
     }
 
     fn secret_question(
         &self,
         lines: Vec<String>,
         reply: Sender<Option<SecretString>>,
-        key: Option<Key>,
         cx: &mut Context<Self>,
     ) -> Question {
         Question {
@@ -453,7 +418,7 @@ impl PanelLogin {
             input: Some(self.field(true, cx)),
             yes_no: false,
             skippable: false,
-            kind: Kind::Secret(Some(reply), key),
+            kind: Kind::Secret(Some(reply)),
         }
     }
 
@@ -469,16 +434,15 @@ impl PanelLogin {
             .unwrap_or_default();
         let skippable = question.skippable;
         match &mut question.kind {
-            Kind::Secret(reply, key) => {
+            Kind::Secret(reply) => {
                 let secret = SecretString::from(typed);
-                if let (Some(key), false) = (key.take(), secret.expose_secret().is_empty()) {
-                    self.ladder.record_typed(key, secret.clone());
-                }
+                self.driver.on_prompt_answered(Some(secret.clone()));
                 let reply = reply.take();
                 self.step = Step::Connecting;
                 if let Some(reply) = reply {
                     let _ = reply.send(Some(secret));
                 }
+                cx.notify();
             }
             Kind::Challenge {
                 pending,
@@ -499,53 +463,21 @@ impl PanelLogin {
                         let _ = reply.send(Some(all));
                     }
                 }
+                cx.notify();
             }
-            Kind::NewVault(..) => {
-                let up = self.between();
-                let Step::Asking(Question {
-                    input,
-                    kind: Kind::NewVault(key, secret, first),
-                    ..
-                }) = std::mem::replace(&mut self.step, up)
-                else {
-                    return;
-                };
-                if typed.is_empty() {
-                    self.note = Some("Not saved.".into());
-                    return cx.notify();
-                }
-                let typed = SecretString::from(typed);
-                match first {
-                    None => {
-                        if let Some(input) = &input {
-                            input.update(cx, |i, cx| i.set_text("", cx));
-                        }
-                        self.step = Step::Asking(Question {
-                            lines: vec!["Repeat vault passphrase".to_owned()],
-                            input,
-                            yes_no: false,
-                            skippable: false,
-                            kind: Kind::NewVault(key, secret, Some(typed)),
-                        });
-                    }
-                    Some(first) if first.expose_secret() == typed.expose_secret() => {
-                        Keeper::adopt(Vault::new(first), cx);
-                        self.store(key, secret, cx);
-                    }
-                    Some(_) => self.note = Some("Passphrases differ; not saved.".into()),
-                }
+            Kind::NewVault => {
+                self.step = self.between();
+                let outcome = self
+                    .driver
+                    .on_new_vault_passphrase(Some(SecretString::from(typed)));
+                self.drive(outcome, cx);
             }
-            Kind::Vault(..) => {
-                let up = self.between();
-                let Step::Asking(Question {
-                    kind: Kind::Vault(ask, then),
-                    ..
-                }) = std::mem::replace(&mut self.step, up)
-                else {
-                    return;
-                };
+            Kind::Vault(ask) => {
+                let ask = *ask;
+                self.step = self.between();
                 if typed.is_empty() && skippable {
-                    return self.vault_skipped(ask, then, cx);
+                    let outcome = self.driver.on_vault_skipped(ask, &KeeperVault(cx));
+                    return self.drive(outcome, cx);
                 }
                 let typed = match ask {
                     VaultAsk::Pin => Typed::Pin(typed),
@@ -555,38 +487,17 @@ impl PanelLogin {
                 let work = Keeper::try_unlock(typed, cx);
                 cx.spawn(async move |this, cx| {
                     let tried = work.await;
-                    let _ = this.update(cx, |s, cx| s.unlocked(tried, then, cx));
+                    let _ = this.update(cx, |s, cx| {
+                        s.note = None;
+                        let outcome = s.driver.on_vault_tried(tried, &KeeperVault(cx));
+                        s.drive(outcome, cx);
+                    });
                 })
                 .detach();
+                cx.notify();
             }
-            Kind::HostKey(_) | Kind::Approve(..) => {}
+            Kind::HostKey(_) | Kind::Approve => {}
         }
-        cx.notify();
-    }
-
-    fn unlocked(&mut self, tried: Tried, then: Then, cx: &mut Context<Self>) {
-        self.note = None;
-        match tried {
-            Tried::Opened => self.resume(then, true, cx),
-            Tried::Again { ask, message } => {
-                self.note = Some(message);
-                self.ask_vault(ask, then, cx);
-            }
-            Tried::Failed(message) => {
-                self.note = Some(message);
-                self.resume(then, false, cx);
-            }
-        }
-        cx.notify();
-    }
-
-    /// The person gave up opening the vault: back to asking the server's own question.
-    fn vault_skipped(&mut self, ask: VaultAsk, then: Then, cx: &mut Context<Self>) {
-        if ask == VaultAsk::Pin {
-            return self.ask_vault(VaultAsk::Passphrase, then, cx);
-        }
-        self.skipped_vault = true;
-        self.resume(then, false, cx);
     }
 
     /// Yes or No to the host key, or to running a command.
@@ -603,11 +514,10 @@ impl PanelLogin {
                 }
                 cx.notify();
             }
-            Kind::Approve(asked, then) => {
-                if let (Some(asked), Some(then)) = (asked.take(), then.take()) {
-                    self.step = self.between();
-                    self.approval_answered(asked, then, yes, cx);
-                }
+            Kind::Approve => {
+                self.step = self.between();
+                let outcome = self.driver.on_approval(yes, &KeeperVault(cx));
+                self.drive(outcome, cx);
             }
             _ => {}
         }
@@ -615,33 +525,46 @@ impl PanelLogin {
 
     /// Escape or Cancel: refuses whatever is asked, which ends the connection.
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        let up = self.between();
         match std::mem::replace(&mut self.step, Step::Connecting) {
             Step::Asking(Question { kind, .. }) => match kind {
                 Kind::HostKey(Some(reply)) => {
                     let _ = reply.send(false);
+                    cx.notify();
                 }
-                Kind::Secret(Some(reply), _) => {
+                Kind::Secret(Some(reply)) => {
+                    self.driver.on_prompt_answered(None);
                     let _ = reply.send(None);
+                    cx.notify();
                 }
                 Kind::Challenge {
                     reply: Some(reply), ..
                 } => {
                     let _ = reply.send(None);
+                    cx.notify();
                 }
-                Kind::Vault(ask, then) => return self.vault_skipped(ask, then, cx),
-                Kind::Approve(Some(asked), Some(then)) => {
-                    self.step = self.between();
-                    return self.approval_answered(asked, then, false, cx);
+                Kind::Vault(ask) => {
+                    self.step = up;
+                    let outcome = self.driver.on_vault_skipped(ask, &KeeperVault(cx));
+                    self.drive(outcome, cx);
                 }
-                Kind::NewVault(..) => {
-                    self.step = self.between();
-                    self.note = Some("Not saved.".into());
+                Kind::Approve => {
+                    self.step = up;
+                    let outcome = self.driver.on_approval(false, &KeeperVault(cx));
+                    self.drive(outcome, cx);
                 }
-                _ => {}
+                Kind::NewVault => {
+                    self.step = up;
+                    let outcome = self.driver.on_new_vault_passphrase(None);
+                    self.drive(outcome, cx);
+                }
+                _ => cx.notify(),
             },
-            other => self.step = other,
+            other => {
+                self.step = other;
+                cx.notify();
+            }
         }
-        cx.notify();
     }
 
     /// Start over after a failure.
@@ -649,37 +572,15 @@ impl PanelLogin {
         if matches!(self.step, Step::Failed(_)) {
             self.handle = None;
             self.begin(cx);
-            cx.notify();
         }
     }
 
     /// "Save it" or "Not now" to the offer.
     pub fn answer_offer(&mut self, save: bool, cx: &mut Context<Self>) {
-        let Some((key, secret)) = self.offer.take() else {
-            return;
-        };
-        if !save {
-            return cx.notify();
-        }
-        if !Keeper::exists(cx) {
-            self.step = Step::Asking(Question {
-                lines: vec!["New vault passphrase".to_owned()],
-                input: Some(self.field(true, cx)),
-                yes_no: false,
-                skippable: false,
-                kind: Kind::NewVault(key, secret, None),
-            });
-        } else if Keeper::locked(cx) {
-            self.need_vault(Then::Save(key, secret), cx);
-        } else {
-            self.store(key, secret, cx);
-        }
-        cx.notify();
+        let outcome = self.driver.answer_save_offer(save, &KeeperVault(cx));
+        self.drive(outcome, cx);
     }
 }
-
-#[path = "panel_login_vault.rs"]
-mod vault;
 
 /// Why a login ended, in the panel's words. A changed host key says how to forget the old
 /// one and leaves that to the person.

@@ -7,15 +7,15 @@
 //! more can be added or stopped while it is open. What was added stays in the spec, so an
 //! automatic reconnect brings it back; what was stopped is dropped from it.
 
-use gpui::{App, AppContext, Context, EventEmitter};
+use gpui::{App, Context, EventEmitter};
 use tern_ssh::{ExposeSecret, Forward, ForwardInfo, SecretString};
 use tern_vault::Key;
 
 use super::Session;
 use super::Status;
-use super::vault::{After, Then};
 use crate::clipboard::{Answer, Store};
 use crate::keeper::Keeper;
+use crate::login_ladder;
 use crate::password_command::{self as pc, Purpose};
 use gpui::ClipboardItem;
 
@@ -88,16 +88,17 @@ impl Session {
         let key = self.password_key();
         // An open vault is looked in; a locked one may hold it, so say yes and ask later.
         let vault = Keeper::lookup(&key, cx).is_some() || Keeper::locked(cx);
+        let auth = self.link.driver.auth();
         source(
-            self.link.sudo_command.as_deref(),
-            self.link.password_command.as_deref(),
+            auth.sudo_command.as_deref(),
+            auth.password_command.as_deref(),
             vault,
         )
     }
 
     fn password_key(&self) -> Key {
         Key::Password {
-            user: self.link.spec.user.clone(),
+            user: self.link.driver.spec().user.clone(),
             host: self.host().to_owned(),
             port: self.port(),
         }
@@ -159,22 +160,16 @@ impl Session {
             )),
             Source::Vault => match Keeper::lookup(&self.password_key(), cx) {
                 Some(secret) => self.type_password(&secret, seq, cx),
-                None if Keeper::locked(cx) => {
-                    let after = After {
-                        fill: Some(seq),
-                        ..After::default()
-                    };
-                    self.ask_unlock(after, cx);
-                }
+                None if Keeper::locked(cx) => self.ask_unlock_for_fill(seq, cx),
                 None => cx.emit(SessionNote::Problem(format!(
                     "No saved password for {} in the vault",
                     self.label()
                 ))),
             },
             Source::Sudo(command) | Source::Password(command) => {
-                match self.link.approvals.ask(Purpose::Fill, &command) {
+                match self.link.driver.approvals_mut().ask(Purpose::Fill, &command) {
                     None => self.run_fill_command(command, seq, cx),
-                    Some(question) => self.ask_approval(question, Then::Fill(seq), cx),
+                    Some(question) => self.ask_fill_approval(question, seq, cx),
                 }
             }
         }
@@ -182,7 +177,7 @@ impl Session {
 
     pub(super) fn run_fill_command(&mut self, command: String, seq: u64, cx: &mut Context<Self>) {
         self.filling = true;
-        let work = cx.background_spawn(async move { pc::run(&command, pc::TIMEOUT) });
+        let work = login_ladder::spawn_command(command, pc::TIMEOUT, cx.background_executor());
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |s, cx| {
@@ -292,15 +287,15 @@ impl Session {
 
     /// Starts every forward the connection lists. Called once the shell is up.
     pub(super) fn start_spec_forwards(&mut self, cx: &mut Context<Self>) {
-        for forward in self.link.spec.forwards.clone() {
+        for forward in self.link.driver.spec().forwards.clone() {
             self.run_forward(forward, false, cx);
         }
     }
 
     /// Adds a forward to the live connection (and to its reconnects).
     pub fn add_forward(&mut self, forward: Forward, cx: &mut Context<Self>) {
-        if !self.link.spec.forwards.contains(&forward) {
-            self.link.spec.forwards.push(forward.clone());
+        if !self.link.driver.spec().forwards.contains(&forward) {
+            self.link.driver.spec_mut().forwards.push(forward.clone());
         }
         self.run_forward(forward, true, cx);
     }
@@ -317,7 +312,7 @@ impl Session {
                     Err(e) => {
                         tracing::warn!(forward = %forward, error = %e, "forward_failed");
                         if added {
-                            s.link.spec.forwards.retain(|f| *f != forward);
+                            s.link.driver.spec_mut().forwards.retain(|f| *f != forward);
                         }
                         cx.emit(SessionNote::ForwardFailed {
                             forward: forward.to_string(),
@@ -339,7 +334,7 @@ impl Session {
         let handle = self.forward_handles.remove(at);
         handle.stop();
         let gone = handle.info().forward.clone();
-        self.link.spec.forwards.retain(|f| *f != gone);
+        self.link.driver.spec_mut().forwards.retain(|f| *f != gone);
         cx.notify();
     }
 

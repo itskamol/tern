@@ -95,7 +95,8 @@ fn scene_with(auth: LinkAuth) -> Scene {
     let approved = dir.path().join("approved");
     app.update(|cx| {
         session.update(cx, |s, _| {
-            s.link.approvals = crate::password_command::Approvals::in_dir(Some(approved));
+            *s.link.driver.approvals_mut() =
+                crate::password_command::Approvals::in_dir(Some(approved));
         })
     });
     Scene {
