@@ -7,8 +7,8 @@
 
 use gpui::{AppContext, Context, Entity, Focusable, Subscription, Window, actions};
 
-use super::Shell;
-use crate::connections::{self, Connection};
+use super::{Content, Shell};
+use crate::connections;
 use crate::picker;
 use crate::sidebar;
 use crate::text_input::TextInput;
@@ -24,7 +24,6 @@ pub(super) struct HostList {
     pub search: Entity<TextInput>,
     pub collapsed_groups: Vec<String>,
     pub recent: Recent,
-    pub history: crate::host_history::HostHistory,
     /// The row ↑ and ↓ have reached while the search box has focus, as a position in
     /// [`visible_order`]; a new query starts again at the top.
     pub cursor: usize,
@@ -49,7 +48,6 @@ impl HostList {
             search,
             collapsed_groups: Vec::new(),
             recent,
-            history: crate::host_history::HostHistory::default(),
             cursor: 0,
             query: String::new(),
             _repaint: repaint,
@@ -85,7 +83,7 @@ impl Shell {
     fn visible_hosts(&self, cx: &gpui::App) -> Vec<usize> {
         visible_order(
             &self.search_query(cx),
-            &self.connections,
+            self.saved.list(),
             &self.hostlist.collapsed_groups,
         )
     }
@@ -122,7 +120,7 @@ impl Shell {
             }
             "enter" => {
                 let at = self.visible_hosts(cx).get(self.hostlist.cursor).copied();
-                if let Some(host) = at.and_then(|ix| self.hosts.get(ix).cloned()) {
+                if let Some(host) = at.and_then(|ix| self.saved.hosts().get(ix).cloned()) {
                     self.clear_search(cx);
                     self.connect_host(host, window, cx);
                 }
@@ -156,8 +154,18 @@ impl Shell {
     /// Hosts the host picker lists for its current query, in order: the ranked matches, or on
     /// an empty query the recents first.
     pub fn picker_matches(&self) -> Vec<usize> {
-        let labels: Vec<String> = self.connections.iter().map(sidebar::search_label).collect();
-        let aliases: Vec<&str> = self.hosts.iter().map(|h| h.alias.as_str()).collect();
+        let labels: Vec<String> = self
+            .saved
+            .list()
+            .iter()
+            .map(sidebar::search_label)
+            .collect();
+        let aliases: Vec<&str> = self
+            .saved
+            .hosts()
+            .iter()
+            .map(|h| h.alias.as_str())
+            .collect();
         let recent: Vec<&str> = self.hostlist.recent.aliases().collect();
         picker::order(&self.picker_query(), &labels, &aliases, &recent)
     }
@@ -168,106 +176,59 @@ impl Shell {
 }
 
 impl Shell {
-    /// Rebuilds resolved `HostEntry` list from Saved connections and notifies `AgentCoordinator`
-    /// so Grants and pending Decisions for any edited, renamed, or deleted host are invalidated.
-    pub(super) fn refresh_hosts(&mut self, cx: &mut Context<Self>) {
-        self.hosts = self
-            .connections
-            .iter()
-            .map(|c| c.entry_in(&self.connections))
-            .collect();
+    /// Propagates Saved connection changes to `AgentCoordinator` (revoking stale Grants & pending
+    /// Decisions) and to every open Files tab's source switcher.
+    pub(super) fn after_hosts_changed(&mut self, cx: &mut Context<Self>) {
         if let Some(coordinator) = crate::agents::coordinator::AgentCoordinator::try_global(cx) {
-            let next = self.connections.clone();
+            let next = self.saved.list().to_vec();
             coordinator.update(cx, |c, cx| c.on_connections_changed(&next, cx));
         }
-    }
-
-    /// Adds or replaces a connection and writes `hosts.json`.
-    pub(super) fn store_connection(
-        &mut self,
-        editing: Option<usize>,
-        connection: Connection,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        // A command typed in this form is approved by saving it.
-        crate::password_command::approve_saved(&connection);
-        let mut next = self.connections.clone();
-        let what = match editing.and_then(|ix| next.get_mut(ix)) {
-            Some(slot) => {
-                *slot = connection;
-                format!("Edit {}", slot.name)
+        let hosts = self.saved.hosts().to_vec();
+        for pane in self.tabs.iter().flat_map(|t| t.panes()) {
+            if let Content::Files(view) = &pane.content {
+                view.update(cx, |v, cx| v.set_hosts(hosts.clone(), cx));
             }
-            None => {
-                let what = format!("Add {}", connection.name);
-                next.push(connection);
-                what
-            }
-        };
-        if let Some(dir) = crate::settings::dir() {
-            connections::save(&dir, &next).map_err(|e| e.to_string())?;
         }
-        self.commit_hosts(next, what, cx);
-        Ok(())
-    }
-
-    /// The list after an edit made here, already written: shown, and kept for ⌘Z.
-    pub(super) fn commit_hosts(
-        &mut self,
-        next: Vec<Connection>,
-        what: String,
-        cx: &mut Context<Self>,
-    ) {
-        let before = std::mem::replace(&mut self.connections, next);
-        self.hostlist
-            .history
-            .record(before, self.connections.clone(), what);
-        self.refresh_hosts(cx);
     }
 
     pub(super) fn undo_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let step = self.hostlist.history.undo(&self.connections);
-        self.restore_hosts(step, "Undo", window, cx);
+        let res = self.saved.undo();
+        self.apply_history_result(res, "Undo", window, cx);
     }
 
     pub(super) fn redo_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let step = self.hostlist.history.redo(&self.connections);
-        self.restore_hosts(step, "Redo", window, cx);
+        let res = self.saved.redo();
+        self.apply_history_result(res, "Redo", window, cx);
     }
 
-    /// Refuses to overwrite an unreadable `hosts.json` (`store_error`), otherwise writes atomically.
-    pub(super) fn save_hosts_guarded(&self, next: &[Connection]) -> Result<(), String> {
-        if let Some(e) = &self.store_error {
-            return Err(e.clone());
-        }
-        match crate::settings::dir() {
-            Some(dir) => connections::save(&dir, next).map_err(|e| e.to_string()),
-            None => Ok(()),
-        }
-    }
-
-    /// Writes back a list from the history and names what changed ("Undo Remove web-01").
+    /// Applies an undo/redo result from [`SavedConnections`] and names what changed ("Undo Remove web-01").
     /// Nothing to undo, or a list changed by sync since, only beeps.
-    fn restore_hosts(
+    fn apply_history_result(
         &mut self,
-        step: Option<(Vec<Connection>, String)>,
+        result: Result<
+            Option<crate::saved_connections::Change>,
+            crate::saved_connections::CatalogError,
+        >,
         verb: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((list, what)) = step else {
-            return window.play_system_bell();
-        };
-        if let Err(e) = self.save_hosts_guarded(&list) {
-            self.hostlist.history.clear();
-            return self.alert(
-                super::Alert::failure(format!("Could not {}: {e}", verb.to_lowercase())),
-                cx,
-            );
+        match result {
+            Ok(Some(change)) => {
+                if change.hosts_changed {
+                    self.after_hosts_changed(cx);
+                }
+                self.activity(format!("{verb} {}", change.what), cx);
+                cx.notify();
+            }
+            Ok(None) => window.play_system_bell(),
+            Err(e) => {
+                self.alert(
+                    super::Alert::failure(format!("Could not {}: {e}", verb.to_lowercase())),
+                    cx,
+                );
+            }
         }
-        self.connections = list;
-        self.refresh_hosts(cx);
-        self.activity(format!("{verb} {what}"), cx);
-        cx.notify();
     }
 
     /// A host dragged in the sidebar: moved (into the group it landed in) and written to
@@ -278,27 +239,29 @@ impl Shell {
         to: &connections::Spot,
         cx: &mut Context<Self>,
     ) {
-        let mut next = self.connections.clone();
-        if !connections::move_to(&mut next, from, to) {
-            return;
+        match self.saved.move_to(from, to) {
+            Ok(Some(change)) => {
+                if change.hosts_changed {
+                    self.after_hosts_changed(cx);
+                }
+                cx.notify();
+            }
+            Ok(None) => {}
+            Err(e) => {
+                tracing::warn!(error = %e, "hosts_move_save_failed");
+                self.alert_failed(format!("Could not move the host: {e}"), cx);
+            }
         }
-        if let Err(e) = self.save_hosts_guarded(&next) {
-            tracing::warn!(error = %e, "hosts_move_save_failed");
-            return self.alert_failed(format!("Could not move the host: {e}"), cx);
-        }
-        let moved = self
-            .connections
-            .get(from)
-            .map_or("host", |c| c.name.as_str());
-        let what = format!("Move {moved}");
-        self.commit_hosts(next, what, cx);
-        cx.notify();
     }
 }
 
 /// The connections the sidebar lists, in screen order: the ranked matches for a query, else
 /// the ungrouped hosts then each group by name, leaving out the folded ones.
-fn visible_order(query: &str, connections: &[Connection], folded: &[String]) -> Vec<usize> {
+fn visible_order(
+    query: &str,
+    connections: &[connections::Connection],
+    folded: &[String],
+) -> Vec<usize> {
     if !query.trim().is_empty() {
         return sidebar::search(query, connections);
     }
@@ -388,6 +351,7 @@ pub fn now() -> u64 {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::connections::Connection;
 
     fn conn(name: &str, group: Option<&str>) -> Connection {
         Connection {

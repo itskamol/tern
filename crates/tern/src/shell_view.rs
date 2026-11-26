@@ -74,7 +74,7 @@ impl Shell {
         };
         let (title, detail): (SharedString, Option<SharedString>) = match &self.error {
             Some(e) => ("Could not open that".into(), Some(e.clone().into())),
-            None if self.hosts.is_empty() => (
+            None if self.saved.hosts().is_empty() => (
                 "No hosts yet".into(),
                 Some("Add a connection, or copy your hosts over from ~/.ssh/config".into()),
             ),
@@ -99,7 +99,7 @@ impl Shell {
                         el.child(div().text_sm().text_color(t.muted).child(d))
                     }),
             )
-            .when(self.hosts.is_empty(), |el| {
+            .when(self.saved.hosts().is_empty(), |el| {
                 el.child(
                     div()
                         .flex()
@@ -157,8 +157,8 @@ impl Render for Shell {
         let query = self.search_query(cx);
         let sidebar = sidebar::render(
             &sidebar::SidebarState {
-                hosts: &self.hosts,
-                connections: &self.connections,
+                hosts: self.saved.hosts(),
+                connections: self.saved.list(),
                 open: &infos,
                 active_alias: active_alias.as_deref(),
                 width: self.settings.sidebar_width,
@@ -326,7 +326,7 @@ impl Render for Shell {
             .when_some(self.picker.as_ref(), |el, p| {
                 el.child(picker::render(
                     p,
-                    &self.hosts,
+                    self.saved.hosts(),
                     &self.picker_matches(),
                     &self.recent_aliases(),
                     window.viewport_size(),

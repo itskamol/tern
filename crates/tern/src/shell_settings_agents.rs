@@ -105,7 +105,7 @@ impl Shell {
         let paused = snap.paused;
         let store_error = snap.store_error;
         let grants = snap.grants;
-        let saved_count = self.connections.len();
+        let saved_count = self.saved.list().len();
         let snippet = mcp_config_json(&current_executable_path());
         let now = SystemTime::now();
 

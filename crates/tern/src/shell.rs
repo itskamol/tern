@@ -12,8 +12,8 @@ use tern_ssh::ConnectSpec;
 use tern_ssh::HostEntry;
 
 use crate::chrome::{self, DragGhost, SidebarResize, WidthTween};
-use crate::connections::{self, Connection};
 use crate::picker::Picker;
+use crate::saved_connections::SavedConnections;
 use crate::session::{Launch, Session, Status};
 use crate::settings::{self, SIDEBAR_DEFAULT, Settings};
 use crate::split::{self, PaneId};
@@ -164,14 +164,7 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
     let recent = settings::dir()
         .map(|d| hostlist::Recent::load(&d))
         .unwrap_or_default();
-    let (connections, store_error) = match settings::dir().map(|d| connections::load(&d)) {
-        Some(Ok(list)) => (list, None),
-        Some(Err(e)) => {
-            tracing::warn!(error = %e, "hosts_json_unreadable");
-            (Vec::new(), Some(e.to_string()))
-        }
-        None => (Vec::new(), None),
-    };
+    let saved = SavedConnections::load(settings::dir());
     let window = cx.open_window(options, |_, cx| {
         cx.new(|cx| {
             let theme = Theme::zeron_dark();
@@ -184,9 +177,7 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
                 drop_hint: None,
                 settings,
                 theme,
-                hosts: Vec::new(),
-                connections,
-                store_error,
+                saved,
                 form: None,
                 confirm_delete: None,
                 renaming: None,
@@ -227,7 +218,7 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
                 update_check: Default::default(),
                 _clock: None,
             };
-            shell.refresh_hosts(cx);
+            shell.after_hosts_changed(cx);
             shell._transfers_subs = vec![
                 cx.subscribe(
                     &shell.transfers,
@@ -304,11 +295,8 @@ pub struct Shell {
     focus: FocusHandle,
     settings: Settings,
     theme: Theme,
-    /// What the sidebar and picker list: tern's own connections, in `hosts.json` order.
-    hosts: Vec<HostEntry>,
-    connections: Vec<Connection>,
-    /// Set when `hosts.json` exists but cannot be read; saving is refused so it is not lost.
-    store_error: Option<String>,
+    /// Saved connections catalog (`hosts.json`), derived host entries, `store_error`, and Undo.
+    saved: SavedConnections,
     form: Option<connections_ui::ConnectionForm>,
     confirm_delete: Option<usize>,
     tabs: TabSet<Pane>,
@@ -476,7 +464,7 @@ impl Shell {
     }
 
     pub fn hosts(&self) -> &[HostEntry] {
-        &self.hosts
+        self.saved.hosts()
     }
 
     pub fn picker_query(&self) -> String {

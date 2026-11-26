@@ -52,7 +52,11 @@ impl Shell {
                 let access = self.host_access(&alias, cx)?;
                 Some((alias, access))
             });
-        let (hosts, transfers, theme) = (self.hosts.clone(), self.transfers.clone(), self.theme);
+        let (hosts, transfers, theme) = (
+            self.saved.hosts().to_vec(),
+            self.transfers.clone(),
+            self.theme,
+        );
         let shell = cx.weak_entity();
         let view = cx.new(|cx| FilesView::new(hosts, right, transfers, shell, theme, cx));
         let pane = Pane {
@@ -69,7 +73,7 @@ impl Shell {
     /// What a host panel needs to open a connection to `alias`: how to dial it and log in, and
     /// the connection of an open session to the same host when there is one.
     pub(crate) fn host_access(&self, alias: &str, cx: &App) -> Option<HostAccess> {
-        let spec = match self.hosts.iter().find(|h| h.alias == alias) {
+        let spec = match self.saved.hosts().iter().find(|h| h.alias == alias) {
             Some(host) => ConnectSpec::from_host_entry(host),
             None => ConnectSpec::parse(alias),
         }

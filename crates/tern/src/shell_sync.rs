@@ -318,7 +318,7 @@ impl Shell {
                     Err(e) => s.alert_failed(e.clone(), cx),
                 }
                 if reload {
-                    s.reload_from_disk(cx);
+                    s.reload_synced(cx);
                 }
                 cx.notify();
             });
@@ -398,8 +398,9 @@ impl Shell {
         }
     }
 
-    /// After a pull: settings, shortcuts and connections are re-read and applied.
-    fn reload_from_disk(&mut self, cx: &mut Context<Self>) {
+    /// After a pull: settings, shortcuts, saved connections, and snippets are re-read and
+    /// applied, and open Files tabs + `AgentCoordinator` get the refreshed host list.
+    fn reload_synced(&mut self, cx: &mut Context<Self>) {
         let Some(dir) = crate::settings::dir() else {
             return;
         };
@@ -407,16 +408,9 @@ impl Shell {
         self.reapply(old.reapply(&self.settings), cx);
         cx.set_global(crate::keymap::Keymap::load(&dir));
         crate::keymap::apply(cx);
-        match crate::connections::load(&dir) {
-            Ok(list) => {
-                self.connections = list;
-                self.store_error = None;
-            }
-            Err(e) => self.store_error = Some(e.to_string()),
-        }
-        self.hostlist.history.clear();
-        self.snippets = super::snippets_ui::SnippetsUi::load();
-        self.refresh_hosts(cx);
+        let _ = self.saved.reload();
+        self.snippets.reload(&dir);
+        self.after_hosts_changed(cx);
     }
 
     pub(super) fn sync_page(&self, cx: &mut Context<Self>) -> gpui::Div {

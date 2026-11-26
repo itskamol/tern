@@ -157,6 +157,12 @@ impl FilesView {
         cx.notify();
     }
 
+    /// Updates the Saved hosts list shown in the source switcher (after a save, rename, or sync).
+    pub fn set_hosts(&mut self, hosts: Vec<HostEntry>, cx: &mut Context<Self>) {
+        self.hosts = hosts;
+        cx.notify();
+    }
+
     /// The other panel.
     pub(crate) fn other(side: usize) -> usize {
         1 - side

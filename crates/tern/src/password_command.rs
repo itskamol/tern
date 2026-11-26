@@ -359,14 +359,9 @@ impl Approvals {
     }
 }
 
-/// A command saved from this Mac's form counts as seen, so it is approved with the save.
-pub fn approve_saved(connection: &crate::connections::Connection) {
-    if let Some(dir) = crate::settings::dir() {
-        approve_saved_in(&dir, connection);
-    }
-}
-
-fn approve_saved_in(dir: &Path, connection: &crate::connections::Connection) {
+/// Approves any saved commands on `connection` inside `dir`. Used only for local edits/imports,
+/// never for connections that arrived through sync.
+pub fn approve_saved_in(dir: &Path, connection: &crate::connections::Connection) {
     for command in [
         &connection.password_command,
         &connection.sudo_password_command,

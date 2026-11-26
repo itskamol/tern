@@ -130,7 +130,7 @@ impl Shell {
         items.push(action(
             icons::PLUS,
             "New tab to this host",
-            move |s, w, cx| match s.hosts.iter().find(|h| h.alias == again).cloned() {
+            move |s, w, cx| match s.hosts().iter().find(|h| h.alias == again).cloned() {
                 Some(host) => s.open_new_tab(&host, w, cx),
                 None => s.connect_target(&again, w, cx),
             },

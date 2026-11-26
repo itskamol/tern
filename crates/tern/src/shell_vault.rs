@@ -428,7 +428,7 @@ impl Shell {
         };
         Keeper::edit(cx, |v| v.remove(key));
         self.persist_vault(cx);
-        let (title, _) = describe_entry(key, &self.hosts);
+        let (title, _) = describe_entry(key, self.saved.hosts());
         let undo_key = key.clone();
         self.alert(
             Alert::new(format!("Removed {title} from the vault"))
@@ -559,7 +559,8 @@ impl Shell {
     /// The vault keys the connection named `alias` offers at login. The session looks the keys
     /// up when it dials, asking for the vault passphrase first if the vault is locked.
     pub(super) fn vault_keys_for(&self, alias: &str) -> Vec<String> {
-        self.connections
+        self.saved
+            .list()
             .iter()
             .find(|c| c.name == alias)
             .and_then(|c| c.vault_key.clone())
@@ -569,23 +570,12 @@ impl Shell {
 
     /// What the session for `alias` may log in with besides answering the server's prompts.
     pub(super) fn auth_for(&self, alias: &str) -> crate::password_command::Auth {
+        let conn = self.saved.list().iter().find(|c| c.name == alias);
         crate::password_command::Auth {
             vault_keys: self.vault_keys_for(alias),
-            password_command: self
-                .connections
-                .iter()
-                .find(|c| c.name == alias)
-                .and_then(|c| c.password_command.clone()),
-            sudo_command: self
-                .connections
-                .iter()
-                .find(|c| c.name == alias)
-                .and_then(|c| c.sudo_password_command.clone()),
-            proxy_command: self
-                .connections
-                .iter()
-                .find(|c| c.name == alias)
-                .and_then(|c| c.proxy_command.clone()),
+            password_command: conn.and_then(|c| c.password_command.clone()),
+            sudo_command: conn.and_then(|c| c.sudo_password_command.clone()),
+            proxy_command: conn.and_then(|c| c.proxy_command.clone()),
         }
     }
 

@@ -36,7 +36,11 @@ pub(super) struct SnippetsUi {
 
 impl SnippetsUi {
     pub fn load() -> Self {
-        let (items, store_error) = match crate::settings::dir().map(|d| snippets::load(&d)) {
+        Self::load_in(crate::settings::dir().as_deref())
+    }
+
+    pub fn load_in(dir: Option<&std::path::Path>) -> Self {
+        let (items, store_error) = match dir.map(snippets::load) {
             Some(Ok(list)) => (list, None),
             Some(Err(e)) => {
                 tracing::warn!(error = %e, "snippets_json_unreadable");
@@ -50,6 +54,21 @@ impl SnippetsUi {
             picker: None,
             form: None,
             confirm_delete: None,
+        }
+    }
+
+    /// Re-reads `snippets.json` from `dir` after a sync pull without dropping open UI handles.
+    pub fn reload(&mut self, dir: &std::path::Path) {
+        self.confirm_delete = None;
+        match snippets::load(dir) {
+            Ok(list) => {
+                self.items = list;
+                self.store_error = None;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "snippets_json_unreadable");
+                self.store_error = Some(e.to_string());
+            }
         }
     }
 }
@@ -641,4 +660,39 @@ fn overlay(
     )
     .priority(2)
     .into_any_element()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snippets_reload_picks_up_synced_edits_without_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let initial = vec![Snippet {
+            name: "status".into(),
+            command: "systemctl status".into(),
+        }];
+        snippets::save(dir.path(), &initial).unwrap();
+
+        let mut ui = SnippetsUi::load_in(Some(dir.path()));
+        assert_eq!(ui.items.len(), 1);
+        assert_eq!(ui.items[0].name, "status");
+
+        let synced = vec![
+            Snippet {
+                name: "status".into(),
+                command: "systemctl status --no-pager".into(),
+            },
+            Snippet {
+                name: "logs".into(),
+                command: "journalctl -n 50".into(),
+            },
+        ];
+        snippets::save(dir.path(), &synced).unwrap();
+        ui.reload(dir.path());
+        assert_eq!(ui.items, synced);
+        assert!(ui.store_error.is_none());
+    }
 }

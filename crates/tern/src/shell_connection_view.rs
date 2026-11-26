@@ -30,7 +30,7 @@ impl Shell {
         };
         // Existing groups, one click to reuse a spelling instead of typing it again.
         let groups = div().flex().flex_wrap().gap(px(6.)).children(
-            sidebar::group_names(&self.connections)
+            sidebar::group_names(self.saved.list())
                 .into_iter()
                 .enumerate()
                 .map(|(n, name)| {

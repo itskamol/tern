@@ -556,7 +556,7 @@ impl Shell {
     fn connections_page(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = self.theme;
         let mut list = w::card(&t);
-        if self.connections.is_empty() {
+        if self.saved.list().is_empty() {
             list = list.child(w::row(
                 &t,
                 true,
@@ -565,7 +565,7 @@ impl Shell {
                 div(),
             ));
         }
-        for (ix, c) in self.connections.iter().enumerate() {
+        for (ix, c) in self.saved.list().iter().enumerate() {
             let address = if c.port == 22 {
                 format!("{}@{}", c.user, c.host)
             } else {
@@ -627,10 +627,10 @@ impl Shell {
                 format!(
                     "{} saved in tern. Import copies hosts out of ~/.ssh/config once; \
                      it is never read or written afterwards.",
-                    self.connections.len()
+                    self.saved.list().len()
                 ),
             ))
-            .when_some(self.store_error.clone(), |el, e| {
+            .when_some(self.saved.store_error().map(str::to_owned), |el, e| {
                 el.child(w::page_subtitle(&t, e).text_color(t.danger))
             })
             .child(w::section(&t, "Saved in tern", list))

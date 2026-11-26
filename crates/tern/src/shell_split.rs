@@ -138,7 +138,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(host) = self.hosts.iter().find(|h| h.alias == text).cloned() {
+        if let Some(host) = self.saved.hosts().iter().find(|h| h.alias == text).cloned() {
             return self.split_with_host(target, side, &host, window, cx);
         }
         match ConnectSpec::parse(text) {
@@ -175,7 +175,7 @@ impl Shell {
             .filter(|(p, _)| *p == pane)
             .map(|(_, s)| s);
         cx.notify();
-        if let (Some(side), Some(host)) = (side, self.hosts.get(ix).cloned()) {
+        if let (Some(side), Some(host)) = (side, self.saved.hosts().get(ix).cloned()) {
             self.split_with_host(pane, side, &host, window, cx);
         }
     }

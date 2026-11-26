@@ -65,7 +65,7 @@ impl Shell {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         self.import = Some(ImportSheet {
-            rows: rows(tern_ssh::load_ssh_config_hosts(), &self.connections),
+            rows: rows(tern_ssh::load_ssh_config_hosts(), self.saved.list()),
             focus,
         });
         cx.notify();
@@ -85,23 +85,23 @@ impl Shell {
         if fresh.is_empty() {
             return self.close_import(window, cx);
         }
-        if let Some(e) = self.store_error.clone() {
-            return self.alert_failed(e, cx);
-        }
-        let mut next = self.connections.clone();
         let count = fresh.len();
-        // Copied from this Mac's own ~/.ssh/config, which runs these already.
-        for connection in &fresh {
-            crate::password_command::approve_saved(connection);
+        // Copied from this Mac's own ~/.ssh/config, which runs these already (Origin::Local).
+        match self
+            .saved
+            .import(fresh, crate::saved_connections::Origin::Local)
+        {
+            Ok(Some(change)) => {
+                if change.hosts_changed {
+                    self.after_hosts_changed(cx);
+                }
+                let plural = if count == 1 { "" } else { "s" };
+                self.close_import(window, cx);
+                self.activity(format!("Imported {count} host{plural}"), cx);
+            }
+            Ok(None) => self.close_import(window, cx),
+            Err(e) => self.alert_failed(e.to_string(), cx),
         }
-        next.extend(fresh);
-        if let Err(e) = self.save_hosts_guarded(&next) {
-            return self.alert_failed(e, cx);
-        }
-        let plural = if count == 1 { "" } else { "s" };
-        self.commit_hosts(next, format!("Import {count} host{plural}"), cx);
-        self.close_import(window, cx);
-        self.activity(format!("Imported {count} host{plural}"), cx);
     }
 
     fn on_import_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {

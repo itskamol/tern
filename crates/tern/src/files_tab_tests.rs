@@ -109,3 +109,19 @@ fn a_panel_whose_first_listing_fails_is_a_failure_with_retry() {
         State::Failed(_)
     ));
 }
+
+#[test]
+fn open_files_tab_sees_renamed_host_after_set_hosts() {
+    let mut tab = Tab::new();
+    let host = crate::connections::Connection {
+        name: "web-renamed".into(),
+        host: "10.0.0.5".into(),
+        port: 22,
+        user: "deploy".into(),
+        ..Default::default()
+    }
+    .entry_in(&[]);
+    tab.update(|v, cx| v.set_hosts(vec![host], cx));
+    let aliases: Vec<String> = tab.read(|v| v.hosts.iter().map(|h| h.alias.clone()).collect());
+    assert_eq!(aliases, vec!["web-renamed"]);
+}

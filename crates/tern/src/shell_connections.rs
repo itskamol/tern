@@ -204,7 +204,7 @@ impl Shell {
     }
 
     pub(crate) fn connection(&self, ix: usize) -> Option<Connection> {
-        self.connections.get(ix).cloned()
+        self.saved.list().get(ix).cloned()
     }
 
     pub(super) fn close_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -295,8 +295,8 @@ impl Shell {
         if form.busy {
             return;
         }
-        if let Some(e) = &self.store_error {
-            form.error = Some(e.clone());
+        if let Some(e) = self.saved.store_error() {
+            form.error = Some(e.to_owned());
             return cx.notify();
         }
         let draft = Draft {
@@ -316,19 +316,19 @@ impl Shell {
             forwards: form.forwards.iter().map(|f| read(f, cx)).collect(),
         };
         let editing = form.editing;
-        let others: Vec<&str> = self
-            .connections
+        let current = self.saved.list();
+        let others: Vec<&str> = current
             .iter()
             .enumerate()
             .filter(|(ix, _)| Some(*ix) != editing)
             .map(|(_, c)| c.name.as_str())
             .collect();
-        let connection = match connections::validate(&draft, &others, &self.connections) {
+        let connection = match connections::validate(&draft, &others, current) {
             Ok(c) => Connection {
                 proxy_command: form.proxy_command.clone(),
                 agent_socket: form.agent_socket.clone(),
                 clipboard_always: editing
-                    .and_then(|ix| self.connections.get(ix))
+                    .and_then(|ix| current.get(ix))
                     .is_some_and(|c| c.clipboard_always),
                 ..c
             },
@@ -352,11 +352,21 @@ impl Shell {
             host: connection.host.clone(),
             port: connection.port,
         };
-        if let Err(e) = self.store_connection(editing, connection, cx) {
-            if let Some(form) = self.form.as_mut() {
-                form.error = Some(e);
+        match self
+            .saved
+            .save(editing, connection, crate::saved_connections::Origin::Local)
+        {
+            Ok(change) => {
+                if change.hosts_changed {
+                    self.after_hosts_changed(cx);
+                }
             }
-            return cx.notify();
+            Err(e) => {
+                if let Some(form) = self.form.as_mut() {
+                    form.error = Some(e.to_string());
+                }
+                return cx.notify();
+            }
         }
         if password.is_empty() {
             self.activity(format!("Saved {}", draft.name.trim()), cx);
@@ -367,7 +377,8 @@ impl Shell {
             // The connection itself is saved; from here on the form stays open only for the
             // vault, and can be re-submitted after a wrong passphrase.
             form.editing = self
-                .connections
+                .saved
+                .list()
                 .iter()
                 .position(|c| c.name == read(&form.name, cx).trim());
         }
@@ -442,28 +453,20 @@ impl Shell {
             return cx.notify();
         }
         self.confirm_delete = None;
-        let mut next = self.connections.clone();
-        if ix < next.len() {
-            next.remove(ix);
-        }
-        match self.save_hosts_guarded(&next) {
-            Ok(()) => {
-                let name = self.connections.get(ix).map(|c| c.name.clone());
-                self.commit_hosts(
-                    next,
-                    format!("Remove {}", name.as_deref().unwrap_or("host")),
+        match self.saved.remove(ix) {
+            Ok(Some((name, change))) => {
+                if change.hosts_changed {
+                    self.after_hosts_changed(cx);
+                }
+                // The same step as ⌘Z, so the Alert and Edit → Undo never disagree.
+                self.alert(
+                    Alert::new(format!("Removed {name}"))
+                        .action("Undo", |s, w, cx| s.undo_hosts(w, cx)),
                     cx,
                 );
-                if let Some(name) = name {
-                    // The same step as ⌘Z, so the Alert and Edit → Undo never disagree.
-                    self.alert(
-                        Alert::new(format!("Removed {name}"))
-                            .action("Undo", |s, w, cx| s.undo_hosts(w, cx)),
-                        cx,
-                    );
-                }
             }
-            Err(e) => self.alert_failed(e, cx),
+            Ok(None) => {}
+            Err(e) => self.alert_failed(e.to_string(), cx),
         }
         cx.notify();
     }
@@ -477,16 +480,14 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let alias = session.read(cx).alias().to_owned();
-        if let Some(ix) = self.connections.iter().position(|c| c.name == alias) {
-            let mut next = self.connections.clone();
-            if let Some(c) = next.get_mut(ix) {
-                c.clipboard_always = true;
+        match self.saved.set_clipboard_always(&alias) {
+            Ok(Some(change)) => {
+                if change.hosts_changed {
+                    self.after_hosts_changed(cx);
+                }
             }
-            if let Err(e) = self.save_hosts_guarded(&next) {
-                self.alert_failed(format!("Could not save {alias}: {e}"), cx);
-            } else {
-                self.commit_hosts(next, format!("Allow clipboard for {alias}"), cx);
-            }
+            Ok(None) => {}
+            Err(e) => self.alert_failed(format!("Could not save {alias}: {e}"), cx),
         }
         let others: Vec<Entity<Session>> = self
             .tabs
