@@ -416,7 +416,7 @@ impl Shell {
         }
         self.hostlist.history.clear();
         self.snippets = super::snippets_ui::SnippetsUi::load();
-        self.refresh_hosts();
+        self.refresh_hosts(cx);
     }
 
     pub(super) fn sync_page(&self, cx: &mut Context<Self>) -> gpui::Div {

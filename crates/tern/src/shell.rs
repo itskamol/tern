@@ -130,6 +130,18 @@ pub(crate) fn show_main_window(window: &Window, cx: &mut Context<Shell>) {
     cx.notify();
 }
 
+/// Brings the open main window to the front, or opens a fresh one if the user closed it while the
+/// local Agent broker kept running in the background.
+pub(crate) fn ensure_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
+    if let Some(handle) = main_window(cx) {
+        let _ = handle.update(cx, |_, window, cx| show_main_window(window, cx));
+        return Ok(handle);
+    }
+    let handle = open_main_window(cx)?;
+    cx.activate(true);
+    Ok(handle)
+}
+
 pub fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
     let bounds = open::start_bounds(cx);
     let options = WindowOptions {
@@ -215,7 +227,7 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
                 update_check: Default::default(),
                 _clock: None,
             };
-            shell.refresh_hosts();
+            shell.refresh_hosts(cx);
             shell._transfers_subs = vec![
                 cx.subscribe(
                     &shell.transfers,
@@ -223,36 +235,12 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
                 ),
                 cx.observe(&shell.transfers, |s, _, cx| s.on_transfers_changed(cx)),
             ];
-            let weak_shell = cx.weak_entity();
-            crate::keeper::Keeper::subscribe(cx, move |transition, cx| {
-                let _ = weak_shell.update(cx, |s, cx| match transition {
-                    crate::keeper::VaultTransition::Unlocked => {
-                        if crate::keeper::Keeper::len(cx).is_some() {
-                            s.on_vault_unlocked(cx);
-                        }
-                    }
-                    crate::keeper::VaultTransition::Locked => {
-                        if crate::keeper::Keeper::len(cx).is_none()
-                            && let Some(ui) = s.vault_ui.as_mut()
-                        {
-                            ui.shown_key = None;
-                        }
-                        cx.notify();
-                    }
-                });
-            });
             shell
         })
     })?;
     window.update(cx, |_, window, cx| {
-        // The broker and pending decisions belong to this shell. Hiding keeps their owner alive.
         let shell = cx.entity();
         window.on_window_should_close(cx, move |_, cx| {
-            #[cfg(target_os = "macos")]
-            if shell.read(cx).agent_menu().is_some() {
-                cx.hide();
-                return false;
-            }
             shell.update(cx, |s, cx| s.close_allowed(cx))
         });
     })?;
@@ -294,7 +282,7 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
         .detach();
         shell.check_for_updates(cx);
         shell.start_auto_sync(window, cx);
-        shell.start_agents(cx);
+        shell.attach_agents(cx);
     })?;
     // With no tab open nothing else holds focus, and gpui only dispatches key bindings along
     // the focused element's path, so the shell itself must be focused for ⌘T to work.

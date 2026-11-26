@@ -9,6 +9,7 @@ mod chrome;
 mod clipboard;
 mod command_history;
 mod connections;
+mod decision_center;
 mod decisions;
 #[cfg(any(debug_assertions, feature = "dev-keys"))]
 mod devkeys;
@@ -254,6 +255,16 @@ fn main() {
                 cx.quit();
                 return;
             }
+            let decisions = decision_center::DecisionCenter::install(cx);
+            let coordinator =
+                agents::coordinator::AgentCoordinator::install(settings::dir(), decisions, cx);
+            keeper::Keeper::subscribe(cx, |transition, cx| {
+                if let Some(window) = shell::main_window(cx) {
+                    let _ = window.update(cx, |shell, _, cx| {
+                        shell.on_vault_transition(transition, cx);
+                    });
+                }
+            });
             let window = match shell::open_main_window(cx) {
                 Ok(w) => w,
                 Err(e) => {
@@ -262,6 +273,9 @@ fn main() {
                     return;
                 }
             };
+            if let Some(err) = coordinator.update(cx, |c, _| c.take_startup_error()) {
+                let _ = window.update(cx, |shell, _, cx| shell.alert_failed(err, cx));
+            }
             if let Some(target) = target {
                 let _ = window.update(cx, |shell, window, cx| {
                     shell.connect_target(&target, window, cx)
@@ -269,21 +283,34 @@ fn main() {
             }
             if let Some(instance) = instance {
                 instance.serve(cx, move |target, cx| {
-                    let _ = window.update(cx, |shell, window, cx| {
-                        if let Some(target) = target {
+                    if let Ok(window) = shell::ensure_main_window(cx)
+                        && let Some(target) = target
+                    {
+                        let _ = window.update(cx, |shell, window, cx| {
                             shell.connect_target(&target, window, cx);
-                        }
-                        shell::show_main_window(window, cx);
-                    });
+                        });
+                    }
                 });
             }
             lock_on_sleep::start(cx, move |cause, cx| {
-                let _ = window.update(cx, |shell, _, cx| shell.on_sleep_or_lock(cause, cx));
+                if let Some(window) = shell::main_window(cx) {
+                    let _ = window.update(cx, |shell, _, cx| shell.lock_vault_for(cause, cx));
+                } else {
+                    let lock_vault = settings::dir()
+                        .map(|d| settings::Settings::load(&d).vault_lock_on_sleep)
+                        .unwrap_or(false);
+                    lock_on_sleep::lock(lock_vault, cx);
+                }
+                agents::coordinator::AgentCoordinator::global(cx).update(cx, |c, cx| {
+                    c.on_sleep_or_lock(cause, cx);
+                });
             });
             #[cfg(any(debug_assertions, feature = "dev-keys"))]
-            devkeys::replay(window, cx);
+            devkeys::replay(cx);
             cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
+                if cx.windows().is_empty()
+                    && !agents::coordinator::AgentCoordinator::stays_resident(cx)
+                {
                     cx.quit();
                 }
             })

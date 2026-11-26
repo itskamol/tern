@@ -352,7 +352,7 @@ impl Shell {
             host: connection.host.clone(),
             port: connection.port,
         };
-        if let Err(e) = self.store_connection(editing, connection) {
+        if let Err(e) = self.store_connection(editing, connection, cx) {
             if let Some(form) = self.form.as_mut() {
                 form.error = Some(e);
             }
@@ -452,6 +452,7 @@ impl Shell {
                 self.commit_hosts(
                     next,
                     format!("Remove {}", name.as_deref().unwrap_or("host")),
+                    cx,
                 );
                 if let Some(name) = name {
                     // The same step as ⌘Z, so the Alert and Edit → Undo never disagree.
@@ -484,7 +485,7 @@ impl Shell {
             if let Err(e) = self.save_hosts_guarded(&next) {
                 self.alert_failed(format!("Could not save {alias}: {e}"), cx);
             } else {
-                self.commit_hosts(next, format!("Allow clipboard for {alias}"));
+                self.commit_hosts(next, format!("Allow clipboard for {alias}"), cx);
             }
         }
         let others: Vec<Entity<Session>> = self

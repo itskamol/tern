@@ -12,12 +12,14 @@
 )]
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Context, Entity, TestApp};
+use gpui::{Entity, TestApp};
 use russh::keys::{Algorithm, PrivateKey, PublicKey};
 use russh::server::{self, Auth, Msg};
 use russh::{Channel, ChannelId, MethodKind, MethodSet};
@@ -26,21 +28,20 @@ use tern_ssh::SecretString;
 use tern_vault::{Key, Vault};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 
-use super::attention::{self, AgentAttention, AttentionCue};
+use super::attention::{AgentAttention, AttentionCue};
 use super::broker::{
-    AgentDecision, AgentHost, AgentOutcome, BrokerHandle, BrokerSnapshot, CHOICE_ALLOW_ONCE,
-    CHOICE_ALLOW_UNTIL_LOCK, CHOICE_DENY, DEFAULT_DECISION_TIMEOUT, VAULT_UNLOCKED_CHOICE,
-    WAITING_FOR_APPROVAL_MESSAGE, format_activity,
+    AgentDecision, AgentOutcome, CHOICE_ALLOW_ONCE, CHOICE_ALLOW_UNTIL_LOCK, CHOICE_DENY,
+    WAITING_FOR_APPROVAL_MESSAGE, WAITING_FOR_VAULT_UNLOCK_MESSAGE, format_activity,
 };
-use super::grants::{GrantFingerprint, GrantStore};
+use super::broker_exec::AgentOutcomeKind;
+use super::coordinator::{AgentCoordinator, AgentEvent};
+use super::grants::GrantFingerprint;
 use super::mcp;
 use super::protocol::{MAX_COMMAND_BYTES, UserActionReason};
 use super::socket_path;
-use super::store::AgentConfig;
 use crate::connections::Connection;
-use crate::decisions::{
-    DecisionId, DecisionPrompt, DecisionQueue, DecisionRequest, PendingDecision, QueueFull,
-};
+use crate::decision_center::{DecisionCenter, DecisionKind};
+use crate::decisions::{DecisionId, DecisionPrompt};
 use crate::keeper::Keeper;
 use crate::lock_on_sleep::Cause;
 use crate::password_command::Approved;
@@ -312,141 +313,87 @@ impl AgentAttention for SpyAttention {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FakeDecisionKind {
-    Approval,
-    VaultUnlock,
-}
-
-struct FakeHost {
-    dir: PathBuf,
-    known_hosts: PathBuf,
-    config: AgentConfig,
-    connections: Vec<Connection>,
-    grants: GrantStore,
-    decisions: DecisionQueue<FakeDecisionKind>,
-    enable_vault_wait: bool,
-    decision_timeout: Duration,
+/// Real app-global [`AgentCoordinator`] + [`DecisionCenter`] wired in `gpui::TestApp` with zero
+/// open `Shell` windows and an injected [`SpyAttention`].
+struct CoordinatorRig {
+    coordinator: Entity<AgentCoordinator>,
+    decisions: Entity<DecisionCenter>,
     attention: Arc<SpyAttention>,
-    outcomes: Vec<AgentOutcome>,
-    activities: Vec<String>,
-    _broker: Option<BrokerHandle>,
+    outcomes: Rc<RefCell<Vec<AgentOutcome>>>,
+    activities: Rc<RefCell<Vec<String>>>,
 }
 
-impl FakeHost {
-    fn new(dir: PathBuf, known_hosts: PathBuf, connections: Vec<Connection>) -> Self {
+impl CoordinatorRig {
+    fn install(
+        app: &mut TestApp,
+        dir: PathBuf,
+        known_hosts: PathBuf,
+        connections: Vec<Connection>,
+    ) -> Self {
+        let attention = SpyAttention::new(false);
+        let outcomes = Rc::new(RefCell::new(Vec::new()));
+        let activities = Rc::new(RefCell::new(Vec::new()));
+        let outcomes_sub = Rc::clone(&outcomes);
+        let activities_sub = Rc::clone(&activities);
+        let attention_for_coord: Arc<dyn AgentAttention> = attention.clone();
+        let (decisions, coordinator) = app.update(|cx| {
+            let decisions = DecisionCenter::install(cx);
+            let coordinator = AgentCoordinator::install_for_test(
+                dir,
+                Some(known_hosts),
+                connections,
+                decisions.clone(),
+                attention_for_coord,
+                true,
+                cx,
+            );
+            cx.subscribe(&coordinator, move |_, event: &AgentEvent, _| {
+                if let AgentEvent::Activity(outcome) = event {
+                    activities_sub.borrow_mut().push(format_activity(outcome));
+                    outcomes_sub.borrow_mut().push(outcome.clone());
+                }
+            })
+            .detach();
+            (decisions, coordinator)
+        });
         Self {
-            dir,
-            known_hosts,
-            config: AgentConfig {
-                enabled: true,
-                paused: false,
-            },
-            connections,
-            grants: GrantStore::default(),
-            decisions: DecisionQueue::new(),
-            enable_vault_wait: false,
-            decision_timeout: DEFAULT_DECISION_TIMEOUT,
-            attention: SpyAttention::new(false),
-            outcomes: Vec::new(),
-            activities: Vec::new(),
-            _broker: None,
+            coordinator,
+            decisions,
+            attention,
+            outcomes,
+            activities,
         }
     }
 
-    fn start_broker(&mut self, cx: &mut Context<Self>) {
-        let handle =
-            BrokerHandle::start(socket_path(&self.dir), cx.entity().downgrade(), cx).unwrap();
-        self._broker = Some(handle);
+    fn answer(&self, app: &mut TestApp, id: DecisionId, choice: &str) {
+        let decisions = self.decisions.clone();
+        let choice = choice.to_owned();
+        app.update(|cx| {
+            decisions.update(cx, |d, cx| {
+                assert!(d.answer(id, &choice, cx).is_some());
+            });
+        });
     }
 
-    fn simulate_lock(&mut self, _cause: Cause) {
-        self.grants.revoke_all();
-        self.decisions.cancel_where(|_| true);
-    }
-
-    fn set_paused(&mut self, paused: bool) {
-        self.config.paused = paused;
-        if paused {
-            self.grants.revoke_all();
-            self.decisions.cancel_where(|_| true);
-        }
-    }
-}
-
-impl AgentHost for FakeHost {
-    fn agent_snapshot(&self) -> BrokerSnapshot {
-        BrokerSnapshot {
-            dir: self.dir.clone(),
-            known_hosts: Some(self.known_hosts.clone()),
-            config: self.config.clone(),
-            connections: self.connections.clone(),
+    fn wait_for_decision(&self, app: &mut TestApp) -> (DecisionId, DecisionPrompt) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            app.run_until_parked();
+            let found = app.update(|cx| {
+                self.decisions
+                    .update(cx, |d, cx| d.front_snapshot(Instant::now(), cx))
+                    .map(|snap| (snap.id, snap.prompt))
+            });
+            if let Some(pair) = found {
+                return pair;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for Decision");
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
-    fn verify_agent_grant(
-        &mut self,
-        host: &str,
-        fingerprint: GrantFingerprint,
-        _cx: &mut Context<Self>,
-    ) -> bool {
-        self.grants.verify(host, fingerprint)
-    }
-
-    fn record_agent_grant(
-        &mut self,
-        host: &str,
-        fingerprint: GrantFingerprint,
-        _cx: &mut Context<Self>,
-    ) {
-        self.grants.insert(host, fingerprint, SystemTime::now());
-    }
-
-    fn agent_decision_timeout(&self) -> Duration {
-        self.decision_timeout
-    }
-
-    fn ask_agent_decision(
-        &mut self,
-        prompt: DecisionPrompt,
-        timeout: Option<Duration>,
-        _cx: &mut Context<Self>,
-    ) -> Result<PendingDecision, QueueFull> {
-        let mut req = DecisionRequest::new(FakeDecisionKind::Approval, prompt);
-        if let Some(t) = timeout {
-            req = req.with_timeout(t);
-        }
-        self.decisions.enqueue(req, Instant::now())
-    }
-
-    fn notify_agent_attention(&mut self, cue: &AttentionCue, _cx: &mut Context<Self>) {
-        attention::notify_if_inactive(self.attention.as_ref(), cue);
-    }
-
-    fn wait_for_vault_unlock(
-        &mut self,
-        caller: &str,
-        host: &str,
-        timeout: Duration,
-        _cx: &mut Context<Self>,
-    ) -> Option<PendingDecision> {
-        if !self.enable_vault_wait {
-            return None;
-        }
-        let req = DecisionRequest::new(
-            FakeDecisionKind::VaultUnlock,
-            DecisionPrompt::new(format!("Unlock vault for {host}"), Vec::new()),
-        )
-        .with_timeout(timeout);
-        let pending = self.decisions.enqueue(req, Instant::now()).ok()?;
-        let cue = AttentionCue::for_vault_unlock(caller, host);
-        attention::notify_if_inactive(self.attention.as_ref(), &cue);
-        Some(pending)
-    }
-
-    fn on_agent_outcome(&mut self, outcome: &AgentOutcome, _cx: &mut Context<Self>) {
-        self.activities.push(format_activity(outcome));
-        self.outcomes.push(outcome.clone());
+    fn has_vault_unlock(&self, app: &mut TestApp) -> bool {
+        app.read(|cx| self.decisions.read(cx).has_agent_vault_unlocks())
     }
 }
 
@@ -536,25 +483,6 @@ impl McpHarness {
     }
 }
 
-fn wait_for_decision(app: &mut TestApp, host: &Entity<FakeHost>) -> (DecisionId, DecisionPrompt) {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        app.run_until_parked();
-        let found = app.update(|cx| {
-            host.update(cx, |h, _| {
-                h.decisions
-                    .front(Instant::now())
-                    .map(|item| (item.id, item.prompt.clone()))
-            })
-        });
-        if let Some(pair) = found {
-            return pair;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for Decision");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
 fn wait_until(app: &mut TestApp, mut pred: impl FnMut(&mut TestApp) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
@@ -609,17 +537,12 @@ fn end_to_end_run_command_grant_reuse_invalidation_and_activity() {
 
     let mut app = TestApp::new();
     app.update(|cx| SshRuntime::install(cx).unwrap());
-    let host = app.update(|cx| {
-        cx.new(|cx| {
-            let mut h = FakeHost::new(
-                dir.path().to_path_buf(),
-                known_hosts,
-                vec![staging.clone(), prod.clone()],
-            );
-            h.start_broker(cx);
-            h
-        })
-    });
+    let rig = CoordinatorRig::install(
+        &mut app,
+        dir.path().to_path_buf(),
+        known_hosts,
+        vec![staging.clone(), prod.clone()],
+    );
 
     // Verify socket mode 0o600.
     {
@@ -663,7 +586,7 @@ fn end_to_end_run_command_grant_reuse_invalidation_and_activity() {
             "_meta": { "progressToken": "tok-1" }
         }
     }));
-    let (id, prompt) = wait_for_decision(&mut app, &host);
+    let (id, prompt) = rig.wait_for_decision(&mut app);
     assert_eq!(
         prompt.command.as_deref(),
         Some("set -euo pipefail (+2 lines)")
@@ -673,11 +596,11 @@ fn end_to_end_run_command_grant_reuse_invalidation_and_activity() {
     assert!(prompt.has_choice(CHOICE_DENY));
 
     // Background attention cue fired because SpyAttention starts inactive.
-    app.update(|cx| {
-        let cues = host.read(cx).attention.cues.lock().unwrap();
+    {
+        let cues = rig.attention.cues.lock().unwrap();
         assert_eq!(cues.len(), 1);
         assert_eq!(cues[0].title, "Approval needed for staging");
-    });
+    }
 
     // Progress notification arrives before decision is answered.
     let progress = mcp.recv_next(&app);
@@ -685,15 +608,7 @@ fn end_to_end_run_command_grant_reuse_invalidation_and_activity() {
     assert_eq!(progress["params"]["message"], WAITING_FOR_APPROVAL_MESSAGE);
 
     // Approve with Allow host until lock -> creates per-Host Grant.
-    app.update(|cx| {
-        host.update(cx, |h, _| {
-            assert!(
-                h.decisions
-                    .answer(id, CHOICE_ALLOW_UNTIL_LOCK, Instant::now())
-                    .is_some()
-            );
-        });
-    });
+    rig.answer(&mut app, id, CHOICE_ALLOW_UNTIL_LOCK);
 
     let res1 = mcp.recv_id("run-1", &app);
     assert_eq!(res1["result"]["isError"], false);
@@ -719,20 +634,15 @@ fn end_to_end_run_command_grant_reuse_invalidation_and_activity() {
     assert_eq!(res2["result"]["structuredContent"]["exit_code"], 2);
     assert_eq!(res2["result"]["structuredContent"]["stderr"], "boom\n");
 
-    app.update(|cx| {
-        let h = host.read(cx);
-        assert_eq!(h.outcomes.len(), 2);
-        assert_eq!(h.outcomes[0].decision, AgentDecision::AllowUntilLock);
-        assert_eq!(h.outcomes[1].decision, AgentDecision::GrantReused);
-        assert_eq!(
-            h.activities[0],
-            "Claude Code ran command on staging (exit 0)"
-        );
-        assert_eq!(
-            h.activities[1],
-            "Claude Code ran command on staging (exit 2)"
-        );
-    });
+    {
+        let outcomes = rig.outcomes.borrow();
+        let activities = rig.activities.borrow();
+        assert_eq!(outcomes.len(), 2);
+        assert_eq!(outcomes[0].decision, AgentDecision::AllowUntilLock);
+        assert_eq!(outcomes[1].decision, AgentDecision::GrantReused);
+        assert_eq!(activities[0], "Claude Code ran command on staging (exit 0)");
+        assert_eq!(activities[1], "Claude Code ran command on staging (exit 2)");
+    }
     assert_eq!(
         *server.commands.lock().unwrap(),
         vec![script.to_owned(), "python3 ./fail.py".to_owned()]
@@ -748,23 +658,16 @@ fn end_to_end_run_command_grant_reuse_invalidation_and_activity() {
             "arguments": { "host": "prod", "command": "uptime" }
         }
     }));
-    let (prod_id, _) = wait_for_decision(&mut app, &host);
-    app.update(|cx| {
-        host.update(cx, |h, _| {
-            assert!(
-                h.decisions
-                    .answer(prod_id, CHOICE_DENY, Instant::now())
-                    .is_some()
-            );
-        });
-    });
+    let (prod_id, _) = rig.wait_for_decision(&mut app);
+    rig.answer(&mut app, prod_id, CHOICE_DENY);
     let prod_res = mcp.recv_id("run-prod", &app);
     assert_eq!(prod_res["result"]["isError"], true);
     assert_eq!(prod_res["result"]["structuredContent"]["error"], "denied");
 
     // 5. Screen lock clears active Grants so staging requires a Decision again.
     app.update(|cx| {
-        host.update(cx, |h, _| h.simulate_lock(Cause::ScreenLocked));
+        rig.coordinator
+            .update(cx, |c, cx| c.on_sleep_or_lock(Cause::ScreenLocked, cx));
     });
     mcp.send(json!({
         "jsonrpc": "2.0",
@@ -775,21 +678,16 @@ fn end_to_end_run_command_grant_reuse_invalidation_and_activity() {
             "arguments": { "host": "staging", "command": "whoami" }
         }
     }));
-    let (lock_id, _) = wait_for_decision(&mut app, &host);
-    app.update(|cx| {
-        host.update(cx, |h, _| {
-            assert!(
-                h.decisions
-                    .answer(lock_id, CHOICE_ALLOW_ONCE, Instant::now())
-                    .is_some()
-            );
-        });
-    });
+    let (lock_id, _) = rig.wait_for_decision(&mut app);
+    rig.answer(&mut app, lock_id, CHOICE_ALLOW_ONCE);
     let after_lock = mcp.recv_id("run-after-lock", &app);
     assert_eq!(after_lock["result"]["isError"], false);
 
     // 6. Pause agents rejects list_hosts and run_command with agents_paused.
-    app.update(|cx| host.update(cx, |h, _| h.set_paused(true)));
+    app.update(|cx| {
+        rig.coordinator
+            .update(cx, |c, cx| c.set_paused(true, cx).unwrap());
+    });
     mcp.send(json!({
         "jsonrpc": "2.0",
         "id": "paused-run",
@@ -806,7 +704,10 @@ fn end_to_end_run_command_grant_reuse_invalidation_and_activity() {
     );
 
     // 7. Unknown host, empty command, and oversized command are denied without dialing SSH.
-    app.update(|cx| host.update(cx, |h, _| h.set_paused(false)));
+    app.update(|cx| {
+        rig.coordinator
+            .update(cx, |c, cx| c.set_paused(false, cx).unwrap());
+    });
     let conns_before = server.connections.load(Ordering::SeqCst);
     for (id, h_name, cmd) in [
         ("bad-host", "ssh-config-only", "ls".to_owned()),
@@ -846,13 +747,15 @@ fn decision_expiry_pre_dispatch_cancel_and_post_dispatch_unknown_outcome() {
 
     let mut app = TestApp::new();
     app.update(|cx| SshRuntime::install(cx).unwrap());
-    let host = app.update(|cx| {
-        cx.new(|cx| {
-            let mut h = FakeHost::new(dir.path().to_path_buf(), known_hosts, vec![staging]);
-            h.decision_timeout = Duration::from_secs(60);
-            h.start_broker(cx);
-            h
-        })
+    let rig = CoordinatorRig::install(
+        &mut app,
+        dir.path().to_path_buf(),
+        known_hosts,
+        vec![staging],
+    );
+    app.update(|cx| {
+        rig.coordinator
+            .update(cx, |c, _| c.set_decision_timeout(Duration::from_secs(60)));
     });
     let mcp = McpHarness::start(socket_path(dir.path()), &app);
 
@@ -866,10 +769,10 @@ fn decision_expiry_pre_dispatch_cancel_and_post_dispatch_unknown_outcome() {
             "arguments": { "host": "staging", "command": "uptime" }
         }
     }));
-    let _ = wait_for_decision(&mut app, &host);
+    let _ = rig.wait_for_decision(&mut app);
     app.update(|cx| {
-        let expired = host.update(cx, |h, _| {
-            h.decisions.sweep(Instant::now() + Duration::from_secs(61))
+        let expired = rig.decisions.update(cx, |d, cx| {
+            d.sweep_at(Instant::now() + Duration::from_secs(61), cx)
         });
         assert_eq!(expired, 1);
     });
@@ -883,7 +786,8 @@ fn decision_expiry_pre_dispatch_cancel_and_post_dispatch_unknown_outcome() {
     assert_eq!(exp["result"]["structuredContent"]["stderr"], "");
     assert_eq!(server.connections.load(Ordering::SeqCst), 0);
 
-    // 2. Pre-dispatch notifications/cancelled dismisses pending Decision cleanly.
+    // 2. Pre-dispatch notifications/cancelled dismisses pending Decision cleanly and records no outcome.
+    let outcomes_before_cancel = rig.outcomes.borrow().len();
     mcp.send(json!({
         "jsonrpc": "2.0",
         "id": "can-1",
@@ -893,15 +797,21 @@ fn decision_expiry_pre_dispatch_cancel_and_post_dispatch_unknown_outcome() {
             "arguments": { "host": "staging", "command": "uptime" }
         }
     }));
-    let _ = wait_for_decision(&mut app, &host);
+    let _ = rig.wait_for_decision(&mut app);
     mcp.send(json!({
         "jsonrpc": "2.0",
         "method": "notifications/cancelled",
         "params": { "requestId": "can-1" }
     }));
     wait_until(&mut app, |app| {
-        app.update(|cx| host.update(cx, |h, _| h.decisions.front(Instant::now()).is_none()))
+        app.read(|cx| rig.decisions.read(cx).is_empty())
     });
+    app.run_until_parked();
+    assert_eq!(
+        rig.outcomes.borrow().len(),
+        outcomes_before_cancel,
+        "pre-dispatch caller cancel must leave no outcome"
+    );
     assert_eq!(server.connections.load(Ordering::SeqCst), 0);
 
     // 3. Post-dispatch cancel records unknown_outcome.
@@ -914,29 +824,19 @@ fn decision_expiry_pre_dispatch_cancel_and_post_dispatch_unknown_outcome() {
             "arguments": { "host": "staging", "command": "sleep 5" }
         }
     }));
-    let (id, _) = wait_for_decision(&mut app, &host);
-    app.update(|cx| {
-        host.update(cx, |h, _| {
-            assert!(
-                h.decisions
-                    .answer(id, CHOICE_ALLOW_ONCE, Instant::now())
-                    .is_some()
-            );
-        });
-    });
+    let (id, _) = rig.wait_for_decision(&mut app);
+    rig.answer(&mut app, id, CHOICE_ALLOW_ONCE);
     wait_until(&mut app, |_| server.connections.load(Ordering::SeqCst) >= 1);
     mcp.send(json!({
         "jsonrpc": "2.0",
         "method": "notifications/cancelled",
         "params": { "requestId": "can-2" }
     }));
-    wait_until(&mut app, |app| {
-        app.update(|cx| {
-            host.read(cx)
-                .outcomes
-                .iter()
-                .any(|o| o.kind == super::broker_exec::AgentOutcomeKind::UnknownOutcome)
-        })
+    wait_until(&mut app, |_| {
+        rig.outcomes
+            .borrow()
+            .iter()
+            .any(|o| o.kind == AgentOutcomeKind::UnknownOutcome)
     });
 }
 
@@ -997,20 +897,16 @@ fn headless_login_fails_closed_on_locked_vault_unknown_host_key_and_2fa() {
         Keeper::lock(cx);
     });
 
-    let host = app.update(|cx| {
-        cx.new(|cx| {
-            let mut h = FakeHost::new(
-                dir.path().to_path_buf(),
-                known_hosts,
-                vec![vault_conn, challenge_conn],
-            );
-            h.start_broker(cx);
-            h
-        })
-    });
+    let rig = CoordinatorRig::install(
+        &mut app,
+        dir.path().to_path_buf(),
+        known_hosts,
+        vec![vault_conn, challenge_conn],
+    );
     let mcp = McpHarness::start(socket_path(dir.path()), &app);
 
-    // 1. Locked vault -> user_action_required (vault_locked).
+    // 1. Locked vault -> enqueues AgentVaultUnlock wait; cancelling fails closed with vault_locked
+    //    without touching macOS Keychain.
     mcp.send(json!({
         "jsonrpc": "2.0",
         "id": "v-1",
@@ -1020,15 +916,12 @@ fn headless_login_fails_closed_on_locked_vault_unknown_host_key_and_2fa() {
             "arguments": { "host": "vault-host", "command": "id" }
         }
     }));
-    let (id, _) = wait_for_decision(&mut app, &host);
+    let (id, _) = rig.wait_for_decision(&mut app);
+    rig.answer(&mut app, id, CHOICE_ALLOW_ONCE);
+    wait_until(&mut app, |app| rig.has_vault_unlock(app));
     app.update(|cx| {
-        host.update(cx, |h, _| {
-            assert!(
-                h.decisions
-                    .answer(id, CHOICE_ALLOW_ONCE, Instant::now())
-                    .is_some()
-            );
-        });
+        rig.decisions
+            .update(cx, |d, cx| d.cancel_agent_vault_unlocks(cx));
     });
     let v1 = mcp.recv_id("v-1", &app);
     assert_eq!(
@@ -1056,16 +949,8 @@ fn headless_login_fails_closed_on_locked_vault_unknown_host_key_and_2fa() {
             "arguments": { "host": "twofa-host", "command": "id" }
         }
     }));
-    let (id, _) = wait_for_decision(&mut app, &host);
-    app.update(|cx| {
-        host.update(cx, |h, _| {
-            assert!(
-                h.decisions
-                    .answer(id, CHOICE_ALLOW_ONCE, Instant::now())
-                    .is_some()
-            );
-        });
-    });
+    let (id, _) = rig.wait_for_decision(&mut app);
+    rig.answer(&mut app, id, CHOICE_ALLOW_ONCE);
     let c1 = mcp.recv_id("c-1", &app);
     assert_eq!(
         c1["result"]["structuredContent"]["error"],
@@ -1113,13 +998,12 @@ fn list_hosts_query_ranks_exact_match_first_and_reports_grant_active() {
 
     let mut app = TestApp::new();
     app.update(|cx| SshRuntime::install(cx).unwrap());
-    let host = app.update(|cx| {
-        cx.new(|cx| {
-            let mut h = FakeHost::new(dir.path().to_path_buf(), known_hosts, connections);
-            h.start_broker(cx);
-            h
-        })
-    });
+    let rig = CoordinatorRig::install(
+        &mut app,
+        dir.path().to_path_buf(),
+        known_hosts,
+        connections.clone(),
+    );
     let mcp = McpHarness::start(socket_path(dir.path()), &app);
 
     // 1. Query ranks exact alias first, then prefix, substring, host/user, then group/tags.
@@ -1175,15 +1059,10 @@ fn list_hosts_query_ranks_exact_match_first_and_reports_grant_active() {
 
     // 2. Granting "alpha" sets grant_active = true only for "alpha".
     app.update(|cx| {
-        host.update(cx, |h, _| {
-            let alpha = h
-                .connections
-                .iter()
-                .find(|c| c.name == "alpha")
-                .unwrap()
-                .clone();
-            let fp = GrantFingerprint::for_connection(&alpha, &h.connections);
-            h.grants.insert("alpha", fp, SystemTime::now());
+        rig.coordinator.update(cx, |c, cx| {
+            let alpha = connections.iter().find(|x| x.name == "alpha").unwrap();
+            let fp = GrantFingerprint::for_connection(alpha, &connections);
+            c.record_grant("alpha", fp, cx);
         });
     });
 
@@ -1201,16 +1080,12 @@ fn list_hosts_query_ranks_exact_match_first_and_reports_grant_active() {
     assert_eq!(hosts[0]["grant_active"], true);
     assert!(hosts[1..].iter().all(|h| h["grant_active"] == json!(false)));
 
-    // 3. Editing "alpha" invalidates its fingerprint so grant_active drops back to false.
+    // 3. Editing "alpha" via on_connections_changed invalidates its Grant so grant_active drops to false.
+    let mut edited = connections.clone();
+    edited.iter_mut().find(|c| c.name == "alpha").unwrap().host = "10.0.0.99".into();
     app.update(|cx| {
-        host.update(cx, |h, _| {
-            let alpha = h
-                .connections
-                .iter_mut()
-                .find(|c| c.name == "alpha")
-                .unwrap();
-            alpha.host = "10.0.0.99".into();
-        });
+        rig.coordinator
+            .update(cx, |c, cx| c.on_connections_changed(&edited, cx));
     });
     mcp.send(json!({
         "jsonrpc": "2.0",
@@ -1284,20 +1159,20 @@ fn run_command_timeout_reports_all_three_phases_and_partial_output() {
 
     let mut app = TestApp::new();
     app.update(|cx| SshRuntime::install(cx).unwrap());
-    let host = app.update(|cx| {
-        cx.new(|cx| {
-            let mut h = FakeHost::new(
-                dir.path().to_path_buf(),
-                known_hosts,
-                vec![live.clone(), stalled.clone()],
-            );
-            for conn in [&live, &stalled] {
-                let fp = GrantFingerprint::for_connection(conn, &h.connections);
-                h.grants.insert(conn.name.clone(), fp, SystemTime::now());
+    let conns = vec![live.clone(), stalled.clone()];
+    let rig = CoordinatorRig::install(
+        &mut app,
+        dir.path().to_path_buf(),
+        known_hosts,
+        conns.clone(),
+    );
+    app.update(|cx| {
+        rig.coordinator.update(cx, |c, cx| {
+            for conn in &conns {
+                let fp = GrantFingerprint::for_connection(conn, &conns);
+                c.record_grant(&conn.name, fp, cx);
             }
-            h.start_broker(cx);
-            h
-        })
+        });
     });
     let mcp = McpHarness::start(socket_path(dir.path()), &app);
 
@@ -1411,7 +1286,7 @@ fn run_command_timeout_reports_all_three_phases_and_partial_output() {
             >= 900
     );
 
-    let _ = host;
+    let _ = rig;
     let _ = blackhole_thread.join();
 }
 
@@ -1460,18 +1335,12 @@ fn vault_unlock_wait_resumes_once_and_never_runs_expired_or_cancelled_requests()
         Keeper::lock(cx);
     });
 
-    let host = app.update(|cx| {
-        cx.new(|cx| {
-            let mut h = FakeHost::new(
-                dir.path().to_path_buf(),
-                known_hosts,
-                vec![vault_conn.clone()],
-            );
-            h.enable_vault_wait = true;
-            h.start_broker(cx);
-            h
-        })
-    });
+    let rig = CoordinatorRig::install(
+        &mut app,
+        dir.path().to_path_buf(),
+        known_hosts,
+        vec![vault_conn.clone()],
+    );
     let mcp = McpHarness::start(socket_path(dir.path()), &app);
     mcp.send(json!({
         "jsonrpc": "2.0",
@@ -1481,7 +1350,8 @@ fn vault_unlock_wait_resumes_once_and_never_runs_expired_or_cancelled_requests()
     }));
     let _ = mcp.recv_id("init", &app);
 
-    // 1. Approval gate runs FIRST; vault wait starts only after approval and resumes once unlocked.
+    // 1. Approval gate runs FIRST; vault wait starts only after approval and resumes once unlocked
+    //    via the real Keeper::subscribe wiring on AgentCoordinator (with zero windows open!).
     mcp.send(json!({
         "jsonrpc": "2.0",
         "id": "vw-1",
@@ -1492,58 +1362,29 @@ fn vault_unlock_wait_resumes_once_and_never_runs_expired_or_cancelled_requests()
             "_meta": { "progressToken": "p-vw-1" }
         }
     }));
-    let (dec_id, _) = wait_for_decision(&mut app, &host);
+    let (dec_id, _) = rig.wait_for_decision(&mut app);
     // While approval is pending, no vault unlock waiter may exist yet.
-    app.update(|cx| {
-        assert!(
-            !host
-                .read(cx)
-                .decisions
-                .has_matching(|k| *k == FakeDecisionKind::VaultUnlock)
-        );
-        host.update(cx, |h, _| {
-            assert!(
-                h.decisions
-                    .answer(dec_id, CHOICE_ALLOW_UNTIL_LOCK, Instant::now())
-                    .is_some()
-            );
-        });
-    });
+    assert!(!rig.has_vault_unlock(&mut app));
+    rig.answer(&mut app, dec_id, CHOICE_ALLOW_UNTIL_LOCK);
 
     // Vault waiter appears + background attention cue fires; zero SSH dials or Keychain attempts yet.
-    wait_until(&mut app, |app| {
-        app.update(|cx| {
-            host.read(cx)
-                .decisions
-                .has_matching(|k| *k == FakeDecisionKind::VaultUnlock)
-        })
-    });
+    wait_until(&mut app, |app| rig.has_vault_unlock(app));
     assert_eq!(server.connections.load(Ordering::SeqCst), 0);
     app.update(|cx| {
         assert!(!Keeper::keychain_attempted(cx));
         {
-            let cues = host.read(cx).attention.cues.lock().unwrap();
+            let cues = rig.attention.cues.lock().unwrap();
             assert!(cues.iter().any(|c| c.title.contains("Unlock vault")));
         }
-        // Human unlocks the vault -> waiting request resumes once and succeeds.
+        // Human unlocks the vault -> Keeper::subscribe auto-resolves the waiting Decision!
         Keeper::adopt(make_vault(), cx);
-        host.update(cx, |h, _| {
-            assert_eq!(
-                h.decisions.resolve_where(
-                    |k| *k == FakeDecisionKind::VaultUnlock,
-                    VAULT_UNLOCKED_CHOICE,
-                    Instant::now()
-                ),
-                1
-            );
-        });
     });
 
     let mut saw_vault_progress = false;
     let res1 = loop {
         let msg = mcp.recv_next(&app);
         if msg.get("method").and_then(Value::as_str) == Some("notifications/progress")
-            && msg["params"]["message"] == super::broker::WAITING_FOR_VAULT_UNLOCK_MESSAGE
+            && msg["params"]["message"] == WAITING_FOR_VAULT_UNLOCK_MESSAGE
         {
             saw_vault_progress = true;
             continue;
@@ -1560,7 +1401,7 @@ fn vault_unlock_wait_resumes_once_and_never_runs_expired_or_cancelled_requests()
     );
     assert_eq!(server.connections.load(Ordering::SeqCst), 1);
 
-    // 2. Lock vault again (grant stays active in FakeHost unless lock_on_sleep); wait expires ->
+    // 2. Lock vault again (grant stays active unless lock_on_sleep); wait expires ->
     //    returns vault_locked, and unlocking later MUST NOT execute the expired command.
     app.update(Keeper::lock);
     mcp.send(json!({
@@ -1569,20 +1410,12 @@ fn vault_unlock_wait_resumes_once_and_never_runs_expired_or_cancelled_requests()
         "method": "tools/call",
         "params": { "name": "run_command", "arguments": { "host": "alpha", "command": "stale-cmd" } }
     }));
-    wait_until(&mut app, |app| {
-        app.update(|cx| {
-            host.read(cx)
-                .decisions
-                .has_matching(|k| *k == FakeDecisionKind::VaultUnlock)
-        })
-    });
+    wait_until(&mut app, |app| rig.has_vault_unlock(app));
     app.update(|cx| {
-        host.update(cx, |h, _| {
-            assert_eq!(
-                h.decisions.sweep(Instant::now() + Duration::from_secs(61)),
-                1
-            );
+        let expired = rig.decisions.update(cx, |d, cx| {
+            d.sweep_at(Instant::now() + Duration::from_secs(61), cx)
         });
+        assert_eq!(expired, 1);
     });
     let exp_res = mcp.recv_id("vw-exp", &app);
     assert_eq!(exp_res["result"]["isError"], true);
@@ -1598,17 +1431,8 @@ fn vault_unlock_wait_resumes_once_and_never_runs_expired_or_cancelled_requests()
     // Unlocking the vault later must not run stale-cmd.
     app.update(|cx| {
         Keeper::adopt(make_vault(), cx);
-        host.update(cx, |h, _| {
-            assert_eq!(
-                h.decisions.resolve_where(
-                    |k| *k == FakeDecisionKind::VaultUnlock,
-                    VAULT_UNLOCKED_CHOICE,
-                    Instant::now()
-                ),
-                0
-            );
-        });
     });
+    app.run_until_parked();
     assert_eq!(server.connections.load(Ordering::SeqCst), 1);
     assert_eq!(*server.commands.lock().unwrap(), vec!["uptime".to_owned()]);
 
@@ -1620,21 +1444,13 @@ fn vault_unlock_wait_resumes_once_and_never_runs_expired_or_cancelled_requests()
         "method": "tools/call",
         "params": { "name": "run_command", "arguments": { "host": "alpha", "command": "cancelled-cmd" } }
     }));
-    wait_until(&mut app, |app| {
-        app.update(|cx| {
-            host.read(cx)
-                .decisions
-                .has_matching(|k| *k == FakeDecisionKind::VaultUnlock)
-        })
-    });
+    wait_until(&mut app, |app| rig.has_vault_unlock(app));
     app.update(|cx| {
-        host.update(cx, |h, _| {
-            assert_eq!(
-                h.decisions
-                    .cancel_where(|k| *k == FakeDecisionKind::VaultUnlock),
-                1
-            );
-        });
+        assert_eq!(
+            rig.decisions
+                .update(cx, |d, cx| d.cancel_agent_vault_unlocks(cx)),
+            1
+        );
     });
     let cancel_res = mcp.recv_id("vw-cancel", &app);
     assert_eq!(cancel_res["result"]["isError"], true);
@@ -1688,14 +1504,18 @@ fn tern_exec_streams_before_exit_separates_stdout_stderr_preserves_exit_code_and
 
     let mut app = TestApp::new();
     app.update(|cx| SshRuntime::install(cx).unwrap());
-    let host = app.update(|cx| {
-        cx.new(|cx| {
-            let mut h = FakeHost::new(dir.path().to_path_buf(), known_hosts, vec![alpha.clone()]);
-            let fp = GrantFingerprint::for_connection(&alpha, &h.connections);
-            h.grants.insert("alpha", fp, SystemTime::now());
-            h.start_broker(cx);
-            h
-        })
+    let conns = vec![alpha.clone()];
+    let rig = CoordinatorRig::install(
+        &mut app,
+        dir.path().to_path_buf(),
+        known_hosts,
+        conns.clone(),
+    );
+    app.update(|cx| {
+        rig.coordinator.update(cx, |c, cx| {
+            let fp = GrantFingerprint::for_connection(&alpha, &conns);
+            c.record_grant("alpha", fp, cx);
+        });
     });
     let sock = socket_path(dir.path());
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -1752,12 +1572,10 @@ fn tern_exec_streams_before_exit_separates_stdout_stderr_preserves_exit_code_and
     assert_eq!(exit_code, 7);
     assert_eq!(format!("{first_out}{rest_out}"), "first-line\n");
     assert_eq!(stderr_text, "warn-line\n");
-    app.update(|cx| {
-        assert_eq!(
-            host.read(cx).activities.last().map(String::as_str),
-            Some("tern exec ran command on alpha (exit 7)")
-        );
-    });
+    assert_eq!(
+        rig.activities.borrow().last().map(String::as_str),
+        Some("tern exec ran command on alpha (exit 7)")
+    );
 
     // 2. Ctrl-C during follow stream returns 130 promptly after first line arrives.
     let (mut out_w, mut out_r) = tokio::io::duplex(16 * 1024);
@@ -1804,5 +1622,211 @@ fn tern_exec_streams_before_exit_separates_stdout_stderr_preserves_exit_code_and
         err_out.contains("remote process stop is not guaranteed"),
         "expected honest RFC 4254 signal note in stderr, got: {err_out}"
     );
-    let _ = host;
+    let _ = rig;
+}
+
+#[cfg(unix)]
+#[test]
+fn host_edit_cancels_pending_decision_and_invalidates_grant_without_touching_other_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    let known_hosts = dir.path().join("known_hosts");
+    let bastion = Connection {
+        name: "bastion".into(),
+        host: "10.0.0.1".into(),
+        port: 22,
+        user: "ops".into(),
+        ..Connection::default()
+    };
+    let mut app_host = Connection {
+        name: "app".into(),
+        host: "10.0.0.2".into(),
+        port: 22,
+        user: "deploy".into(),
+        proxy_jump: "bastion".into(),
+        ..Connection::default()
+    };
+    let other = Connection {
+        name: "other".into(),
+        host: "10.0.0.3".into(),
+        port: 22,
+        user: "deploy".into(),
+        ..Connection::default()
+    };
+    let conns = vec![bastion.clone(), app_host.clone(), other.clone()];
+
+    let mut app = TestApp::new();
+    app.update(|cx| SshRuntime::install(cx).unwrap());
+    let rig = CoordinatorRig::install(
+        &mut app,
+        dir.path().to_path_buf(),
+        known_hosts,
+        conns.clone(),
+    );
+    let mcp = McpHarness::start(socket_path(dir.path()), &app);
+
+    // Record a Grant for "other" so we verify it survives edits to "app" and "bastion".
+    app.update(|cx| {
+        rig.coordinator.update(cx, |c, cx| {
+            let fp = GrantFingerprint::for_connection(&other, &conns);
+            c.record_grant("other", fp, cx);
+        });
+    });
+
+    // 1. Direct edit of "app"'s host cancels its pending Agent Decision immediately.
+    mcp.send(json!({
+        "jsonrpc": "2.0",
+        "id": "edit-1",
+        "method": "tools/call",
+        "params": { "name": "run_command", "arguments": { "host": "app", "command": "uptime" } }
+    }));
+    let _ = rig.wait_for_decision(&mut app);
+
+    app_host.host = "10.0.0.99".into();
+    let edited = vec![bastion.clone(), app_host.clone(), other.clone()];
+    app.update(|cx| {
+        rig.coordinator
+            .update(cx, |c, cx| c.on_connections_changed(&edited, cx));
+    });
+    let r1 = mcp.recv_id("edit-1", &app);
+    assert_eq!(r1["result"]["isError"], true);
+    assert_eq!(r1["result"]["structuredContent"]["error"], "denied");
+    assert!(app.read(|cx| rig.decisions.read(cx).is_empty()));
+    assert_eq!(
+        app.read(|cx| rig.coordinator.read(cx).snapshot().grants.len()),
+        1,
+        "other host's Grant must survive"
+    );
+
+    // 2. Transitive edit of "bastion" (referenced via ProxyJump) ALSO cancels "app"'s pending card.
+    mcp.send(json!({
+        "jsonrpc": "2.0",
+        "id": "edit-2",
+        "method": "tools/call",
+        "params": { "name": "run_command", "arguments": { "host": "app", "command": "uptime" } }
+    }));
+    let _ = rig.wait_for_decision(&mut app);
+
+    let mut bastion2 = bastion;
+    bastion2.port = 2222;
+    let edited2 = vec![bastion2, app_host, other];
+    app.update(|cx| {
+        rig.coordinator
+            .update(cx, |c, cx| c.on_connections_changed(&edited2, cx));
+    });
+    let r2 = mcp.recv_id("edit-2", &app);
+    assert_eq!(r2["result"]["isError"], true);
+    assert_eq!(r2["result"]["structuredContent"]["error"], "denied");
+    assert!(app.read(|cx| rig.decisions.read(cx).is_empty()));
+}
+
+#[cfg(unix)]
+#[test]
+fn invalidation_matrix_clears_grants_and_agent_decisions_while_preserving_clipboard() {
+    let dir = tempfile::tempdir().unwrap();
+    let known_hosts = dir.path().join("known_hosts");
+    let staging = Connection {
+        name: "staging".into(),
+        host: "10.0.0.1".into(),
+        port: 22,
+        user: "deploy".into(),
+        ..Connection::default()
+    };
+    let conns = vec![staging.clone()];
+
+    let mut app = TestApp::new();
+    app.update(|cx| SshRuntime::install(cx).unwrap());
+    let rig = CoordinatorRig::install(
+        &mut app,
+        dir.path().to_path_buf(),
+        known_hosts,
+        conns.clone(),
+    );
+
+    let seed = |app: &mut TestApp| {
+        app.update(|cx| {
+            rig.coordinator.update(cx, |c, cx| {
+                let fp = GrantFingerprint::for_connection(&staging, &conns);
+                c.record_grant("staging", fp, cx);
+            });
+            rig.decisions.update(cx, |d, cx| {
+                let _ = d.enqueue_agent_approval(
+                    "staging".into(),
+                    DecisionPrompt::new("Run uptime?", Vec::new()),
+                    Some(Duration::from_secs(60)),
+                    cx,
+                );
+                let _ = d.enqueue_agent_vault_unlock(
+                    "Claude Code",
+                    "staging",
+                    Duration::from_secs(60),
+                    cx,
+                );
+                d.enqueue_clipboard(
+                    gpui::WeakEntity::new_invalid(),
+                    "user@staging".into(),
+                    "Allow clipboard?".into(),
+                    Vec::new(),
+                    cx,
+                );
+            });
+        });
+    };
+
+    // 1. Sleep / screen lock clears Grant + Agent Approval + Agent Vault Unlock, leaves Clipboard.
+    seed(&mut app);
+    app.update(|cx| {
+        let count = rig
+            .coordinator
+            .update(cx, |c, cx| c.on_sleep_or_lock(Cause::Sleep, cx));
+        assert_eq!(count.grants, 1);
+        assert_eq!(count.decisions, 2);
+        assert!(rig.coordinator.read(cx).snapshot().grants.is_empty());
+        assert!(
+            rig.decisions
+                .read(cx)
+                .has_matching(|k| matches!(k, DecisionKind::Clipboard { .. }))
+        );
+        assert!(
+            !rig.decisions
+                .read(cx)
+                .has_matching(|k| matches!(k, DecisionKind::AgentApproval { .. }))
+        );
+        assert!(!rig.decisions.read(cx).has_agent_vault_unlocks());
+    });
+
+    // 2. Pause clears Grant + Agent Decisions.
+    seed(&mut app);
+    app.update(|cx| {
+        rig.coordinator
+            .update(cx, |c, cx| c.set_paused(true, cx).unwrap());
+        assert!(rig.coordinator.read(cx).snapshot().grants.is_empty());
+        assert!(!rig.decisions.read(cx).has_agent_vault_unlocks());
+        rig.coordinator
+            .update(cx, |c, cx| c.set_paused(false, cx).unwrap());
+    });
+
+    // 3. Revoke all clears Grant + Agent Decisions.
+    seed(&mut app);
+    app.update(|cx| {
+        let count = rig.coordinator.update(cx, |c, cx| c.revoke_all(cx));
+        assert_eq!(count.grants, 1);
+        assert_eq!(count.decisions, 2);
+        assert!(rig.coordinator.read(cx).snapshot().grants.is_empty());
+        assert!(!rig.decisions.read(cx).has_agent_vault_unlocks());
+    });
+
+    // 4. Disable clears Grant + Agent Decisions and stops broker.
+    seed(&mut app);
+    app.update(|cx| {
+        rig.coordinator
+            .update(cx, |c, cx| c.set_enabled(false, cx).unwrap());
+        assert!(!rig.coordinator.read(cx).has_broker());
+        assert!(rig.coordinator.read(cx).snapshot().grants.is_empty());
+        assert!(!rig.decisions.read(cx).has_agent_vault_unlocks());
+        assert!(
+            rig.decisions
+                .read(cx)
+                .has_matching(|k| matches!(k, DecisionKind::Clipboard { .. }))
+        );
+    });
 }

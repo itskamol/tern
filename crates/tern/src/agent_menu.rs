@@ -1,8 +1,9 @@
-//! The Mac menu bar keeps a hidden broker window reachable. Native callbacks only send UI intents.
+//! The Mac menu bar keeps the local Agent broker reachable even after the terminal window closes.
+//! Native callbacks only send UI intents over a bounded channel.
 #![allow(unsafe_code)]
 
 use async_channel::Sender;
-use gpui::{App, Context};
+use gpui::{App, Context, WeakEntity};
 use objc2::rc::Retained;
 use objc2::runtime::{ProtocolObject, Sel};
 use objc2::{
@@ -16,7 +17,8 @@ use objc2_user_notifications::{
 };
 
 use crate::agents::attention::AttentionKind;
-use crate::shell::{Shell, main_window, show_main_window};
+use crate::agents::coordinator::AgentCoordinator;
+use crate::shell::{ensure_main_window, main_window};
 
 #[derive(Debug, Clone, Copy)]
 enum Action {
@@ -82,17 +84,16 @@ pub(crate) struct AgentMenu {
 }
 
 pub(crate) fn reopen(cx: &mut App) {
-    if let Some(handle) = main_window(cx) {
-        let _ = handle.update(cx, |s, window, cx| {
-            if s.agent_menu().is_some() {
-                show_main_window(window, cx);
-            }
-        });
+    if main_window(cx).is_some() || AgentCoordinator::stays_resident(cx) {
+        let _ = ensure_main_window(cx);
     }
 }
 
 impl AgentMenu {
-    pub(crate) fn new(cx: &mut Context<Shell>) -> Option<Self> {
+    pub(crate) fn new(
+        coordinator: WeakEntity<AgentCoordinator>,
+        cx: &mut Context<AgentCoordinator>,
+    ) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
         let (tx, rx) = async_channel::bounded(16);
         let target = Target::alloc().set_ivars(tx);
@@ -127,20 +128,29 @@ impl AgentMenu {
         }
         let listener = cx.spawn(async move |_, cx| {
             while let Ok(action) = rx.recv().await {
-                cx.update(|cx| {
-                    let Some(handle) = main_window(cx) else {
-                        return;
-                    };
-                    let _ = handle.update(cx, |shell, window, cx| match action {
-                        Action::Open => show_main_window(window, cx),
-                        Action::Pause => {
-                            if let Err(e) = shell.set_agents_paused(!shell.agents_paused(), cx) {
-                                show_main_window(window, cx);
+                cx.update(|cx| match action {
+                    Action::Open => {
+                        let _ = ensure_main_window(cx);
+                    }
+                    Action::Pause => {
+                        let res = coordinator.update(cx, |c, cx| c.set_paused(!c.paused(), cx));
+                        if let Ok(Err(e)) = res
+                            && let Ok(handle) = ensure_main_window(cx)
+                        {
+                            let _ = handle.update(cx, |shell, _, cx| {
                                 shell.alert_failed(e.to_string(), cx);
-                            }
+                            });
                         }
-                        Action::Quit => shell.request_quit(window, cx),
-                    });
+                    }
+                    Action::Quit => {
+                        if let Some(handle) = main_window(cx) {
+                            let _ = handle.update(cx, |shell, window, cx| {
+                                shell.request_quit(window, cx);
+                            });
+                        } else {
+                            cx.quit();
+                        }
+                    }
                 });
             }
         });

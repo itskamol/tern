@@ -2,13 +2,13 @@
 //! message goes and [`crate::decisions`] owns the FIFO Decision queue; this file raises messages,
 //! schedules wake-ups, and draws the Decision card and Activity list.
 
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Instant, SystemTime};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Anchor, AnyElement, App, Context, Entity, InteractiveElement, IntoElement, MouseDownEvent,
-    ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Task,
-    WeakEntity, Window, anchored, deferred, div, point, px,
+    Anchor, AnyElement, Context, Entity, InteractiveElement, IntoElement, MouseDownEvent,
+    ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Task, Window,
+    anchored, deferred, div, point, px,
 };
 
 #[path = "shell_decision_card.rs"]
@@ -20,12 +20,9 @@ use decision_card::ChoiceCard;
 pub(crate) use toast::{Alert, CubicBezier};
 
 use super::Shell;
-use crate::agents::broker::VAULT_UNLOCKED_CHOICE;
 use crate::clipboard::Answer;
-use crate::decisions::{
-    DecisionChoice, DecisionId, DecisionPrompt, DecisionQueue, DecisionRequest, DecisionTag,
-    PendingDecision, QueueFull, sanitize_display_text,
-};
+use crate::decision_center::{DecisionCenter, DecisionKind};
+use crate::decisions::{DecisionChoice, DecisionId};
 use crate::messages::{Kind, Messages, Place, SHOWN_FOR, Work};
 use crate::session::Session;
 use crate::theme::{SPACE_SM, TITLEBAR_HEIGHT};
@@ -69,22 +66,6 @@ impl ListState {
     }
 }
 
-/// What a queued Decision represents inside the main window.
-#[derive(Debug)]
-enum DecisionKind {
-    Clipboard {
-        session: WeakEntity<Session>,
-        who: String,
-    },
-    External {
-        tag: DecisionTag,
-    },
-    AgentVaultUnlock {
-        caller: String,
-        host: String,
-    },
-}
-
 fn clipboard_choices() -> Vec<DecisionChoice> {
     vec![
         DecisionChoice::primary(CLIPBOARD_ONCE, "Allow once"),
@@ -97,18 +78,12 @@ fn clipboard_choices() -> Vec<DecisionChoice> {
 pub(super) struct ActivityUi {
     /// The snackbar an Alert shows as; nothing outside this module can show one.
     snackbars: toast::Snackbars,
-    /// Questions tern cannot go on without, oldest first; the first one's card shows.
-    decisions: DecisionQueue<DecisionKind>,
     /// Which Decision currently has its full multi-line command expanded.
     expanded_decision: Option<DecisionId>,
     messages: Messages,
     list_state: ListState,
     /// The one wake-up for when the newest Activity's time is up; a newer one replaces it.
     wake: Option<Task<()>>,
-    /// The one wake-up for Decision countdown ticks and expiry deadlines; `None` when idle.
-    decision_timer: Option<Task<()>>,
-    /// Watches external Decision cancellation signals while Decisions are pending.
-    decision_cancel_watch: Option<Task<()>>,
 }
 
 impl Shell {
@@ -185,6 +160,18 @@ impl Shell {
             .map(|(place, text)| (place, SharedString::from(text.to_owned())))
     }
 
+    /// Records a newly enqueued Decision in the window's Activity history.
+    pub(super) fn record_decision_message(&mut self, question: &str) {
+        self.activity.messages.raise(
+            Kind::Decision,
+            question,
+            false,
+            false,
+            SystemTime::now(),
+            Instant::now(),
+        );
+    }
+
     /// A session holds a clipboard write (the setting is Ask): its Decision waits in line. A
     /// second write from the same session replaces the held text, not the question.
     pub(super) fn ask_clipboard(
@@ -193,164 +180,21 @@ impl Shell {
         chars: usize,
         cx: &mut Context<Self>,
     ) {
-        self.prune_stale_decisions(cx);
         let weak = session.downgrade();
-        let already_waiting = self.activity.decisions.has_matching(
-            |kind| matches!(kind, DecisionKind::Clipboard { session, .. } if *session == weak),
-        );
-        if !already_waiting {
-            let who = session.read(cx).label();
-            let question = crate::clipboard::question(&who, chars);
-            let now = Instant::now();
-            self.activity.messages.raise(
-                Kind::Decision,
-                &question,
-                false,
-                false,
-                SystemTime::now(),
-                now,
-            );
-            let request = DecisionRequest::new(
-                DecisionKind::Clipboard { session: weak, who },
-                DecisionPrompt::new(question, clipboard_choices()),
-            );
-            if self.activity.decisions.enqueue(request, now).is_err() {
-                tracing::warn!("decision_queue_full");
-            }
-            self.sync_decision_tasks(cx);
-        }
-        cx.notify();
-    }
-
-    /// Enqueues a non-clipboard Decision (such as an Agent approval request) in FIFO order.
-    ///
-    /// # Errors
-    /// Returns [`QueueFull`] when the Decision queue is already at its pending limit.
-    pub(crate) fn ask_decision(
-        &mut self,
-        tag: DecisionTag,
-        prompt: DecisionPrompt,
-        timeout: Option<Duration>,
-        cx: &mut Context<Self>,
-    ) -> Result<PendingDecision, QueueFull> {
-        self.prune_stale_decisions(cx);
-        let now = Instant::now();
-        self.activity.messages.raise(
-            Kind::Decision,
-            &prompt.question,
-            false,
-            false,
-            SystemTime::now(),
-            now,
-        );
-        let mut request = DecisionRequest::new(DecisionKind::External { tag }, prompt);
-        if let Some(timeout) = timeout {
-            request = request.with_timeout(timeout);
-        }
-        let pending = self.activity.decisions.enqueue(request, now)?;
-        self.sync_decision_tasks(cx);
-        cx.notify();
-        Ok(pending)
-    }
-
-    /// Enqueues an Agent Vault unlock Decision in FIFO order; its `timeout` starts only when it
-    /// reaches the front of the queue.
-    ///
-    /// # Errors
-    /// Returns [`QueueFull`] when the Decision queue is already at its pending limit.
-    pub(super) fn enqueue_agent_vault_unlock(
-        &mut self,
-        caller: &str,
-        host: &str,
-        timeout: Duration,
-        cx: &mut Context<Self>,
-    ) -> Result<PendingDecision, QueueFull> {
-        self.prune_stale_decisions(cx);
-        let caller = sanitize_display_text(caller);
-        let host = sanitize_display_text(host);
-        let question = format!("Unlock vault for {host}");
-        let now = Instant::now();
-        self.activity.messages.raise(
-            Kind::Decision,
-            &question,
-            false,
-            false,
-            SystemTime::now(),
-            now,
-        );
-        let request = DecisionRequest::new(
-            DecisionKind::AgentVaultUnlock { caller, host },
-            DecisionPrompt::new(question, Vec::new()),
-        )
-        .with_timeout(timeout);
-        let pending = self.activity.decisions.enqueue(request, now)?;
-        self.sync_decision_tasks(cx);
-        cx.notify();
-        Ok(pending)
-    }
-
-    pub(super) fn has_agent_vault_unlocks(&self) -> bool {
-        self.activity
-            .decisions
-            .has_matching(|kind| matches!(kind, DecisionKind::AgentVaultUnlock { .. }))
-    }
-
-    pub(super) fn resolve_agent_vault_unlocks(&mut self, cx: &mut Context<Self>) -> usize {
-        let resolved = self.activity.decisions.resolve_where(
-            |kind| matches!(kind, DecisionKind::AgentVaultUnlock { .. }),
-            VAULT_UNLOCKED_CHOICE,
-            Instant::now(),
-        );
-        if resolved > 0 {
-            self.sync_decision_tasks(cx);
-            cx.notify();
-        }
-        resolved
-    }
-
-    pub(super) fn cancel_agent_vault_unlocks(&mut self, cx: &mut Context<Self>) -> usize {
-        let cancelled = self
-            .activity
-            .decisions
-            .cancel_where(|kind| matches!(kind, DecisionKind::AgentVaultUnlock { .. }));
-        if cancelled > 0 {
-            self.sync_decision_tasks(cx);
-            cx.notify();
-        }
-        cancelled
-    }
-
-    /// Cancels every pending external Decision matching `tag` (including Agent vault-unlock
-    /// Decisions when `tag` is [`DecisionTag::Agent`]) without disturbing clipboard Decisions.
-    pub(crate) fn cancel_decisions_for(
-        &mut self,
-        tag: &DecisionTag,
-        cx: &mut Context<Self>,
-    ) -> usize {
-        let cancelled = self.activity.decisions.cancel_where(|kind| match kind {
-            DecisionKind::External { tag: entry_tag } => entry_tag == tag,
-            DecisionKind::AgentVaultUnlock { .. } => *tag == DecisionTag::Agent,
-            DecisionKind::Clipboard { .. } => false,
+        let who = session.read(cx).label();
+        let question = crate::clipboard::question(&who, chars);
+        DecisionCenter::global(cx).update(cx, |d, cx| {
+            d.enqueue_clipboard(weak, who, question, clipboard_choices(), cx);
         });
-        if !self.has_agent_vault_unlocks() {
-            self.clear_agent_vault_prompt(cx);
-        }
-        if cancelled > 0 {
-            self.sync_decision_tasks(cx);
-            cx.notify();
-        }
-        cancelled
     }
 
     /// The person clicked one of the front Decision's choices. Late or mismatched clicks are
     /// ignored by [`DecisionQueue::answer`].
     fn answer_decision(&mut self, id: DecisionId, choice: &str, cx: &mut Context<Self>) {
-        let now = Instant::now();
-        self.prune_stale_decisions(cx);
-        let resolved = self.activity.decisions.answer(id, choice, now);
         if self.activity.expanded_decision == Some(id) {
             self.activity.expanded_decision = None;
         }
+        let resolved = DecisionCenter::global(cx).update(cx, |d, cx| d.answer(id, choice, cx));
         if let Some(DecisionKind::Clipboard { session, .. }) = resolved {
             let answer = match choice {
                 CLIPBOARD_ONCE => Some(Answer::Once),
@@ -362,121 +206,26 @@ impl Shell {
                 session.update(cx, |s, cx| s.answer_clipboard(answer, cx));
             }
         }
-        self.sync_decision_tasks(cx);
         cx.notify();
     }
 
     /// Drops the clipboard Decisions of `alias`'s sessions: their writes went through or are gone.
     /// Non-clipboard Decisions for `alias` stay queued.
     pub(super) fn forget_decisions_of(&mut self, alias: &str, cx: &mut Context<Self>) {
-        let removed = self.activity.decisions.cancel_where(|kind| match kind {
-            DecisionKind::Clipboard { session, .. } => session
-                .upgrade()
-                .is_none_or(|s| s.read(cx).alias() == alias),
-            DecisionKind::External { .. } | DecisionKind::AgentVaultUnlock { .. } => false,
-        });
-        if removed > 0 {
-            self.sync_decision_tasks(cx);
-        }
-    }
-
-    /// Removes expired, externally cancelled, and stale clipboard Decisions across the whole queue
-    /// so the `1 of N` count stays accurate.
-    fn prune_stale_decisions(&mut self, cx: &App) -> usize {
-        let swept = self.activity.decisions.sweep(Instant::now());
-        let stale = self.activity.decisions.cancel_where(|kind| match kind {
-            DecisionKind::Clipboard { session, .. } => session
-                .upgrade()
-                .and_then(|s| s.read(cx).clipboard_waiting())
-                .is_none(),
-            DecisionKind::External { .. } | DecisionKind::AgentVaultUnlock { .. } => false,
-        });
-        swept + stale
-    }
-
-    fn on_decision_wake(&mut self, cx: &mut Context<Self>) {
-        self.prune_stale_decisions(cx);
-        self.schedule_decision_timer(cx);
-        cx.notify();
-    }
-
-    fn on_decision_tick(&mut self, cx: &mut Context<Self>) {
-        self.prune_stale_decisions(cx);
-        self.sync_decision_tasks(cx);
-        cx.notify();
-    }
-
-    /// Keeps background Decision tasks strictly idle when nothing needs a timer or cancel watch.
-    fn sync_decision_tasks(&mut self, cx: &mut Context<Self>) {
-        self.schedule_decision_timer(cx);
-        if self.activity.decisions.is_empty() {
-            self.activity.decision_cancel_watch = None;
-            return;
-        }
-        if self.activity.decision_cancel_watch.is_none() {
-            let wake_rx = self.activity.decisions.cancel_wake();
-            self.activity.decision_cancel_watch = Some(cx.spawn(async move |this, cx| {
-                while wake_rx.recv().await.is_ok() {
-                    let keep = this
-                        .update(cx, |shell, cx| {
-                            shell.on_decision_wake(cx);
-                            if shell.activity.decisions.is_empty() {
-                                shell.activity.decision_cancel_watch = None;
-                                false
-                            } else {
-                                true
-                            }
-                        })
-                        .unwrap_or(false);
-                    if !keep {
-                        break;
-                    }
-                }
-            }));
-        }
-    }
-
-    fn schedule_decision_timer(&mut self, cx: &mut Context<Self>) {
-        let now = Instant::now();
-        self.activity.decisions.sweep(now);
-        let Some(wake_at) = self.activity.decisions.next_wake(now) else {
-            self.activity.decision_timer = None;
-            return;
-        };
-        let wait = wake_at
-            .saturating_duration_since(now)
-            .max(Duration::from_millis(1));
-        self.activity.decision_timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            let _ = this.update(cx, |shell, cx| {
-                shell.on_decision_tick(cx);
-            });
-        }));
+        DecisionCenter::global(cx).update(cx, |d, cx| d.forget_clipboard_of(alias, cx));
     }
 
     /// The front Decision's card: either the contextual `Unlock Vault` card or a click-only choice
     /// card rendered by `shell_decision_card.rs`.
     fn decision_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !crate::keeper::Keeper::locked(cx) && self.has_agent_vault_unlocks() {
-            self.on_vault_unlocked(cx);
-        }
-        self.prune_stale_decisions(cx);
-        if !self.has_agent_vault_unlocks() {
-            self.clear_agent_vault_prompt(cx);
-        }
-        let front = self.activity.decisions.front(Instant::now())?;
+        let decisions = DecisionCenter::try_global(cx)?;
+        let front = decisions.update(cx, |d, cx| d.front_snapshot(Instant::now(), cx))?;
         if let DecisionKind::AgentVaultUnlock { caller, host } = front.kind {
-            let (caller, host, position, remaining_secs) = (
-                caller.clone(),
-                host.clone(),
-                front.position,
-                front.remaining_secs,
-            );
             return self.render_agent_vault_unlock_card(
                 &caller,
                 &host,
-                position,
-                remaining_secs,
+                front.position,
+                front.remaining_secs,
                 window,
                 cx,
             );
@@ -486,10 +235,10 @@ impl Shell {
                 let chars = session
                     .upgrade()
                     .and_then(|s| s.read(cx).clipboard_waiting())?;
-                crate::clipboard::question(who, chars)
+                crate::clipboard::question(&who, chars)
             }
-            DecisionKind::External { .. } | DecisionKind::AgentVaultUnlock { .. } => {
-                front.prompt.question.clone()
+            DecisionKind::AgentApproval { .. } | DecisionKind::AgentVaultUnlock { .. } => {
+                front.prompt.question
             }
         };
         let card = ChoiceCard {
@@ -498,11 +247,11 @@ impl Shell {
             urgent: front.remaining_secs.is_some_and(|s| s <= 10),
             countdown: front.remaining_secs.map(|s| format!("{s}s")),
             question,
-            details: front.prompt.details.clone(),
-            command: front.prompt.command.clone(),
-            full_command: front.prompt.full_command.clone(),
-            footnote: front.prompt.footnote.clone(),
-            choices: front.prompt.choices.clone(),
+            details: front.prompt.details,
+            command: front.prompt.command,
+            full_command: front.prompt.full_command,
+            footnote: front.prompt.footnote,
+            choices: front.prompt.choices,
         };
         Some(self.render_choice_decision_card(card, cx))
     }

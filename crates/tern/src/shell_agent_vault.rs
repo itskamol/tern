@@ -3,8 +3,6 @@
 //! Approved requests wait in a bounded queue. Only a click starts a credential-store read;
 //! manual entry uses the same PIN and passphrase unlock path as Settings.
 
-use std::time::Duration;
-
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Context, EntityId, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
@@ -13,8 +11,8 @@ use gpui::{
 
 use super::vault_ui::VaultUnlockFields;
 use super::{Shell, connections_ui::button};
-use crate::agents::attention::{self, AttentionCue};
-use crate::decisions::{PendingDecision, QueuePosition};
+use crate::decision_center::DecisionCenter;
+use crate::decisions::QueuePosition;
 use crate::keeper::{Ask, Keeper, Tried};
 use crate::theme::{CONTROL_RADIUS, MONO_FONT, SPACE_SM};
 
@@ -54,47 +52,21 @@ impl AgentVaultPromptUi {
 }
 
 impl Shell {
-    /// Registers an approved Agent request waiting for the Vault to be unlocked in the unified
-    /// Decision queue, and posts a non-focus-stealing attention cue when tern is inactive.
-    pub(super) fn wait_for_agent_vault_unlock(
-        &mut self,
-        caller: &str,
-        host: &str,
-        timeout: Duration,
-        cx: &mut Context<Self>,
-    ) -> Option<PendingDecision> {
-        let pending = self
-            .enqueue_agent_vault_unlock(caller, host, timeout, cx)
-            .ok()?;
-        let cue = AttentionCue::for_vault_unlock(caller, host);
-        self.activity(
-            format!("{} to continue the approved request", cue.title),
-            cx,
-        );
-        attention::notify_if_inactive(self.agents.attention.as_ref(), &cue);
+    /// Prepares the contextual in-window `Unlock Vault` inputs when an Agent vault-unlock
+    /// Decision is active.
+    pub(super) fn prepare_agent_vault_prompt(&mut self, cx: &mut Context<Self>) {
         self.ensure_agent_vault_prompt(cx);
         if let Some(ui) = self.agents.vault_prompt.as_mut() {
             ui.error = None;
             ui.focused_for_active = false;
         }
         cx.notify();
-        Some(pending)
-    }
-
-    /// Wakes every non-expired Agent waiting on Vault unlock and clears the contextual card.
-    /// Invoked via `Keeper::subscribe` whenever the Vault unlocks from any path.
-    pub(super) fn on_vault_unlocked(&mut self, cx: &mut Context<Self>) {
-        let woken = self.resolve_agent_vault_unlocks(cx);
-        self.clear_agent_vault_prompt(cx);
-        if woken > 0 {
-            tracing::info!(woken, "agent_vault_waits_unlocked");
-            cx.notify();
-        }
     }
 
     /// Cancels every waiting Agent Vault unlock Decision and clears the contextual card.
     pub(super) fn cancel_agent_vault_waits(&mut self, cx: &mut Context<Self>) -> usize {
-        let cancelled = self.cancel_agent_vault_unlocks(cx);
+        let cancelled =
+            DecisionCenter::global(cx).update(cx, |d, cx| d.cancel_agent_vault_unlocks(cx));
         self.clear_agent_vault_prompt(cx);
         if cancelled > 0 {
             tracing::info!(cancelled, "agent_vault_waits_cancelled");
@@ -130,12 +102,16 @@ impl Shell {
     }
 
     fn submit_agent_vault_unlock(&mut self, clicked: bool, cx: &mut Context<Self>) {
-        if !self.has_agent_vault_unlocks() {
+        let decisions = DecisionCenter::global(cx);
+        if !decisions.read(cx).has_agent_vault_unlocks() {
             self.clear_agent_vault_prompt(cx);
             return;
         }
         if !Keeper::locked(cx) {
-            self.on_vault_unlocked(cx);
+            decisions.update(cx, |d, cx| {
+                d.resolve_agent_vault_unlocks(cx);
+            });
+            self.clear_agent_vault_prompt(cx);
             return;
         }
         let Some(ui) = self.agents.vault_prompt.as_mut() else {

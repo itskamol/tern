@@ -100,10 +100,11 @@ pub(crate) fn mcp_config_json(executable: &Path) -> String {
 impl Shell {
     pub(super) fn agents_page(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = self.theme;
-        let enabled = self.agents_enabled();
-        let paused = self.agents_paused();
-        let store_error = self.agent_store_error().map(str::to_owned);
-        let grants = self.active_agent_grants();
+        let snap = self.agent_snapshot(cx);
+        let enabled = snap.enabled;
+        let paused = snap.paused;
+        let store_error = snap.store_error;
+        let grants = snap.grants;
         let saved_count = self.connections.len();
         let snippet = mcp_config_json(&current_executable_path());
         let now = SystemTime::now();
@@ -126,7 +127,7 @@ impl Shell {
                     .switch("Enable MCP", enabled)
                     .cursor_pointer()
                     .on_click(cx.listener(|s, _, _, cx| {
-                        let next = !s.agents_enabled();
+                        let next = !s.agent_snapshot(cx).enabled;
                         if let Err(e) = s.set_agents_enabled(next, cx) {
                             s.alert_failed(e, cx);
                         }
@@ -146,7 +147,7 @@ impl Shell {
                     .switch("Pause agents", paused)
                     .cursor_pointer()
                     .on_click(cx.listener(|s, _, _, cx| {
-                        let next = !s.agents_paused();
+                        let next = !s.agent_snapshot(cx).paused;
                         if let Err(e) = s.set_agents_paused(next, cx) {
                             s.alert_failed(e.to_string(), cx);
                         }
@@ -224,10 +225,10 @@ impl Shell {
                 w::button(&t, "agents-revoke-all", "Revoke active Grants")
                     .text_color(t.danger)
                     .on_click(cx.listener(|s, _, _, cx| {
-                        let n = s.revoke_all_agent_grants(cx);
-                        if n > 0 {
-                            let noun = if n == 1 { "Grant" } else { "Grants" };
-                            s.activity(format!("Revoked {n} active {noun}"), cx);
+                        let count = s.revoke_all_agent_grants(cx);
+                        if count.grants > 0 {
+                            let noun = if count.grants == 1 { "Grant" } else { "Grants" };
+                            s.activity(format!("Revoked {} active {noun}", count.grants), cx);
                         }
                     })),
             ));
@@ -241,7 +242,7 @@ impl Shell {
                     Some(SharedString::from(format!("Granted {when}"))),
                     w::button(&t, ("agent-revoke-grant", ix), "Revoke").on_click(cx.listener(
                         move |s, _, _, cx| {
-                            if s.revoke_agent_grant(&host, cx) {
+                            if s.revoke_agent_grant(&host, cx).grants > 0 {
                                 s.activity(format!("Revoked Grant for {host}"), cx);
                             }
                         },

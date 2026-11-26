@@ -168,15 +168,18 @@ impl Shell {
 }
 
 impl Shell {
-    /// Rebuilds resolved `HostEntry` list from Saved connections and immediately drops any stale
-    /// Agent Grants whose Saved connection was edited, renamed, or deleted.
-    pub(super) fn refresh_hosts(&mut self) {
+    /// Rebuilds resolved `HostEntry` list from Saved connections and notifies `AgentCoordinator`
+    /// so Grants and pending Decisions for any edited, renamed, or deleted host are invalidated.
+    pub(super) fn refresh_hosts(&mut self, cx: &mut Context<Self>) {
         self.hosts = self
             .connections
             .iter()
             .map(|c| c.entry_in(&self.connections))
             .collect();
-        self.prune_stale_agent_grants();
+        if let Some(coordinator) = crate::agents::coordinator::AgentCoordinator::try_global(cx) {
+            let next = self.connections.clone();
+            coordinator.update(cx, |c, cx| c.on_connections_changed(&next, cx));
+        }
     }
 
     /// Adds or replaces a connection and writes `hosts.json`.
@@ -184,6 +187,7 @@ impl Shell {
         &mut self,
         editing: Option<usize>,
         connection: Connection,
+        cx: &mut Context<Self>,
     ) -> Result<(), String> {
         // A command typed in this form is approved by saving it.
         crate::password_command::approve_saved(&connection);
@@ -202,17 +206,22 @@ impl Shell {
         if let Some(dir) = crate::settings::dir() {
             connections::save(&dir, &next).map_err(|e| e.to_string())?;
         }
-        self.commit_hosts(next, what);
+        self.commit_hosts(next, what, cx);
         Ok(())
     }
 
     /// The list after an edit made here, already written: shown, and kept for ⌘Z.
-    pub(super) fn commit_hosts(&mut self, next: Vec<Connection>, what: String) {
+    pub(super) fn commit_hosts(
+        &mut self,
+        next: Vec<Connection>,
+        what: String,
+        cx: &mut Context<Self>,
+    ) {
         let before = std::mem::replace(&mut self.connections, next);
         self.hostlist
             .history
             .record(before, self.connections.clone(), what);
-        self.refresh_hosts();
+        self.refresh_hosts(cx);
     }
 
     pub(super) fn undo_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -256,7 +265,7 @@ impl Shell {
             );
         }
         self.connections = list;
-        self.refresh_hosts();
+        self.refresh_hosts(cx);
         self.activity(format!("{verb} {what}"), cx);
         cx.notify();
     }
@@ -282,7 +291,7 @@ impl Shell {
             .get(from)
             .map_or("host", |c| c.name.as_str());
         let what = format!("Move {moved}");
-        self.commit_hosts(next, what);
+        self.commit_hosts(next, what, cx);
         cx.notify();
     }
 }

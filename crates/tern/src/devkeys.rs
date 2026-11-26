@@ -13,12 +13,10 @@ use std::time::Duration;
 
 use gpui::{
     App, AppContext, Capslock, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Point, WindowHandle, point, px,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Point, point, px,
 };
 
-use crate::shell::Shell;
-
-pub fn replay(window: WindowHandle<Shell>, cx: &mut App) {
+pub fn replay(cx: &mut App) {
     let Ok(script) = std::env::var("TERN_DEV_KEYS") else {
         return;
     };
@@ -44,10 +42,10 @@ pub fn replay(window: WindowHandle<Shell>, cx: &mut App) {
             #[cfg(target_os = "macos")]
             if let Some(title) = source.strip_prefix("agent-menu:") {
                 cx.update(|cx| {
-                    if let Ok(shell) = window.read(cx)
-                        && let Some(menu) = shell.agent_menu()
+                    if let Some(coordinator) =
+                        crate::agents::coordinator::AgentCoordinator::try_global(cx)
                     {
-                        menu.replay(&title.replace('_', " "));
+                        coordinator.read(cx).replay_menu(&title.replace('_', " "));
                     }
                 });
                 continue;
@@ -58,6 +56,9 @@ pub fn replay(window: WindowHandle<Shell>, cx: &mut App) {
                     .await;
                 continue;
             }
+            let Some(window) = cx.update(|cx| crate::shell::main_window(cx)) else {
+                continue;
+            };
             // `type:abc-1` types each character as itself; `-` cannot be a parsed key name.
             if let Some(text) = source.strip_prefix("type:") {
                 for ch in text.chars() {

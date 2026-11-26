@@ -203,17 +203,22 @@ mod macos {
 
     impl AgentAttention for MacOsAttention {
         fn is_app_active(&self) -> bool {
-            MainThreadMarker::new()
-                .is_some_and(|mtm| NSApplication::sharedApplication(mtm).isActive())
+            MainThreadMarker::new().is_some_and(|mtm| {
+                let app = NSApplication::sharedApplication(mtm);
+                app.isActive()
+                    && app
+                        .windows()
+                        .iter()
+                        .any(|w| w.isVisible() && w.canBecomeMainWindow())
+            })
         }
 
         fn alert_background(&self, cue: &AttentionCue) {
-            if let Some(mtm) = MainThreadMarker::new() {
+            if let Some(mtm) = MainThreadMarker::new()
+                && !self.is_app_active()
+            {
                 let app = NSApplication::sharedApplication(mtm);
-                if !app.isActive() {
-                    let _ =
-                        app.requestUserAttention(NSRequestUserAttentionType::InformationalRequest);
-                }
+                let _ = app.requestUserAttention(NSRequestUserAttentionType::InformationalRequest);
             }
             if has_app_bundle() {
                 post_user_notification(cue);

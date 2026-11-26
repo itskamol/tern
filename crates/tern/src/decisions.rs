@@ -15,13 +15,6 @@ pub const MAX_PENDING: usize = 64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DecisionId(u64);
 
-/// Caller category for a non-clipboard Decision, allowing group cancellation (sleep, lock, pause)
-/// without disturbing unrelated Decisions.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum DecisionTag {
-    Agent,
-}
-
 fn is_bidi_control(c: char) -> bool {
     matches!(
         c,

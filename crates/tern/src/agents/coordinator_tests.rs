@@ -5,10 +5,9 @@
     clippy::disallowed_methods
 )]
 
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use gpui::{AppContext as _, Context, TestApp};
+use gpui::TestApp;
 use tokio::io::BufReader;
 
 use super::*;
@@ -16,9 +15,16 @@ use crate::agents::protocol::{
     BoundedLineReader, BrokerMessage, BrokerRequest, BrokerResult, ListHostsResponse,
     MAX_FRAME_BYTES, write_json_line,
 };
-use crate::connections::Connection;
-use crate::decisions::{DecisionQueue, DecisionRequest};
 use crate::platform::SshRuntime;
+
+#[derive(Debug)]
+struct DummyAttention;
+impl AgentAttention for DummyAttention {
+    fn is_app_active(&self) -> bool {
+        true
+    }
+    fn alert_background(&self, _: &AttentionCue) {}
+}
 
 fn conn(name: &str) -> Connection {
     Connection {
@@ -27,68 +33,6 @@ fn conn(name: &str) -> Connection {
         port: 22,
         user: "deploy".into(),
         ..Connection::default()
-    }
-}
-
-struct TestShell {
-    dir: PathBuf,
-    connections: Vec<Connection>,
-    agents: AgentsUi,
-    decisions: DecisionQueue<DecisionTag>,
-}
-
-impl TestShell {
-    fn new(dir: PathBuf, connections: Vec<Connection>) -> Self {
-        Self {
-            dir,
-            connections,
-            agents: AgentsUi::default(),
-            decisions: DecisionQueue::new(),
-        }
-    }
-}
-
-impl AgentHost for TestShell {
-    fn agent_snapshot(&self) -> BrokerSnapshot {
-        BrokerSnapshot {
-            dir: self.dir.clone(),
-            known_hosts: None,
-            config: self.agents.config.clone(),
-            connections: self.connections.clone(),
-        }
-    }
-
-    fn verify_agent_grant(
-        &mut self,
-        host: &str,
-        fingerprint: GrantFingerprint,
-        _cx: &mut Context<Self>,
-    ) -> bool {
-        self.agents.grants.verify(host, fingerprint)
-    }
-
-    fn record_agent_grant(
-        &mut self,
-        host: &str,
-        fingerprint: GrantFingerprint,
-        _cx: &mut Context<Self>,
-    ) {
-        self.agents
-            .grants
-            .insert(host, fingerprint, SystemTime::now());
-    }
-
-    fn ask_agent_decision(
-        &mut self,
-        prompt: DecisionPrompt,
-        timeout: Option<Duration>,
-        _cx: &mut Context<Self>,
-    ) -> Result<PendingDecision, QueueFull> {
-        let mut req = DecisionRequest::new(DecisionTag::Agent, prompt);
-        if let Some(t) = timeout {
-            req = req.with_timeout(t);
-        }
-        self.decisions.enqueue(req, Instant::now())
     }
 }
 
@@ -153,24 +97,21 @@ fn persist_config_refuses_when_store_error_set_and_persists_cleanly_otherwise() 
 fn list_hosts_exposes_all_saved_connections_and_reflects_edits_and_deletes() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = TestApp::new();
-    app.update(|cx| SshRuntime::install(cx).unwrap());
-
-    let shell = app.update(|cx| {
-        cx.new(|_| {
-            TestShell::new(
-                dir.path().to_path_buf(),
-                vec![conn("staging"), conn("prod")],
-            )
-        })
+    let coordinator = app.update(|cx| {
+        SshRuntime::install(cx).unwrap();
+        let decisions = DecisionCenter::install(cx);
+        AgentCoordinator::install_for_test(
+            dir.path().to_path_buf(),
+            None,
+            vec![conn("staging"), conn("prod")],
+            decisions,
+            Arc::new(DummyAttention),
+            false,
+            cx,
+        )
     });
     let sock = socket_path(dir.path());
-
-    app.update(|cx| {
-        shell.update(cx, |s, cx| {
-            let weak = cx.entity().downgrade();
-            s.agents.set_enabled(Some(&s.dir), true, weak, cx).unwrap();
-        });
-    });
+    app.update(|cx| coordinator.update(cx, |c, cx| c.set_enabled(true, cx).unwrap()));
 
     let res = send_broker_request(
         &sock,
@@ -187,14 +128,14 @@ fn list_hosts_exposes_all_saved_connections_and_reflects_edits_and_deletes() {
     let aliases: Vec<&str> = list.hosts.iter().map(|h| h.alias.as_str()).collect();
     assert_eq!(aliases, vec!["staging", "prod"]);
 
-    // Deleting a Saved connection immediately removes it from list_hosts and prunes its Grant.
+    // Deleting a Saved connection via on_connections_changed prunes its Grant immediately.
     app.update(|cx| {
-        shell.update(cx, |s, _| {
-            let fp = GrantFingerprint::for_connection(&s.connections[0], &s.connections);
-            s.agents.grants.insert("staging", fp, SystemTime::now());
-            s.connections.remove(0);
-            assert_eq!(s.agents.grants.prune_stale(&s.connections), 1);
-            assert!(s.agents.grants.is_empty());
+        coordinator.update(cx, |c, cx| {
+            let fp = GrantFingerprint::for_connection(&c.connections[0], &c.connections);
+            c.record_grant("staging", fp, cx);
+            assert_eq!(c.snapshot().grants.len(), 1);
+            c.on_connections_changed(&[conn("prod")], cx);
+            assert!(c.snapshot().grants.is_empty());
         });
     });
 
@@ -219,65 +160,58 @@ fn list_hosts_exposes_all_saved_connections_and_reflects_edits_and_deletes() {
 fn broker_start_failure_returns_error_rolls_back_enabled_and_surfaces_startup_error() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = TestApp::new();
-    app.update(|cx| SshRuntime::install(cx).unwrap());
-
     let sock = socket_path(dir.path());
     std::fs::create_dir(&sock).unwrap();
 
-    let shell = app
-        .update(|cx| cx.new(|_| TestShell::new(dir.path().to_path_buf(), vec![conn("staging")])));
-
-    let err = app.update(|cx| {
-        shell.update(cx, |s, cx| {
-            let weak = cx.entity().downgrade();
-            s.agents.set_enabled(Some(&s.dir), true, weak, cx)
-        })
+    let coordinator = app.update(|cx| {
+        SshRuntime::install(cx).unwrap();
+        let decisions = DecisionCenter::install(cx);
+        AgentCoordinator::install_for_test(
+            dir.path().to_path_buf(),
+            None,
+            vec![conn("staging")],
+            decisions,
+            Arc::new(DummyAttention),
+            false,
+            cx,
+        )
     });
+
+    let err = app.update(|cx| coordinator.update(cx, |c, cx| c.set_enabled(true, cx)));
     let msg = err.expect_err("binding over a directory must fail, never silently succeed");
-    assert!(
-        msg.contains("Could not start local Agent broker"),
-        "unexpected error message: {msg}"
-    );
+    assert!(msg.contains("Could not start local Agent broker"), "{msg}");
     app.update(|cx| {
-        let s = shell.read(cx);
-        assert!(!s.agents.config.enabled);
-        assert!(s.agents.broker.is_none());
+        let c = coordinator.read(cx);
+        assert!(!c.snapshot().enabled);
+        assert!(!c.has_broker());
     });
     assert!(!store::load(dir.path()).unwrap().enabled);
 
-    let enabled_cfg = AgentConfig {
-        enabled: true,
-        paused: false,
-    };
-    store::save(dir.path(), &enabled_cfg).unwrap();
-
-    let startup_err = app.update(|cx| {
-        shell.update(cx, |s, cx| {
-            let weak = cx.entity().downgrade();
-            s.agents.load_and_start(&s.dir, weak, cx)
-        })
-    });
+    store::save(
+        dir.path(),
+        &AgentConfig {
+            enabled: true,
+            paused: false,
+        },
+    )
+    .unwrap();
+    let startup_err =
+        app.update(|cx| coordinator.update(cx, |c, cx| c.load_and_start_for_test(dir.path(), cx)));
     let startup_msg =
         startup_err.expect_err("startup broker bind failure must surface an error/Alert");
     assert!(startup_msg.contains("Could not start local Agent broker"));
     app.update(|cx| {
-        let s = shell.read(cx);
-        assert!(!s.agents.config.enabled);
-        assert!(s.agents.broker.is_none());
+        let c = coordinator.read(cx);
+        assert!(!c.snapshot().enabled);
+        assert!(!c.has_broker());
     });
     assert!(store::load(dir.path()).unwrap().enabled);
 
     std::fs::remove_dir(&sock).unwrap();
-    let ok = app.update(|cx| {
-        shell.update(cx, |s, cx| {
-            let weak = cx.entity().downgrade();
-            s.agents.set_enabled(Some(&s.dir), true, weak, cx)
-        })
-    });
-    assert_eq!(ok, Ok(false));
+    app.update(|cx| coordinator.update(cx, |c, cx| c.set_enabled(true, cx).unwrap()));
     app.update(|cx| {
-        let s = shell.read(cx);
-        assert!(s.agents.config.enabled);
-        assert!(s.agents.broker.is_some());
+        let c = coordinator.read(cx);
+        assert!(c.snapshot().enabled);
+        assert!(c.has_broker());
     });
 }

@@ -74,9 +74,13 @@ that collide with shell injection; and `hosts.json` syncs across Macs via `tern-
 - **15-minute wall-clock Grants or persisted `Always` Grants.** Rejected. Fixed timers interrupt
   longer autonomous sessions while the person is at the Mac; persisted Grants linger across sleep
   and restarts. `Allow until lock` follows physical presence via `lock_on_sleep`.
-- **Running a background menu-bar daemon when tern is closed.** Deferred. In v1 `tern mcp` returns
-  `tern_not_running` immediately when the app is closed; real usage will show if a menu-bar mode
-  is needed.
+- **Running a background menu-bar daemon when tern is closed.** Deferred in v1 (`tern mcp`
+  returned `tern_not_running` when the app was closed).
+  *Amendment (2026-11-26):* `AgentCoordinator` and `DecisionCenter` live as app-global entities
+  rather than inside `Shell`. On macOS, when MCP is enabled, closing the terminal window drops
+  `Shell` (freeing open tabs, terminal views, and scrollback) while keeping `agent.sock`, Grants,
+  pending Decisions, and the menu bar item alive; clicking the menu bar, Dock, or a macOS
+  notification opens a fresh window showing any live Decision card.
 
 ## Consequences
 

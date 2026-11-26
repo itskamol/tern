@@ -9,6 +9,7 @@ pub mod broker;
 mod broker_exec;
 mod broker_socket;
 mod client;
+pub mod coordinator;
 pub mod exec_cli;
 pub mod grants;
 pub mod headless_login;

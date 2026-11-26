@@ -99,7 +99,7 @@ impl Shell {
             return self.alert_failed(e, cx);
         }
         let plural = if count == 1 { "" } else { "s" };
-        self.commit_hosts(next, format!("Import {count} host{plural}"));
+        self.commit_hosts(next, format!("Import {count} host{plural}"), cx);
         self.close_import(window, cx);
         self.activity(format!("Imported {count} host{plural}"), cx);
     }

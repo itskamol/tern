@@ -3,8 +3,8 @@
 //!
 //! Binds `agent.sock` on [`SshRuntime`] only when Agents are enabled, leaving `tern.sock`
 //! untouched. Exposes all **Saved connections** (`hosts.json`) to Agents, gates ungranted
-//! `run_command` requests behind a click-only [`DecisionTag::Agent`] Decision with per-Host
-//! in-memory **Grants**, and executes commands through [`super::headless_login`].
+//! `run_command` requests behind a click-only Decision with per-Host in-memory **Grants**,
+//! and executes commands through [`super::headless_login`].
 
 use std::io;
 use std::path::PathBuf;
@@ -16,20 +16,20 @@ use tokio::sync::watch;
 
 use super::attention::AttentionCue;
 use super::broker_exec::{
-    AbortOnDrop, AgentOutcomeKind, DenyReason, ExecMode, caller_display, execute_with_vault_wait,
+    AbortOnDrop, AgentOutcomeKind, DenyReason, ExecMode, caller_display, execute_command,
+    is_vault_locked,
 };
 pub use super::broker_exec::{build_run_command_prompt, format_activity, summarize_command};
 use super::broker_socket::{IncomingRequest, Responder, bind_and_serve};
+use super::coordinator::AgentCoordinator;
 use super::grants::GrantFingerprint;
 use super::protocol::{
     AgentError, AgentErrorCode, BrokerRequest, BrokerResult, HostSummary, ListHostsResponse,
-    MAX_COMMAND_BYTES, TimeoutPhase,
+    MAX_COMMAND_BYTES, TimeoutPhase, UserActionReason,
 };
 use super::store::AgentConfig;
 use crate::connections::Connection;
-use crate::decisions::{
-    DecisionOutcome, DecisionPrompt, PendingDecision, QueueFull, sanitize_display_text,
-};
+use crate::decisions::{DecisionOutcome, PendingDecision, QueueFull, sanitize_display_text};
 use crate::platform::SshRuntime;
 
 /// Decision button identifier for one-time execution approval.
@@ -51,8 +51,9 @@ pub const WAITING_FOR_VAULT_UNLOCK_MESSAGE: &str = "Waiting for vault unlock in 
 
 const LIST_HOSTS_USAGE: &str = "Call run_command with an alias from hosts and a shell command or script (up to 64 KiB). Optional timeout_secs defaults to 30 (clamped to 1..=300).";
 const MAX_PENDING_REQUESTS: usize = 32;
+const BROKER_GONE: &str = "tern agent broker is no longer available";
 
-/// Point-in-time configuration and Saved connections read from the host entity on the UI thread.
+/// Point-in-time configuration and Saved connections read from [`AgentCoordinator`].
 #[derive(Debug, Clone)]
 pub struct BrokerSnapshot {
     pub dir: PathBuf,
@@ -74,73 +75,14 @@ pub enum AgentDecision {
     Paused,
 }
 
-/// Summary of a completed `run_command` request, passed to [`AgentHost::on_agent_outcome`]
-/// for quiet **Activity** entries.
+/// Summary of a completed `run_command` request, emitted by [`AgentCoordinator`] for quiet
+/// **Activity** entries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentOutcome {
     pub caller: String,
     pub host: String,
     pub decision: AgentDecision,
     pub kind: AgentOutcomeKind,
-}
-
-/// Host UI seam implemented by `Shell` (and test hosts in `gpui::TestApp`).
-pub trait AgentHost: Sized + 'static {
-    fn agent_snapshot(&self) -> BrokerSnapshot;
-
-    /// Returns `true` when an in-memory Grant exists for `host` whose stored fingerprint matches
-    /// `fingerprint`, evicting any mismatched Grant immediately.
-    fn verify_agent_grant(
-        &mut self,
-        host: &str,
-        fingerprint: GrantFingerprint,
-        cx: &mut Context<Self>,
-    ) -> bool;
-
-    /// Records an in-memory-only Grant for `host` bound to `fingerprint`.
-    fn record_agent_grant(
-        &mut self,
-        host: &str,
-        fingerprint: GrantFingerprint,
-        cx: &mut Context<Self>,
-    );
-
-    /// Wall-clock duration before an unanswered Agent Decision expires with `timed_out`.
-    fn agent_decision_timeout(&self) -> Duration {
-        DEFAULT_DECISION_TIMEOUT
-    }
-
-    /// Enqueues an Agent approval Decision whose timeout starts once it reaches the front.
-    ///
-    /// # Errors
-    /// Returns [`QueueFull`] when the Decision queue is full.
-    fn ask_agent_decision(
-        &mut self,
-        prompt: DecisionPrompt,
-        timeout: Option<Duration>,
-        cx: &mut Context<Self>,
-    ) -> Result<PendingDecision, QueueFull>;
-
-    /// Triggers a non-focus-stealing attention cue when a new Agent Decision is enqueued while
-    /// tern is not the active app.
-    fn notify_agent_attention(&mut self, _cue: &AttentionCue, _cx: &mut Context<Self>) {}
-
-    /// Registers a bounded Decision waiting for the human to unlock the Vault in tern so an
-    /// approved Agent request can resume once unlocked. Its `timeout` starts only when it reaches
-    /// the front of the Decision queue. Returns `None` when interactive waiting is unavailable
-    /// (causing the broker to fail closed immediately with `vault_locked`).
-    fn wait_for_vault_unlock(
-        &mut self,
-        _caller: &str,
-        _host: &str,
-        _timeout: Duration,
-        _cx: &mut Context<Self>,
-    ) -> Option<PendingDecision> {
-        None
-    }
-
-    /// Hook called when a `run_command` request finishes for quiet **Activity** reporting.
-    fn on_agent_outcome(&mut self, _outcome: &AgentOutcome, _cx: &mut Context<Self>) {}
 }
 
 /// Active `agent.sock` listener and dispatch task. Dropping it stops accepting new connections
@@ -169,15 +111,15 @@ impl Drop for BrokerHandle {
 
 impl BrokerHandle {
     /// Binds `socket_path` (mode `0o600`) on [`SshRuntime`] and spawns the GPUI dispatch loop
-    /// targeting `host`.
+    /// targeting `coordinator`.
     ///
     /// # Errors
     /// Returns an [`io::Error`] if the parent directory cannot be created, the socket cannot be
     /// bound, or permissions cannot be restricted to `0o600`.
-    pub fn start<H: AgentHost>(
+    pub fn start(
         socket_path: PathBuf,
-        host: WeakEntity<H>,
-        cx: &mut Context<H>,
+        coordinator: WeakEntity<AgentCoordinator>,
+        cx: &mut Context<AgentCoordinator>,
     ) -> io::Result<Self> {
         let rt = SshRuntime::handle(cx);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -187,9 +129,9 @@ impl BrokerHandle {
 
         let dispatch = cx.spawn(async move |_, cx| {
             while let Ok(incoming) = req_rx.recv().await {
-                let host = host.clone();
+                let coordinator = coordinator.clone();
                 cx.spawn(async move |cx| {
-                    handle_incoming(host, incoming, cx).await;
+                    handle_incoming(coordinator, incoming, cx).await;
                 })
                 .detach();
             }
@@ -204,14 +146,16 @@ impl BrokerHandle {
     }
 }
 
-async fn handle_incoming<H: AgentHost>(
-    host: WeakEntity<H>,
+async fn handle_incoming(
+    coordinator: WeakEntity<AgentCoordinator>,
     incoming: IncomingRequest,
     cx: &mut AsyncApp,
 ) {
     let IncomingRequest { request, responder } = incoming;
     let result = match request {
-        BrokerRequest::ListHosts { query, .. } => handle_list_hosts(&host, query.as_deref(), cx),
+        BrokerRequest::ListHosts { query, .. } => {
+            handle_list_hosts(&coordinator, query.as_deref(), cx)
+        }
         BrokerRequest::RunCommand {
             caller,
             host: target_host,
@@ -219,19 +163,17 @@ async fn handle_incoming<H: AgentHost>(
             timeout_secs,
             wants_progress,
         } => {
-            handle_run_command(
-                &host,
-                RunCommandCall {
-                    caller,
-                    target_host,
-                    command,
-                    timeout_secs,
-                    wants_progress,
-                    mode: ExecMode::Buffered,
-                },
-                &responder,
-                cx,
-            )
+            RunCommand {
+                coordinator,
+                caller: caller_display(caller.as_deref()),
+                target_host,
+                command,
+                timeout_secs,
+                wants_progress,
+                mode: ExecMode::Buffered,
+                responder: &responder,
+            }
+            .run(cx)
             .await
         }
         BrokerRequest::ExecStream {
@@ -241,19 +183,17 @@ async fn handle_incoming<H: AgentHost>(
             timeout_secs,
             wants_progress,
         } => {
-            handle_run_command(
-                &host,
-                RunCommandCall {
-                    caller,
-                    target_host,
-                    command,
-                    timeout_secs,
-                    wants_progress,
-                    mode: ExecMode::Stream,
-                },
-                &responder,
-                cx,
-            )
+            RunCommand {
+                coordinator,
+                caller: caller_display(caller.as_deref()),
+                target_host,
+                command,
+                timeout_secs,
+                wants_progress,
+                mode: ExecMode::Stream,
+                responder: &responder,
+            }
+            .run(cx)
             .await
         }
         BrokerRequest::Cancel => BrokerResult::Error(AgentError::new(
@@ -297,14 +237,14 @@ fn match_host_query(conn: &Connection, query: &str, query_lower: &str) -> Option
     None
 }
 
-fn handle_list_hosts<H: AgentHost>(
-    host: &WeakEntity<H>,
+fn handle_list_hosts(
+    coordinator: &WeakEntity<AgentCoordinator>,
     query: Option<&str>,
     cx: &mut AsyncApp,
 ) -> BrokerResult {
     let trimmed = query.map(str::trim).filter(|q| !q.is_empty());
-    let Ok(outcome) = host.update(cx, |h, cx| {
-        let snapshot = h.agent_snapshot();
+    let Ok(outcome) = coordinator.update(cx, |c, cx| {
+        let snapshot = c.broker_snapshot();
         if snapshot.config.paused {
             return Err(AgentError::new(
                 AgentErrorCode::AgentsPaused,
@@ -328,16 +268,16 @@ fn handle_list_hosts<H: AgentHost>(
 
         let hosts = selected
             .into_iter()
-            .map(|c| {
-                let fingerprint = GrantFingerprint::for_connection(c, &snapshot.connections);
-                let grant_active = h.verify_agent_grant(&c.name, fingerprint, cx);
+            .map(|conn| {
+                let fingerprint = GrantFingerprint::for_connection(conn, &snapshot.connections);
+                let grant_active = c.verify_grant(&conn.name, fingerprint, cx);
                 HostSummary {
-                    alias: c.name.clone(),
-                    host: c.host.clone(),
-                    user: c.user.clone(),
-                    port: c.port,
-                    group: c.group.clone(),
-                    tags: c.tags.clone(),
+                    alias: conn.name.clone(),
+                    host: conn.host.clone(),
+                    user: conn.user.clone(),
+                    port: conn.port,
+                    group: conn.group.clone(),
+                    tags: conn.tags.clone(),
                     grant_active,
                 }
             })
@@ -347,10 +287,7 @@ fn handle_list_hosts<H: AgentHost>(
             usage: LIST_HOSTS_USAGE.to_owned(),
         })
     }) else {
-        return BrokerResult::Error(AgentError::new(
-            AgentErrorCode::TernNotRunning,
-            "tern window is no longer available",
-        ));
+        return BrokerResult::Error(AgentError::new(AgentErrorCode::TernNotRunning, BROKER_GONE));
     };
 
     match outcome {
@@ -362,12 +299,24 @@ fn handle_list_hosts<H: AgentHost>(
     }
 }
 
-pub(super) fn saved_connection(snapshot: &BrokerSnapshot, host: &str) -> Option<Connection> {
+fn saved_connection(snapshot: &BrokerSnapshot, host: &str) -> Option<Connection> {
     snapshot
         .connections
         .iter()
         .find(|c| c.name == host)
         .cloned()
+}
+
+fn validate_command(command: &str) -> Result<(), String> {
+    if command.trim().is_empty() {
+        return Err("command must not be empty".to_owned());
+    }
+    if command.len() > MAX_COMMAND_BYTES {
+        return Err(format!(
+            "command exceeded maximum size of {MAX_COMMAND_BYTES} bytes"
+        ));
+    }
+    Ok(())
 }
 
 enum Precheck {
@@ -384,29 +333,36 @@ enum Precheck {
     },
 }
 
-pub(super) enum Postcheck {
+enum Postcheck {
     Paused,
     UnknownHost,
     Changed,
     Ready(Box<(BrokerSnapshot, Connection)>),
 }
 
-struct RunCommandCall {
-    caller: Option<String>,
+struct PostcheckStop {
+    result: BrokerResult,
+    report: Option<(AgentDecision, AgentOutcomeKind)>,
+}
+
+enum PostcheckOutcome {
+    Ready(Box<(BrokerSnapshot, Connection)>),
+    Stopped(Box<PostcheckStop>),
+}
+
+/// Struct-held state for one `run_command` or `exec_stream` broker request.
+struct RunCommand<'a> {
+    coordinator: WeakEntity<AgentCoordinator>,
+    caller: String,
     target_host: String,
     command: String,
     timeout_secs: Option<u64>,
     wants_progress: bool,
     mode: ExecMode,
+    responder: &'a Responder,
 }
 
-pub(super) struct CommandRequest<'a, H> {
-    pub(super) host: &'a WeakEntity<H>,
-    pub(super) caller: String,
-    pub(super) target_host: String,
-}
-
-impl<H: AgentHost> CommandRequest<'_, H> {
+impl RunCommand<'_> {
     fn report(&self, decision: AgentDecision, kind: AgentOutcomeKind, cx: &mut AsyncApp) {
         let outcome = AgentOutcome {
             caller: self.caller.clone(),
@@ -415,8 +371,8 @@ impl<H: AgentHost> CommandRequest<'_, H> {
             kind,
         };
         let _ = self
-            .host
-            .update(cx, |h, cx| h.on_agent_outcome(&outcome, cx));
+            .coordinator
+            .update(cx, |c, cx| c.report_outcome(outcome, cx));
     }
 
     fn fail(
@@ -431,200 +387,132 @@ impl<H: AgentHost> CommandRequest<'_, H> {
         self.report(decision, kind, cx);
         res
     }
-}
 
-fn validate_command(command: &str) -> Result<(), String> {
-    if command.trim().is_empty() {
-        return Err("command must not be empty".to_owned());
-    }
-    if command.len() > MAX_COMMAND_BYTES {
-        return Err(format!(
-            "command exceeded maximum size of {MAX_COMMAND_BYTES} bytes"
-        ));
-    }
-    Ok(())
-}
-
-async fn handle_run_command<H: AgentHost>(
-    host: &WeakEntity<H>,
-    call: RunCommandCall,
-    responder: &Responder,
-    cx: &mut AsyncApp,
-) -> BrokerResult {
-    let RunCommandCall {
-        caller,
-        target_host,
-        command,
-        timeout_secs,
-        wants_progress,
-        mode,
-    } = call;
-    let req = CommandRequest {
-        host,
-        caller: caller_display(caller.as_deref()),
-        target_host,
-    };
-
-    if responder.is_cancelled() {
-        return req.fail(
-            AgentDecision::Cancelled,
+    fn cancelled_before_exec(&self) -> BrokerResult {
+        BrokerResult::Error(AgentError::new(
             AgentErrorCode::Denied,
-            AgentOutcomeKind::Cancelled,
             "request cancelled by agent",
-            cx,
-        );
+        ))
     }
 
-    let Ok(precheck) = host.update(cx, |h, cx| {
-        let snapshot = h.agent_snapshot();
-        if snapshot.config.paused {
-            return Precheck::Paused;
-        }
-        if let Err(msg) = validate_command(&command) {
-            return Precheck::InvalidCommand(msg);
-        }
-        let Some(conn) = saved_connection(&snapshot, &req.target_host) else {
-            return Precheck::UnknownHost;
-        };
-        let fingerprint = GrantFingerprint::for_connection(&conn, &snapshot.connections);
-        if h.verify_agent_grant(&req.target_host, fingerprint, cx) {
-            Precheck::Granted { snapshot, conn }
-        } else {
-            Precheck::NeedsDecision { conn, fingerprint }
-        }
-    }) else {
-        return BrokerResult::Error(AgentError::new(
-            AgentErrorCode::TernNotRunning,
-            "tern window is no longer available",
-        ));
-    };
+    fn broker_gone(&self) -> BrokerResult {
+        BrokerResult::Error(AgentError::new(AgentErrorCode::TernNotRunning, BROKER_GONE))
+    }
 
-    let (conn, fingerprint) = match precheck {
-        Precheck::Paused => {
-            return req.fail(
-                AgentDecision::Paused,
-                AgentErrorCode::AgentsPaused,
-                AgentOutcomeKind::Paused,
-                "agents are paused in tern",
-                cx,
-            );
-        }
-        Precheck::InvalidCommand(msg) => {
-            return req.fail(
-                AgentDecision::Denied,
-                AgentErrorCode::Denied,
-                AgentOutcomeKind::Denied(DenyReason::InvalidCommand),
-                msg,
-                cx,
-            );
-        }
-        Precheck::UnknownHost => {
-            let msg = format!(
-                "host '{}' is not a saved connection; call list_hosts to see available hosts",
-                sanitize_display_text(&req.target_host),
-            );
-            return req.fail(
-                AgentDecision::Denied,
-                AgentErrorCode::Denied,
-                AgentOutcomeKind::Denied(DenyReason::UnknownHost),
-                msg,
-                cx,
-            );
-        }
-        Precheck::Granted { snapshot, conn } => {
-            if responder.is_cancelled() {
-                return req.fail(
-                    AgentDecision::Cancelled,
-                    AgentErrorCode::Denied,
-                    AgentOutcomeKind::Cancelled,
-                    "request cancelled by agent",
-                    cx,
-                );
+    /// Awaits one queued Decision while bridging caller cancellation and optional MCP progress.
+    async fn await_decision(
+        &self,
+        pending: PendingDecision,
+        progress_message: &'static str,
+        cx: &mut AsyncApp,
+    ) -> DecisionOutcome {
+        let (_, waiter, decision_cancel) = pending.into_parts();
+        let rt = cx.update(|cx| SshRuntime::handle(cx));
+        let mut cancel_rx = self.responder.cancel_receiver();
+        let cancel_bridge = AbortOnDrop(rt.spawn(async move {
+            if cancel_rx.wait_for(|&c| c).await.is_ok() {
+                decision_cancel.cancel();
             }
-            let (res, kind) = execute_with_vault_wait(
-                &req,
-                &conn,
-                &snapshot,
-                &command,
-                timeout_secs,
-                wants_progress,
-                mode,
-                responder,
-                cx,
-            )
-            .await;
-            req.report(AgentDecision::GrantReused, kind, cx);
-            return res;
+        }));
+        if self.wants_progress && !self.responder.is_cancelled() {
+            self.responder.send_progress(progress_message).await;
         }
-        Precheck::NeedsDecision { conn, fingerprint } => (conn, fingerprint),
-    };
-
-    // Ask explicit human approval via the click-only Decision queue with a 60 s default timeout
-    // starting once this card reaches the front of the queue.
-    let prompt = build_run_command_prompt(&req.caller, &conn, &command);
-    let cue = AttentionCue::for_run_command(&req.caller, &conn.name, &summarize_command(&command));
-    let pending = match host.update(cx, |h, cx| {
-        let timeout = h.agent_decision_timeout();
-        let pending = h.ask_agent_decision(prompt, Some(timeout), cx)?;
-        h.notify_agent_attention(&cue, cx);
-        Ok::<_, QueueFull>(pending)
-    }) {
-        Ok(Ok(pending)) => pending,
-        Ok(Err(QueueFull)) => {
-            return req.fail(
-                AgentDecision::Denied,
-                AgentErrorCode::Denied,
-                AgentOutcomeKind::Denied(DenyReason::QueueFull),
-                "too many pending approval decisions in tern",
-                cx,
-            );
-        }
-        Err(_) => {
-            return BrokerResult::Error(AgentError::new(
-                AgentErrorCode::TernNotRunning,
-                "tern window is no longer available",
-            ));
-        }
-    };
-
-    let (_, waiter, decision_cancel) = pending.into_parts();
-    let rt = cx.update(|cx| SshRuntime::handle(cx));
-    let mut cancel_rx = responder.cancel_receiver();
-    let cancel_bridge = AbortOnDrop(rt.spawn(async move {
-        if cancel_rx.wait_for(|&c| c).await.is_ok() {
-            decision_cancel.cancel();
-        }
-    }));
-
-    if wants_progress && !responder.is_cancelled() {
-        responder.send_progress(WAITING_FOR_APPROVAL_MESSAGE).await;
+        let outcome = waiter.wait().await;
+        drop(cancel_bridge);
+        outcome
     }
 
-    let outcome = waiter.wait().await;
-    drop(cancel_bridge);
-
-    let decision = match outcome {
-        DecisionOutcome::Chosen(choice) if choice == CHOICE_ALLOW_ONCE => AgentDecision::AllowOnce,
-        DecisionOutcome::Chosen(choice) if choice == CHOICE_ALLOW_UNTIL_LOCK => {
-            AgentDecision::AllowUntilLock
+    /// Re-verifies pause state, Saved connection existence, and fingerprint after an approval or
+    /// vault-unlock wait, optionally recording a per-Host Grant when `record_grant` is true.
+    fn postcheck(
+        &self,
+        expected_fp: GrantFingerprint,
+        record_grant: bool,
+        changed_msg: &'static str,
+        cx: &mut AsyncApp,
+    ) -> PostcheckOutcome {
+        let stop =
+            |result, report| PostcheckOutcome::Stopped(Box::new(PostcheckStop { result, report }));
+        if self.responder.is_cancelled() {
+            return stop(self.cancelled_before_exec(), None);
         }
-        DecisionOutcome::Expired => {
-            let res = BrokerResult::Error(AgentError::timed_out(
-                TimeoutPhase::NotDispatched,
-                "approval decision expired",
-            ));
-            req.report(AgentDecision::Expired, AgentOutcomeKind::Expired, cx);
-            return res;
-        }
-        DecisionOutcome::Cancelled => {
-            let Ok(paused) = host.update(cx, |h, _| h.agent_snapshot().config.paused) else {
-                return BrokerResult::Error(AgentError::new(
-                    AgentErrorCode::TernNotRunning,
-                    "tern window is no longer available",
-                ));
+        let Ok(recheck) = self.coordinator.update(cx, |c, cx| {
+            let fresh = c.broker_snapshot();
+            if fresh.config.paused {
+                return Postcheck::Paused;
+            }
+            let Some(conn) = saved_connection(&fresh, &self.target_host) else {
+                return Postcheck::UnknownHost;
             };
-            if paused {
-                return req.fail(
+            let fresh_fp = GrantFingerprint::for_connection(&conn, &fresh.connections);
+            if fresh_fp != expected_fp {
+                return Postcheck::Changed;
+            }
+            if record_grant {
+                c.record_grant(&self.target_host, fresh_fp, cx);
+            }
+            Postcheck::Ready(Box::new((fresh, conn)))
+        }) else {
+            return stop(self.broker_gone(), None);
+        };
+        match recheck {
+            Postcheck::Paused => stop(
+                BrokerResult::Error(AgentError::new(
+                    AgentErrorCode::AgentsPaused,
+                    "agents are paused in tern",
+                )),
+                Some((AgentDecision::Paused, AgentOutcomeKind::Paused)),
+            ),
+            Postcheck::UnknownHost => stop(
+                BrokerResult::Error(AgentError::new(
+                    AgentErrorCode::Denied,
+                    "saved connection is no longer available in tern",
+                )),
+                Some((
+                    AgentDecision::Denied,
+                    AgentOutcomeKind::Denied(DenyReason::UnknownHost),
+                )),
+            ),
+            Postcheck::Changed => stop(
+                BrokerResult::Error(AgentError::new(AgentErrorCode::Denied, changed_msg)),
+                Some((
+                    AgentDecision::Denied,
+                    AgentOutcomeKind::Denied(DenyReason::HostChanged),
+                )),
+            ),
+            Postcheck::Ready(ready) => PostcheckOutcome::Ready(ready),
+        }
+    }
+
+    async fn run(self, cx: &mut AsyncApp) -> BrokerResult {
+        if self.responder.is_cancelled() {
+            return self.cancelled_before_exec();
+        }
+
+        let Ok(precheck) = self.coordinator.update(cx, |c, cx| {
+            let snapshot = c.broker_snapshot();
+            if snapshot.config.paused {
+                return Precheck::Paused;
+            }
+            if let Err(msg) = validate_command(&self.command) {
+                return Precheck::InvalidCommand(msg);
+            }
+            let Some(conn) = saved_connection(&snapshot, &self.target_host) else {
+                return Precheck::UnknownHost;
+            };
+            let fingerprint = GrantFingerprint::for_connection(&conn, &snapshot.connections);
+            if c.verify_grant(&self.target_host, fingerprint, cx) {
+                Precheck::Granted { snapshot, conn }
+            } else {
+                Precheck::NeedsDecision { conn, fingerprint }
+            }
+        }) else {
+            return self.broker_gone();
+        };
+
+        let (conn, fingerprint) = match precheck {
+            Precheck::Paused => {
+                return self.fail(
                     AgentDecision::Paused,
                     AgentErrorCode::AgentsPaused,
                     AgentOutcomeKind::Paused,
@@ -632,110 +520,251 @@ async fn handle_run_command<H: AgentHost>(
                     cx,
                 );
             }
-            let message = if responder.is_cancelled() {
-                "request cancelled by agent"
-            } else {
-                "request cancelled in tern"
-            };
-            return req.fail(
-                AgentDecision::Cancelled,
-                AgentErrorCode::Denied,
-                AgentOutcomeKind::Cancelled,
-                message,
-                cx,
-            );
-        }
-        DecisionOutcome::Chosen(_) => {
-            return req.fail(
-                AgentDecision::Denied,
-                AgentErrorCode::Denied,
-                AgentOutcomeKind::Denied(DenyReason::Denied),
-                "request denied in tern",
-                cx,
-            );
-        }
-    };
+            Precheck::InvalidCommand(msg) => {
+                return self.fail(
+                    AgentDecision::Denied,
+                    AgentErrorCode::Denied,
+                    AgentOutcomeKind::Denied(DenyReason::InvalidCommand),
+                    msg,
+                    cx,
+                );
+            }
+            Precheck::UnknownHost => {
+                let msg = format!(
+                    "host '{}' is not a saved connection; call list_hosts to see available hosts",
+                    sanitize_display_text(&self.target_host),
+                );
+                return self.fail(
+                    AgentDecision::Denied,
+                    AgentErrorCode::Denied,
+                    AgentOutcomeKind::Denied(DenyReason::UnknownHost),
+                    msg,
+                    cx,
+                );
+            }
+            Precheck::Granted { snapshot, conn } => {
+                if self.responder.is_cancelled() {
+                    return self.cancelled_before_exec();
+                }
+                let (res, kind) = self.execute_with_vault_wait(&conn, &snapshot, cx).await;
+                if let Some(kind) = kind {
+                    self.report(AgentDecision::GrantReused, kind, cx);
+                }
+                return res;
+            }
+            Precheck::NeedsDecision { conn, fingerprint } => (conn, fingerprint),
+        };
 
-    // Guard against a click racing with cancellation right before SSH exec is dispatched:
-    // never record a Grant or dial SSH if the caller already cancelled or disconnected.
-    if responder.is_cancelled() {
-        return req.fail(
-            AgentDecision::Cancelled,
-            AgentErrorCode::Denied,
-            AgentOutcomeKind::Cancelled,
-            "request cancelled by agent",
-            cx,
+        let prompt = build_run_command_prompt(&self.caller, &conn, &self.command);
+        let cue = AttentionCue::for_run_command(
+            &self.caller,
+            &conn.name,
+            &summarize_command(&self.command),
         );
+        let pending = match self.coordinator.update(cx, |c, cx| {
+            c.ask_approval(conn.name.clone(), prompt, cue, cx)
+        }) {
+            Ok(Ok(pending)) => pending,
+            Ok(Err(QueueFull)) => {
+                return self.fail(
+                    AgentDecision::Denied,
+                    AgentErrorCode::Denied,
+                    AgentOutcomeKind::Denied(DenyReason::QueueFull),
+                    "too many pending approval decisions in tern",
+                    cx,
+                );
+            }
+            Err(_) => return self.broker_gone(),
+        };
+
+        let decision = match self
+            .await_decision(pending, WAITING_FOR_APPROVAL_MESSAGE, cx)
+            .await
+        {
+            DecisionOutcome::Chosen(choice) if choice == CHOICE_ALLOW_ONCE => {
+                AgentDecision::AllowOnce
+            }
+            DecisionOutcome::Chosen(choice) if choice == CHOICE_ALLOW_UNTIL_LOCK => {
+                AgentDecision::AllowUntilLock
+            }
+            DecisionOutcome::Expired => {
+                let res = BrokerResult::Error(AgentError::timed_out(
+                    TimeoutPhase::NotDispatched,
+                    "approval decision expired",
+                ));
+                self.report(AgentDecision::Expired, AgentOutcomeKind::Expired, cx);
+                return res;
+            }
+            DecisionOutcome::Cancelled => {
+                if self.responder.is_cancelled() {
+                    // Caller cancelled before SSH exec was dispatched: leave no Activity outcome.
+                    return self.cancelled_before_exec();
+                }
+                let Ok(paused) = self
+                    .coordinator
+                    .update(cx, |c, _| c.broker_snapshot().config.paused)
+                else {
+                    return self.broker_gone();
+                };
+                if paused {
+                    return self.fail(
+                        AgentDecision::Paused,
+                        AgentErrorCode::AgentsPaused,
+                        AgentOutcomeKind::Paused,
+                        "agents are paused in tern",
+                        cx,
+                    );
+                }
+                return self.fail(
+                    AgentDecision::Cancelled,
+                    AgentErrorCode::Denied,
+                    AgentOutcomeKind::Cancelled,
+                    "request cancelled in tern",
+                    cx,
+                );
+            }
+            DecisionOutcome::Chosen(_) => {
+                return self.fail(
+                    AgentDecision::Denied,
+                    AgentErrorCode::Denied,
+                    AgentOutcomeKind::Denied(DenyReason::Denied),
+                    "request denied in tern",
+                    cx,
+                );
+            }
+        };
+
+        let (fresh, conn) = match self.postcheck(
+            fingerprint,
+            decision == AgentDecision::AllowUntilLock,
+            "saved connection changed before approval completed",
+            cx,
+        ) {
+            PostcheckOutcome::Ready(ready) => *ready,
+            PostcheckOutcome::Stopped(stop) => {
+                if let Some((dec, kind)) = stop.report {
+                    self.report(dec, kind, cx);
+                }
+                return stop.result;
+            }
+        };
+
+        let (res, kind) = self.execute_with_vault_wait(&conn, &fresh, cx).await;
+        if let Some(kind) = kind {
+            self.report(decision, kind, cx);
+        }
+        res
     }
 
-    // Re-read current Saved connections and live fingerprint before dialing or recording
-    // a Grant in case settings changed while the Decision was open.
-    let Ok(postcheck) = host.update(cx, |h, cx| {
-        let fresh = h.agent_snapshot();
-        if fresh.config.paused {
-            return Postcheck::Paused;
+    /// Runs `self.command`; if the host requires a locked Vault, waits once for the human to
+    /// unlock the Vault and retries execution strictly once (re-checking pause and fingerprint).
+    /// Returns `None` for the outcome kind when caller-cancelled before `exec` was dispatched.
+    async fn execute_with_vault_wait(
+        &self,
+        conn: &Connection,
+        snapshot: &BrokerSnapshot,
+        cx: &mut AsyncApp,
+    ) -> (BrokerResult, Option<AgentOutcomeKind>) {
+        let first = execute_command(
+            conn,
+            snapshot,
+            &self.command,
+            self.timeout_secs,
+            self.mode,
+            self.responder,
+            cx,
+        )
+        .await;
+        if !is_vault_locked(&first.0) || self.responder.is_cancelled() {
+            return (first.0, Some(first.1));
         }
-        let Some(conn) = saved_connection(&fresh, &req.target_host) else {
-            return Postcheck::UnknownHost;
+
+        let original_fp = GrantFingerprint::for_connection(conn, &snapshot.connections);
+        let pending = match self
+            .coordinator
+            .update(cx, |c, cx| c.ask_vault_unlock(&self.caller, &conn.name, cx))
+        {
+            Ok(Some(pending)) => pending,
+            Ok(None) => return (first.0, Some(first.1)),
+            Err(_) => return (self.broker_gone(), Some(AgentOutcomeKind::Failed)),
         };
-        let fresh_fp = GrantFingerprint::for_connection(&conn, &fresh.connections);
-        if fresh_fp != fingerprint {
-            return Postcheck::Changed;
-        }
-        if decision == AgentDecision::AllowUntilLock {
-            h.record_agent_grant(&req.target_host, fresh_fp, cx);
-        }
-        Postcheck::Ready(Box::new((fresh, conn)))
-    }) else {
-        return BrokerResult::Error(AgentError::new(
-            AgentErrorCode::TernNotRunning,
-            "tern window is no longer available",
-        ));
-    };
 
-    let (fresh, conn) = match postcheck {
-        Postcheck::Paused => {
-            return req.fail(
-                AgentDecision::Paused,
-                AgentErrorCode::AgentsPaused,
-                AgentOutcomeKind::Paused,
-                "agents are paused in tern",
-                cx,
-            );
+        match self
+            .await_decision(pending, WAITING_FOR_VAULT_UNLOCK_MESSAGE, cx)
+            .await
+        {
+            DecisionOutcome::Expired => (
+                BrokerResult::Error(AgentError::user_action_required(
+                    UserActionReason::VaultLocked,
+                    "timed out waiting for vault unlock in tern",
+                )),
+                Some(AgentOutcomeKind::UserActionRequired(Some(
+                    UserActionReason::VaultLocked,
+                ))),
+            ),
+            DecisionOutcome::Cancelled => {
+                if self.responder.is_cancelled() {
+                    return (self.cancelled_before_exec(), None);
+                }
+                let Ok(paused) = self
+                    .coordinator
+                    .update(cx, |c, _| c.broker_snapshot().config.paused)
+                else {
+                    return (self.broker_gone(), Some(AgentOutcomeKind::Failed));
+                };
+                if paused {
+                    (
+                        BrokerResult::Error(AgentError::new(
+                            AgentErrorCode::AgentsPaused,
+                            "agents are paused in tern",
+                        )),
+                        Some(AgentOutcomeKind::Paused),
+                    )
+                } else {
+                    (
+                        BrokerResult::Error(AgentError::user_action_required(
+                            UserActionReason::VaultLocked,
+                            "vault unlock cancelled in tern",
+                        )),
+                        Some(AgentOutcomeKind::UserActionRequired(Some(
+                            UserActionReason::VaultLocked,
+                        ))),
+                    )
+                }
+            }
+            DecisionOutcome::Chosen(choice) if choice == VAULT_UNLOCKED_CHOICE => {
+                match self.postcheck(
+                    original_fp,
+                    false,
+                    "saved connection changed while waiting for vault unlock",
+                    cx,
+                ) {
+                    PostcheckOutcome::Ready(ready) => {
+                        let (fresh, fresh_conn) = *ready;
+                        let (res, kind) = execute_command(
+                            &fresh_conn,
+                            &fresh,
+                            &self.command,
+                            self.timeout_secs,
+                            self.mode,
+                            self.responder,
+                            cx,
+                        )
+                        .await;
+                        (res, Some(kind))
+                    }
+                    PostcheckOutcome::Stopped(stop) => (stop.result, stop.report.map(|(_, k)| k)),
+                }
+            }
+            DecisionOutcome::Chosen(_) => (
+                BrokerResult::Error(AgentError::user_action_required(
+                    UserActionReason::VaultLocked,
+                    "vault unlock cancelled in tern",
+                )),
+                Some(AgentOutcomeKind::UserActionRequired(Some(
+                    UserActionReason::VaultLocked,
+                ))),
+            ),
         }
-        Postcheck::UnknownHost => {
-            return req.fail(
-                AgentDecision::Denied,
-                AgentErrorCode::Denied,
-                AgentOutcomeKind::Denied(DenyReason::UnknownHost),
-                "saved connection is no longer available in tern",
-                cx,
-            );
-        }
-        Postcheck::Changed => {
-            return req.fail(
-                AgentDecision::Denied,
-                AgentErrorCode::Denied,
-                AgentOutcomeKind::Denied(DenyReason::HostChanged),
-                "saved connection changed before approval completed",
-                cx,
-            );
-        }
-        Postcheck::Ready(ready) => *ready,
-    };
-
-    let (res, kind) = execute_with_vault_wait(
-        &req,
-        &conn,
-        &fresh,
-        &command,
-        timeout_secs,
-        wants_progress,
-        mode,
-        responder,
-        cx,
-    )
-    .await;
-    req.report(decision, kind, cx);
-    res
+    }
 }

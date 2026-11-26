@@ -12,12 +12,9 @@ use gpui::AsyncApp;
 use tern_ssh::{ConnectSpec, DEFAULT_EXEC_TIMEOUT, ExecCollector, ExecOptions, ExecStreamOptions};
 
 use super::broker::{
-    AgentHost, AgentOutcome, BrokerSnapshot, CHOICE_ALLOW_ONCE, CHOICE_ALLOW_UNTIL_LOCK,
-    CHOICE_DENY, CommandRequest, Postcheck, VAULT_UNLOCKED_CHOICE,
-    WAITING_FOR_VAULT_UNLOCK_MESSAGE, saved_connection,
+    AgentOutcome, BrokerSnapshot, CHOICE_ALLOW_ONCE, CHOICE_ALLOW_UNTIL_LOCK, CHOICE_DENY,
 };
 use super::broker_socket::Responder;
-use super::grants::GrantFingerprint;
 use super::headless_login::{self, HeadlessExec};
 use super::protocol::{
     AgentError, AgentErrorCode, BrokerResult, ExecStreamResponse, RunCommandResponse,
@@ -25,8 +22,7 @@ use super::protocol::{
 };
 use crate::connections::Connection;
 use crate::decisions::{
-    DecisionChoice, DecisionOutcome, DecisionPrompt, sanitize_display_text,
-    sanitize_multiline_display_text,
+    DecisionChoice, DecisionPrompt, sanitize_display_text, sanitize_multiline_display_text,
 };
 use crate::password_command::{Approvals, Auth};
 use crate::platform::SshRuntime;
@@ -120,192 +116,13 @@ pub(super) enum ExecMode {
     Stream,
 }
 
-fn is_vault_locked(result: &BrokerResult) -> bool {
+pub(super) fn is_vault_locked(result: &BrokerResult) -> bool {
     matches!(
         result,
         BrokerResult::Error(err)
             if err.error == AgentErrorCode::UserActionRequired
                 && err.reason == Some(UserActionReason::VaultLocked)
     )
-}
-
-/// Runs `command` in `mode`; if the host requires a locked Vault and the host UI supports bounded
-/// Vault unlock waiting, waits once for the human to unlock the Vault and retries execution
-/// strictly once (re-checking pause and target fingerprint first).
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn execute_with_vault_wait<H: AgentHost>(
-    req: &CommandRequest<'_, H>,
-    conn: &Connection,
-    snapshot: &BrokerSnapshot,
-    command: &str,
-    timeout_secs: Option<u64>,
-    wants_progress: bool,
-    mode: ExecMode,
-    responder: &Responder,
-    cx: &mut AsyncApp,
-) -> (BrokerResult, AgentOutcomeKind) {
-    let first = execute_command(conn, snapshot, command, timeout_secs, mode, responder, cx).await;
-    if !is_vault_locked(&first.0) || responder.is_cancelled() {
-        return first;
-    }
-
-    let original_fp = GrantFingerprint::for_connection(conn, &snapshot.connections);
-    let pending = match req.host.update(cx, |h, cx| {
-        let timeout = h.agent_decision_timeout();
-        h.wait_for_vault_unlock(&req.caller, &conn.name, timeout, cx)
-    }) {
-        Ok(Some(pending)) => pending,
-        Ok(None) => return first,
-        Err(_) => {
-            return (
-                BrokerResult::Error(AgentError::new(
-                    AgentErrorCode::TernNotRunning,
-                    "tern window is no longer available",
-                )),
-                AgentOutcomeKind::Failed,
-            );
-        }
-    };
-
-    let (_, waiter, vault_cancel) = pending.into_parts();
-    let rt = cx.update(|cx| SshRuntime::handle(cx));
-    let mut cancel_rx = responder.cancel_receiver();
-    let cancel_bridge = AbortOnDrop(rt.spawn(async move {
-        if cancel_rx.wait_for(|&c| c).await.is_ok() {
-            vault_cancel.cancel();
-        }
-    }));
-
-    if wants_progress && !responder.is_cancelled() {
-        responder
-            .send_progress(WAITING_FOR_VAULT_UNLOCK_MESSAGE)
-            .await;
-    }
-
-    let outcome = waiter.wait().await;
-    drop(cancel_bridge);
-
-    match outcome {
-        DecisionOutcome::Expired => (
-            BrokerResult::Error(AgentError::user_action_required(
-                UserActionReason::VaultLocked,
-                "timed out waiting for vault unlock in tern",
-            )),
-            AgentOutcomeKind::UserActionRequired(Some(UserActionReason::VaultLocked)),
-        ),
-        DecisionOutcome::Cancelled => {
-            let Ok(paused) = req.host.update(cx, |h, _| h.agent_snapshot().config.paused) else {
-                return (
-                    BrokerResult::Error(AgentError::new(
-                        AgentErrorCode::TernNotRunning,
-                        "tern window is no longer available",
-                    )),
-                    AgentOutcomeKind::Failed,
-                );
-            };
-            if paused {
-                (
-                    BrokerResult::Error(AgentError::new(
-                        AgentErrorCode::AgentsPaused,
-                        "agents are paused in tern",
-                    )),
-                    AgentOutcomeKind::Paused,
-                )
-            } else if responder.is_cancelled() {
-                (
-                    BrokerResult::Error(AgentError::new(
-                        AgentErrorCode::Denied,
-                        "request cancelled by agent",
-                    )),
-                    AgentOutcomeKind::Cancelled,
-                )
-            } else {
-                (
-                    BrokerResult::Error(AgentError::user_action_required(
-                        UserActionReason::VaultLocked,
-                        "vault unlock cancelled in tern",
-                    )),
-                    AgentOutcomeKind::UserActionRequired(Some(UserActionReason::VaultLocked)),
-                )
-            }
-        }
-        DecisionOutcome::Chosen(choice) if choice == VAULT_UNLOCKED_CHOICE => {
-            if responder.is_cancelled() {
-                return (
-                    BrokerResult::Error(AgentError::new(
-                        AgentErrorCode::Denied,
-                        "request cancelled by agent",
-                    )),
-                    AgentOutcomeKind::Cancelled,
-                );
-            }
-            let Ok(recheck) = req.host.update(cx, |h, _| {
-                let fresh = h.agent_snapshot();
-                if fresh.config.paused {
-                    return Postcheck::Paused;
-                }
-                let Some(fresh_conn) = saved_connection(&fresh, &req.target_host) else {
-                    return Postcheck::UnknownHost;
-                };
-                if GrantFingerprint::for_connection(&fresh_conn, &fresh.connections) != original_fp
-                {
-                    return Postcheck::Changed;
-                }
-                Postcheck::Ready(Box::new((fresh, fresh_conn)))
-            }) else {
-                return (
-                    BrokerResult::Error(AgentError::new(
-                        AgentErrorCode::TernNotRunning,
-                        "tern window is no longer available",
-                    )),
-                    AgentOutcomeKind::Failed,
-                );
-            };
-            match recheck {
-                Postcheck::Paused => (
-                    BrokerResult::Error(AgentError::new(
-                        AgentErrorCode::AgentsPaused,
-                        "agents are paused in tern",
-                    )),
-                    AgentOutcomeKind::Paused,
-                ),
-                Postcheck::UnknownHost => (
-                    BrokerResult::Error(AgentError::new(
-                        AgentErrorCode::Denied,
-                        "saved connection is no longer available in tern",
-                    )),
-                    AgentOutcomeKind::Denied(DenyReason::UnknownHost),
-                ),
-                Postcheck::Changed => (
-                    BrokerResult::Error(AgentError::new(
-                        AgentErrorCode::Denied,
-                        "saved connection changed while waiting for vault unlock",
-                    )),
-                    AgentOutcomeKind::Denied(DenyReason::HostChanged),
-                ),
-                Postcheck::Ready(ready) => {
-                    let (fresh, fresh_conn) = *ready;
-                    execute_command(
-                        &fresh_conn,
-                        &fresh,
-                        command,
-                        timeout_secs,
-                        mode,
-                        responder,
-                        cx,
-                    )
-                    .await
-                }
-            }
-        }
-        DecisionOutcome::Chosen(_) => (
-            BrokerResult::Error(AgentError::user_action_required(
-                UserActionReason::VaultLocked,
-                "vault unlock cancelled in tern",
-            )),
-            AgentOutcomeKind::UserActionRequired(Some(UserActionReason::VaultLocked)),
-        ),
-    }
 }
 
 fn outcome_kind_for_error(err: &AgentError) -> AgentOutcomeKind {
@@ -319,7 +136,7 @@ fn outcome_kind_for_error(err: &AgentError) -> AgentOutcomeKind {
     }
 }
 
-async fn execute_command(
+pub(super) async fn execute_command(
     conn: &Connection,
     snapshot: &BrokerSnapshot,
     command: &str,
