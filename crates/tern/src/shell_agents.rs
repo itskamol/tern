@@ -6,9 +6,9 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
-use gpui::{Context, Task, WeakEntity};
+use gpui::{Context, WeakEntity};
 
 use super::Shell;
 use super::agent_vault_ui::AgentVaultPromptUi;
@@ -20,7 +20,6 @@ use crate::agents::broker::{
 use crate::agents::grants::{Grant, GrantFingerprint, GrantStore};
 use crate::agents::socket_path;
 use crate::agents::store::{self, AgentConfig, StoreError};
-use crate::agents::vault_wait::{PendingVaultUnlock, VaultWaitQueue};
 use crate::decisions::{DecisionPrompt, DecisionTag, PendingDecision, QueueFull};
 use crate::lock_on_sleep::Cause;
 use crate::settings;
@@ -37,14 +36,8 @@ pub(super) struct AgentsUi {
     decision_timeout: Duration,
     /// Non-focus-stealing background attention cue boundary (Dock bounce + macOS notification).
     pub(super) attention: Arc<dyn AgentAttention>,
-    /// Bounded queue of approved Agent requests waiting for Vault unlock in tern.
-    pub(super) vault_waits: VaultWaitQueue,
-    /// In-window contextual `Unlock Vault` card state while `vault_waits` is non-empty.
+    /// In-window contextual `Unlock Vault` card fields while a vault-unlock Decision is queued.
     pub(super) vault_prompt: Option<AgentVaultPromptUi>,
-    /// 1s countdown / expiry timer for active Agent Vault unlock waiters.
-    pub(super) vault_wait_timer: Option<Task<()>>,
-    /// Watches Agent cancel/disconnect signals while Vault unlock waiters are queued.
-    pub(super) vault_wait_cancel_watch: Option<Task<()>>,
     broker: Option<BrokerHandle>,
     #[cfg(target_os = "macos")]
     menu: Option<crate::agent_menu::AgentMenu>,
@@ -58,10 +51,7 @@ impl Default for AgentsUi {
             grants: GrantStore::default(),
             decision_timeout: DEFAULT_DECISION_TIMEOUT,
             attention: attention::default_attention(),
-            vault_waits: VaultWaitQueue::default(),
             vault_prompt: None,
-            vault_wait_timer: None,
-            vault_wait_cancel_watch: None,
             broker: None,
             #[cfg(target_os = "macos")]
             menu: None,
@@ -267,7 +257,6 @@ impl Shell {
         self.sync_agent_menu(cx);
         if disabled {
             self.cancel_decisions_for(&DecisionTag::Agent, cx);
-            self.cancel_agent_vault_waits(cx);
         }
         cx.notify();
         Ok(())
@@ -292,8 +281,7 @@ impl Shell {
         self.sync_agent_menu(cx);
         if paused {
             let decisions = self.cancel_decisions_for(&DecisionTag::Agent, cx);
-            let vault_waits = self.cancel_agent_vault_waits(cx);
-            tracing::info!(grants, decisions, vault_waits, "agents_paused");
+            tracing::info!(grants, decisions, "agents_paused");
         } else {
             tracing::info!("agents_resumed");
         }
@@ -306,9 +294,8 @@ impl Shell {
     pub(crate) fn revoke_all_agent_grants(&mut self, cx: &mut Context<Self>) -> usize {
         let grants = self.agents.grants.revoke_all();
         let decisions = self.cancel_decisions_for(&DecisionTag::Agent, cx);
-        let vault_waits = self.cancel_agent_vault_waits(cx);
-        if grants > 0 || decisions > 0 || vault_waits > 0 {
-            tracing::info!(grants, decisions, vault_waits, "agent_grants_revoked");
+        if grants > 0 || decisions > 0 {
+            tracing::info!(grants, decisions, "agent_grants_revoked");
         }
         cx.notify();
         grants
@@ -341,15 +328,8 @@ impl Shell {
         self.lock_vault_for(cause, cx);
         let grants = self.agents.grants.revoke_all();
         let decisions = self.cancel_decisions_for(&DecisionTag::Agent, cx);
-        let vault_waits = self.cancel_agent_vault_waits(cx);
-        if grants > 0 || decisions > 0 || vault_waits > 0 {
-            tracing::info!(
-                ?cause,
-                grants,
-                decisions,
-                vault_waits,
-                "agent_grants_cleared_on_lock"
-            );
+        if grants > 0 || decisions > 0 {
+            tracing::info!(?cause, grants, decisions, "agent_grants_cleared_on_lock");
         }
         cx.notify();
     }
@@ -415,10 +395,10 @@ impl AgentHost for Shell {
         &mut self,
         caller: &str,
         host: &str,
-        deadline: Instant,
+        timeout: Duration,
         cx: &mut Context<Self>,
-    ) -> Option<PendingVaultUnlock> {
-        self.wait_for_agent_vault_unlock(caller, host, deadline, cx)
+    ) -> Option<PendingDecision> {
+        self.wait_for_agent_vault_unlock(caller, host, timeout, cx)
     }
 
     fn on_agent_outcome(&mut self, outcome: &AgentOutcome, cx: &mut Context<Self>) {

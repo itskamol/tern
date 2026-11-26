@@ -29,19 +29,17 @@ use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use super::attention::{self, AgentAttention, AttentionCue};
 use super::broker::{
     AgentDecision, AgentHost, AgentOutcome, BrokerHandle, BrokerSnapshot, CHOICE_ALLOW_ONCE,
-    CHOICE_ALLOW_UNTIL_LOCK, CHOICE_DENY, DEFAULT_DECISION_TIMEOUT, WAITING_FOR_APPROVAL_MESSAGE,
-    format_activity,
+    CHOICE_ALLOW_UNTIL_LOCK, CHOICE_DENY, DEFAULT_DECISION_TIMEOUT, VAULT_UNLOCKED_CHOICE,
+    WAITING_FOR_APPROVAL_MESSAGE, format_activity,
 };
 use super::grants::{GrantFingerprint, GrantStore};
 use super::mcp;
 use super::protocol::{MAX_COMMAND_BYTES, UserActionReason};
 use super::socket_path;
 use super::store::AgentConfig;
-use super::vault_wait::{PendingVaultUnlock, VaultWaitQueue};
 use crate::connections::Connection;
 use crate::decisions::{
-    DecisionId, DecisionPrompt, DecisionQueue, DecisionRequest, DecisionTag, PendingDecision,
-    QueueFull,
+    DecisionId, DecisionPrompt, DecisionQueue, DecisionRequest, PendingDecision, QueueFull,
 };
 use crate::keeper::Keeper;
 use crate::lock_on_sleep::Cause;
@@ -314,14 +312,19 @@ impl AgentAttention for SpyAttention {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FakeDecisionKind {
+    Approval,
+    VaultUnlock,
+}
+
 struct FakeHost {
     dir: PathBuf,
     known_hosts: PathBuf,
     config: AgentConfig,
     connections: Vec<Connection>,
     grants: GrantStore,
-    decisions: DecisionQueue<DecisionTag>,
-    vault_waits: VaultWaitQueue,
+    decisions: DecisionQueue<FakeDecisionKind>,
     enable_vault_wait: bool,
     decision_timeout: Duration,
     attention: Arc<SpyAttention>,
@@ -342,7 +345,6 @@ impl FakeHost {
             connections,
             grants: GrantStore::default(),
             decisions: DecisionQueue::new(),
-            vault_waits: VaultWaitQueue::default(),
             enable_vault_wait: false,
             decision_timeout: DEFAULT_DECISION_TIMEOUT,
             attention: SpyAttention::new(false),
@@ -360,16 +362,14 @@ impl FakeHost {
 
     fn simulate_lock(&mut self, _cause: Cause) {
         self.grants.revoke_all();
-        self.decisions.cancel_where(|k| *k == DecisionTag::Agent);
-        self.vault_waits.cancel_all();
+        self.decisions.cancel_where(|_| true);
     }
 
     fn set_paused(&mut self, paused: bool) {
         self.config.paused = paused;
         if paused {
             self.grants.revoke_all();
-            self.decisions.cancel_where(|k| *k == DecisionTag::Agent);
-            self.vault_waits.cancel_all();
+            self.decisions.cancel_where(|_| true);
         }
     }
 }
@@ -412,7 +412,7 @@ impl AgentHost for FakeHost {
         timeout: Option<Duration>,
         _cx: &mut Context<Self>,
     ) -> Result<PendingDecision, QueueFull> {
-        let mut req = DecisionRequest::new(DecisionTag::Agent, prompt);
+        let mut req = DecisionRequest::new(FakeDecisionKind::Approval, prompt);
         if let Some(t) = timeout {
             req = req.with_timeout(t);
         }
@@ -427,16 +427,18 @@ impl AgentHost for FakeHost {
         &mut self,
         caller: &str,
         host: &str,
-        deadline: Instant,
+        timeout: Duration,
         _cx: &mut Context<Self>,
-    ) -> Option<PendingVaultUnlock> {
+    ) -> Option<PendingDecision> {
         if !self.enable_vault_wait {
             return None;
         }
-        let pending = self
-            .vault_waits
-            .enqueue(caller, host, deadline, Instant::now())
-            .ok()?;
+        let req = DecisionRequest::new(
+            FakeDecisionKind::VaultUnlock,
+            DecisionPrompt::new(format!("Unlock vault for {host}"), Vec::new()),
+        )
+        .with_timeout(timeout);
+        let pending = self.decisions.enqueue(req, Instant::now()).ok()?;
         let cue = AttentionCue::for_vault_unlock(caller, host);
         attention::notify_if_inactive(self.attention.as_ref(), &cue);
         Some(pending)
@@ -1493,7 +1495,12 @@ fn vault_unlock_wait_resumes_once_and_never_runs_expired_or_cancelled_requests()
     let (dec_id, _) = wait_for_decision(&mut app, &host);
     // While approval is pending, no vault unlock waiter may exist yet.
     app.update(|cx| {
-        assert!(host.read(cx).vault_waits.is_empty());
+        assert!(
+            !host
+                .read(cx)
+                .decisions
+                .has_matching(|k| *k == FakeDecisionKind::VaultUnlock)
+        );
         host.update(cx, |h, _| {
             assert!(
                 h.decisions
@@ -1505,7 +1512,11 @@ fn vault_unlock_wait_resumes_once_and_never_runs_expired_or_cancelled_requests()
 
     // Vault waiter appears + background attention cue fires; zero SSH dials or Keychain attempts yet.
     wait_until(&mut app, |app| {
-        app.update(|cx| !host.read(cx).vault_waits.is_empty())
+        app.update(|cx| {
+            host.read(cx)
+                .decisions
+                .has_matching(|k| *k == FakeDecisionKind::VaultUnlock)
+        })
     });
     assert_eq!(server.connections.load(Ordering::SeqCst), 0);
     app.update(|cx| {
@@ -1517,7 +1528,14 @@ fn vault_unlock_wait_resumes_once_and_never_runs_expired_or_cancelled_requests()
         // Human unlocks the vault -> waiting request resumes once and succeeds.
         Keeper::adopt(make_vault(), cx);
         host.update(cx, |h, _| {
-            assert_eq!(h.vault_waits.resolve_unlocked(Instant::now()), 1);
+            assert_eq!(
+                h.decisions.resolve_where(
+                    |k| *k == FakeDecisionKind::VaultUnlock,
+                    VAULT_UNLOCKED_CHOICE,
+                    Instant::now()
+                ),
+                1
+            );
         });
     });
 
@@ -1552,13 +1570,16 @@ fn vault_unlock_wait_resumes_once_and_never_runs_expired_or_cancelled_requests()
         "params": { "name": "run_command", "arguments": { "host": "alpha", "command": "stale-cmd" } }
     }));
     wait_until(&mut app, |app| {
-        app.update(|cx| !host.read(cx).vault_waits.is_empty())
+        app.update(|cx| {
+            host.read(cx)
+                .decisions
+                .has_matching(|k| *k == FakeDecisionKind::VaultUnlock)
+        })
     });
     app.update(|cx| {
         host.update(cx, |h, _| {
             assert_eq!(
-                h.vault_waits
-                    .sweep(Instant::now() + Duration::from_secs(61)),
+                h.decisions.sweep(Instant::now() + Duration::from_secs(61)),
                 1
             );
         });
@@ -1578,7 +1599,14 @@ fn vault_unlock_wait_resumes_once_and_never_runs_expired_or_cancelled_requests()
     app.update(|cx| {
         Keeper::adopt(make_vault(), cx);
         host.update(cx, |h, _| {
-            assert_eq!(h.vault_waits.resolve_unlocked(Instant::now()), 0);
+            assert_eq!(
+                h.decisions.resolve_where(
+                    |k| *k == FakeDecisionKind::VaultUnlock,
+                    VAULT_UNLOCKED_CHOICE,
+                    Instant::now()
+                ),
+                0
+            );
         });
     });
     assert_eq!(server.connections.load(Ordering::SeqCst), 1);
@@ -1593,11 +1621,19 @@ fn vault_unlock_wait_resumes_once_and_never_runs_expired_or_cancelled_requests()
         "params": { "name": "run_command", "arguments": { "host": "alpha", "command": "cancelled-cmd" } }
     }));
     wait_until(&mut app, |app| {
-        app.update(|cx| !host.read(cx).vault_waits.is_empty())
+        app.update(|cx| {
+            host.read(cx)
+                .decisions
+                .has_matching(|k| *k == FakeDecisionKind::VaultUnlock)
+        })
     });
     app.update(|cx| {
         host.update(cx, |h, _| {
-            assert_eq!(h.vault_waits.cancel_all(), 1);
+            assert_eq!(
+                h.decisions
+                    .cancel_where(|k| *k == FakeDecisionKind::VaultUnlock),
+                1
+            );
         });
     });
     let cancel_res = mcp.recv_id("vw-cancel", &app);

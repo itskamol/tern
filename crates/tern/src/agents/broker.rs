@@ -8,7 +8,7 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{AsyncApp, Context, Task, WeakEntity};
 use serde::{Deserialize, Serialize};
@@ -26,7 +26,6 @@ use super::protocol::{
     MAX_COMMAND_BYTES, TimeoutPhase,
 };
 use super::store::AgentConfig;
-use super::vault_wait::PendingVaultUnlock;
 use crate::connections::Connection;
 use crate::decisions::{
     DecisionOutcome, DecisionPrompt, PendingDecision, QueueFull, sanitize_display_text,
@@ -39,6 +38,9 @@ pub const CHOICE_ALLOW_ONCE: &str = "allow_once";
 pub const CHOICE_ALLOW_UNTIL_LOCK: &str = "allow_until_lock";
 /// Decision button identifier for declining the request.
 pub const CHOICE_DENY: &str = "deny";
+/// Synthetic [`DecisionOutcome::Chosen`] value delivered when the Vault unlocks and wakes
+/// waiting Agent vault-unlock Decisions.
+pub const VAULT_UNLOCKED_CHOICE: &str = "vault_unlocked";
 /// Default wall-clock deadline before an unanswered Agent Decision expires with `timed_out`.
 pub const DEFAULT_DECISION_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -123,16 +125,17 @@ pub trait AgentHost: Sized + 'static {
     /// tern is not the active app.
     fn notify_agent_attention(&mut self, _cue: &AttentionCue, _cx: &mut Context<Self>) {}
 
-    /// Registers a bounded wait for the human to unlock the Vault in tern so an approved Agent
-    /// request can resume once unlocked. Returns `None` when interactive waiting is unavailable
+    /// Registers a bounded Decision waiting for the human to unlock the Vault in tern so an
+    /// approved Agent request can resume once unlocked. Its `timeout` starts only when it reaches
+    /// the front of the Decision queue. Returns `None` when interactive waiting is unavailable
     /// (causing the broker to fail closed immediately with `vault_locked`).
     fn wait_for_vault_unlock(
         &mut self,
         _caller: &str,
         _host: &str,
-        _deadline: Instant,
+        _timeout: Duration,
         _cx: &mut Context<Self>,
-    ) -> Option<PendingVaultUnlock> {
+    ) -> Option<PendingDecision> {
         None
     }
 

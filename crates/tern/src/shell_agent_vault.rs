@@ -3,7 +3,7 @@
 //! Approved requests wait in a bounded queue. Only a click starts a credential-store read;
 //! manual entry uses the same PIN and passphrase unlock path as Settings.
 
-use std::time::Instant;
+use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -14,7 +14,7 @@ use gpui::{
 use super::vault_ui::VaultUnlockFields;
 use super::{Shell, connections_ui::button};
 use crate::agents::attention::{self, AttentionCue};
-use crate::agents::vault_wait::PendingVaultUnlock;
+use crate::decisions::{PendingDecision, QueuePosition};
 use crate::keeper::{Ask, Keeper, Tried};
 use crate::theme::{CONTROL_RADIUS, MONO_FONT, SPACE_SM};
 
@@ -54,20 +54,17 @@ impl AgentVaultPromptUi {
 }
 
 impl Shell {
-    /// Registers an approved Agent request waiting for the Vault to be unlocked, posts a
-    /// non-focus-stealing attention cue when tern is inactive, and starts countdown/cancel timers.
+    /// Registers an approved Agent request waiting for the Vault to be unlocked in the unified
+    /// Decision queue, and posts a non-focus-stealing attention cue when tern is inactive.
     pub(super) fn wait_for_agent_vault_unlock(
         &mut self,
         caller: &str,
         host: &str,
-        deadline: Instant,
+        timeout: Duration,
         cx: &mut Context<Self>,
-    ) -> Option<PendingVaultUnlock> {
-        let now = Instant::now();
+    ) -> Option<PendingDecision> {
         let pending = self
-            .agents
-            .vault_waits
-            .enqueue(caller, host, deadline, now)
+            .enqueue_agent_vault_unlock(caller, host, timeout, cx)
             .ok()?;
         let cue = AttentionCue::for_vault_unlock(caller, host);
         self.activity(
@@ -80,28 +77,25 @@ impl Shell {
             ui.error = None;
             ui.focused_for_active = false;
         }
-        self.sync_agent_vault_wait_tasks(cx);
         cx.notify();
         Some(pending)
     }
 
     /// Wakes every non-expired Agent waiting on Vault unlock and clears the contextual card.
-    /// Called whenever the Vault unlocks (from this card, Settings → Vault, or another panel).
+    /// Invoked via `Keeper::subscribe` whenever the Vault unlocks from any path.
     pub(super) fn on_vault_unlocked(&mut self, cx: &mut Context<Self>) {
-        let woken = self.agents.vault_waits.resolve_unlocked(Instant::now());
+        let woken = self.resolve_agent_vault_unlocks(cx);
         self.clear_agent_vault_prompt(cx);
-        self.sync_agent_vault_wait_tasks(cx);
         if woken > 0 {
             tracing::info!(woken, "agent_vault_waits_unlocked");
             cx.notify();
         }
     }
 
-    /// Cancels every waiting Agent Vault unlock request and clears the contextual card.
+    /// Cancels every waiting Agent Vault unlock Decision and clears the contextual card.
     pub(super) fn cancel_agent_vault_waits(&mut self, cx: &mut Context<Self>) -> usize {
-        let cancelled = self.agents.vault_waits.cancel_all();
+        let cancelled = self.cancel_agent_vault_unlocks(cx);
         self.clear_agent_vault_prompt(cx);
-        self.sync_agent_vault_wait_tasks(cx);
         if cancelled > 0 {
             tracing::info!(cancelled, "agent_vault_waits_cancelled");
             cx.notify();
@@ -128,61 +122,16 @@ impl Shell {
         });
     }
 
-    fn clear_agent_vault_prompt(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn clear_agent_vault_prompt(&mut self, cx: &mut Context<Self>) {
         if let Some(ui) = self.agents.vault_prompt.take() {
             ui.fields.pin.update(cx, |i, cx| i.set_text("", cx));
             ui.fields.passphrase.update(cx, |i, cx| i.set_text("", cx));
         }
     }
 
-    fn sync_agent_vault_wait_tasks(&mut self, cx: &mut Context<Self>) {
-        if self.agents.vault_waits.is_empty() {
-            self.agents.vault_wait_timer = None;
-            self.agents.vault_wait_cancel_watch = None;
-            self.clear_agent_vault_prompt(cx);
-            return;
-        }
-        if let Some(delay) = self.agents.vault_waits.next_wake_delay(Instant::now()) {
-            let delay = delay.max(std::time::Duration::from_millis(1));
-            self.agents.vault_wait_timer = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(delay).await;
-                let _ = this.update(cx, |s, cx| {
-                    if !Keeper::locked(cx) {
-                        s.on_vault_unlocked(cx);
-                        return;
-                    }
-                    s.agents.vault_waits.sweep(Instant::now());
-                    s.sync_agent_vault_wait_tasks(cx);
-                    cx.notify();
-                });
-            }));
-        } else {
-            self.agents.vault_wait_timer = None;
-        }
-
-        if self.agents.vault_wait_cancel_watch.is_none() {
-            let wake_rx = self.agents.vault_waits.cancel_wake();
-            self.agents.vault_wait_cancel_watch = Some(cx.spawn(async move |this, cx| {
-                while wake_rx.recv().await.is_ok() {
-                    let keep = this
-                        .update(cx, |s, cx| {
-                            s.agents.vault_waits.sweep(Instant::now());
-                            s.sync_agent_vault_wait_tasks(cx);
-                            cx.notify();
-                            !s.agents.vault_waits.is_empty()
-                        })
-                        .unwrap_or(false);
-                    if !keep {
-                        break;
-                    }
-                }
-            }));
-        }
-    }
-
     fn submit_agent_vault_unlock(&mut self, clicked: bool, cx: &mut Context<Self>) {
-        if self.agents.vault_waits.front(Instant::now()).is_none() {
-            self.sync_agent_vault_wait_tasks(cx);
+        if !self.has_agent_vault_unlocks() {
+            self.clear_agent_vault_prompt(cx);
             return;
         }
         if !Keeper::locked(cx) {
@@ -275,24 +224,17 @@ impl Shell {
         }
     }
 
-    /// Draws the contextual `Unlock Vault` card in the top-right stack when at least one approved
-    /// Agent request is actively waiting for the Vault to unlock.
-    pub(super) fn agent_vault_unlock_card(
+    /// Draws the contextual `Unlock Vault` card when an Agent Vault unlock Decision is at the
+    /// front of the unified Decision queue.
+    pub(super) fn render_agent_vault_unlock_card(
         &mut self,
+        caller: &str,
+        host: &str,
+        position: QueuePosition,
+        remaining_secs: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !Keeper::locked(cx) && !self.agents.vault_waits.is_empty() {
-            self.on_vault_unlocked(cx);
-            return None;
-        }
-        let Some(front) = self.agents.vault_waits.front(Instant::now()) else {
-            if self.agents.vault_prompt.is_some() {
-                self.sync_agent_vault_wait_tasks(cx);
-            }
-            return None;
-        };
-
         self.ensure_agent_vault_prompt(cx);
         let pin_set = Keeper::pin_set(cx);
         let keychain = Keeper::keychain_enabled(cx) && !self.agents.vault_prompt.as_ref()?.manual;
@@ -320,14 +262,13 @@ impl Shell {
         }
 
         let t = self.theme;
-        let urgent = front.remaining_secs <= 10;
-        let countdown = format!("{}s", front.remaining_secs);
-        let header_label = if front.waiting_count > 1 {
-            format!("Unlock Vault · 1 of {}", front.waiting_count)
-        } else {
-            "Unlock Vault".to_owned()
+        let urgent = remaining_secs.is_some_and(|s| s <= 10);
+        let countdown = remaining_secs.map(|s| format!("{s}s"));
+        let header_label = match position.label() {
+            Some(label) => format!("Unlock Vault · {label}"),
+            None => "Unlock Vault".to_owned(),
         };
-        let prompt_line = format!("{} is waiting to connect to {}", front.caller, front.host);
+        let prompt_line = format!("{caller} is waiting to connect to {host}");
 
         Some(
             div()
@@ -363,12 +304,14 @@ impl Shell {
                                 .text_color(t.muted)
                                 .child(SharedString::from(header_label)),
                         )
-                        .child(
-                            div()
-                                .font_family(MONO_FONT)
-                                .text_color(if urgent { t.danger } else { t.muted })
-                                .child(SharedString::from(countdown)),
-                        ),
+                        .when_some(countdown, |row, text| {
+                            row.child(
+                                div()
+                                    .font_family(MONO_FONT)
+                                    .text_color(if urgent { t.danger } else { t.muted })
+                                    .child(SharedString::from(text)),
+                            )
+                        }),
                 )
                 .child(
                     div()

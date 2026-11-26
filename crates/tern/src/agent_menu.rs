@@ -21,7 +21,6 @@ use crate::shell::{Shell, main_window, show_main_window};
 #[derive(Debug, Clone, Copy)]
 enum Action {
     Open,
-    Notification(AttentionKind),
     Pause,
     Quit,
 }
@@ -61,8 +60,12 @@ define_class!(
         ) {
             // SAFETY: this immutable framework constant lives for the process.
             if *response.actionIdentifier() == *unsafe { UNNotificationDefaultActionIdentifier }
-                && let Some(kind) = AttentionKind::from_notification(&response.notification().request().identifier().to_string()) {
-                let _ = self.ivars().try_send(Action::Notification(kind));
+                && AttentionKind::from_notification(
+                    &response.notification().request().identifier().to_string(),
+                )
+                .is_some()
+            {
+                let _ = self.ivars().try_send(Action::Open);
             }
             done.call(());
         }
@@ -130,10 +133,6 @@ impl AgentMenu {
                     };
                     let _ = handle.update(cx, |shell, window, cx| match action {
                         Action::Open => show_main_window(window, cx),
-                        Action::Notification(kind) => {
-                            shell.show_agent_card(kind);
-                            show_main_window(window, cx);
-                        }
                         Action::Pause => {
                             if let Err(e) = shell.set_agents_paused(!shell.agents_paused(), cx) {
                                 show_main_window(window, cx);

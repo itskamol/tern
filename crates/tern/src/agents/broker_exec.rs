@@ -13,7 +13,8 @@ use tern_ssh::{ConnectSpec, DEFAULT_EXEC_TIMEOUT, ExecCollector, ExecOptions, Ex
 
 use super::broker::{
     AgentHost, AgentOutcome, BrokerSnapshot, CHOICE_ALLOW_ONCE, CHOICE_ALLOW_UNTIL_LOCK,
-    CHOICE_DENY, CommandRequest, Postcheck, WAITING_FOR_VAULT_UNLOCK_MESSAGE, saved_connection,
+    CHOICE_DENY, CommandRequest, Postcheck, VAULT_UNLOCKED_CHOICE,
+    WAITING_FOR_VAULT_UNLOCK_MESSAGE, saved_connection,
 };
 use super::broker_socket::Responder;
 use super::grants::GrantFingerprint;
@@ -22,10 +23,10 @@ use super::protocol::{
     AgentError, AgentErrorCode, BrokerResult, ExecStreamResponse, RunCommandResponse,
     UserActionReason,
 };
-use super::vault_wait::VaultUnlockOutcome;
 use crate::connections::Connection;
 use crate::decisions::{
-    DecisionChoice, DecisionPrompt, sanitize_display_text, sanitize_multiline_display_text,
+    DecisionChoice, DecisionOutcome, DecisionPrompt, sanitize_display_text,
+    sanitize_multiline_display_text,
 };
 use crate::password_command::{Approvals, Auth};
 use crate::platform::SshRuntime;
@@ -150,8 +151,8 @@ pub(super) async fn execute_with_vault_wait<H: AgentHost>(
 
     let original_fp = GrantFingerprint::for_connection(conn, &snapshot.connections);
     let pending = match req.host.update(cx, |h, cx| {
-        let deadline = Instant::now() + h.agent_decision_timeout();
-        h.wait_for_vault_unlock(&req.caller, &conn.name, deadline, cx)
+        let timeout = h.agent_decision_timeout();
+        h.wait_for_vault_unlock(&req.caller, &conn.name, timeout, cx)
     }) {
         Ok(Some(pending)) => pending,
         Ok(None) => return first,
@@ -166,7 +167,7 @@ pub(super) async fn execute_with_vault_wait<H: AgentHost>(
         }
     };
 
-    let vault_cancel = pending.cancel_handle();
+    let (_, waiter, vault_cancel) = pending.into_parts();
     let rt = cx.update(|cx| SshRuntime::handle(cx));
     let mut cancel_rx = responder.cancel_receiver();
     let cancel_bridge = AbortOnDrop(rt.spawn(async move {
@@ -181,18 +182,18 @@ pub(super) async fn execute_with_vault_wait<H: AgentHost>(
             .await;
     }
 
-    let outcome = pending.wait().await;
+    let outcome = waiter.wait().await;
     drop(cancel_bridge);
 
     match outcome {
-        VaultUnlockOutcome::Expired => (
+        DecisionOutcome::Expired => (
             BrokerResult::Error(AgentError::user_action_required(
                 UserActionReason::VaultLocked,
                 "timed out waiting for vault unlock in tern",
             )),
             AgentOutcomeKind::UserActionRequired(Some(UserActionReason::VaultLocked)),
         ),
-        VaultUnlockOutcome::Cancelled => {
+        DecisionOutcome::Cancelled => {
             let Ok(paused) = req.host.update(cx, |h, _| h.agent_snapshot().config.paused) else {
                 return (
                     BrokerResult::Error(AgentError::new(
@@ -228,7 +229,7 @@ pub(super) async fn execute_with_vault_wait<H: AgentHost>(
                 )
             }
         }
-        VaultUnlockOutcome::Unlocked => {
+        DecisionOutcome::Chosen(choice) if choice == VAULT_UNLOCKED_CHOICE => {
             if responder.is_cancelled() {
                 return (
                     BrokerResult::Error(AgentError::new(
@@ -297,6 +298,13 @@ pub(super) async fn execute_with_vault_wait<H: AgentHost>(
                 }
             }
         }
+        DecisionOutcome::Chosen(_) => (
+            BrokerResult::Error(AgentError::user_action_required(
+                UserActionReason::VaultLocked,
+                "vault unlock cancelled in tern",
+            )),
+            AgentOutcomeKind::UserActionRequired(Some(UserActionReason::VaultLocked)),
+        ),
     }
 }
 

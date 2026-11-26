@@ -23,9 +23,13 @@ that collide with shell injection; and `hosts.json` syncs across Macs via `tern-
   can be opened to Agents, never `~/.ssh/config` entries directly. Login reuses the **Login
   ladder** in strict no-prompt mode: already-open vault secrets, already-approved password or
   proxy commands, `ssh-agent`, and unencrypted keys work; anything requiring human interaction —
-  a locked vault (even with Keychain opt-in enabled), an unapproved command, an unknown host key,
-  a password prompt, or 2FA (`Challenge`) — fails closed with `user_action_required`. Hosts that
-  do not use the vault are unaffected when the vault is locked.
+  an unapproved command, an unknown host key, a password prompt, or 2FA (`Challenge`) — fails
+  closed with `user_action_required`. Hosts that do not use the vault are unaffected when the vault
+  is locked.
+  *Amendment (2026-11-26):* A locked vault raises an Agent vault-unlock **Decision** in the unified
+  Decision queue for up to 60 s (activated when it reaches the front; never touching Keychain
+  automatically); unlocking the vault wakes all waiting requests once, and on expiry or cancel the
+  request fails closed with `user_action_required` (`vault_locked`).
 - **Concrete typed MCP tools, not a generic action catalog or snippets.** v1 ships MCP over stdio
   (`tern mcp`, staying alive even when tern is closed and connecting per request to a dedicated
   `agent.sock` with mode `0o600`, leaving `tern.sock` untouched). It exposes two static tools:

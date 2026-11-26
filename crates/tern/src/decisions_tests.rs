@@ -957,3 +957,246 @@ fn decision_detail_badge_sanitizes_control_chars_and_drops_empty_badges() {
     assert_eq!(prompt.details[1].badge.as_deref(), Some("PROD"));
     assert_eq!(prompt.details[2].badge, None);
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum MixedKind {
+    Clipboard(&'static str),
+    AgentApproval(&'static str),
+    AgentVaultUnlock {
+        caller: &'static str,
+        host: &'static str,
+    },
+}
+
+fn vault_prompt(host: &str) -> DecisionPrompt {
+    DecisionPrompt::new(format!("Unlock vault for {host}"), Vec::new())
+}
+
+#[test]
+fn vault_unlock_queued_behind_clipboard_starts_its_timeout_only_at_the_front() {
+    let mut q = DecisionQueue::new();
+    let t0 = Instant::now();
+    let clip = q
+        .enqueue(
+            DecisionRequest::new(MixedKind::Clipboard("web"), clipboard_prompt("web")),
+            t0,
+        )
+        .unwrap();
+    let vault = q
+        .enqueue(
+            DecisionRequest::new(
+                MixedKind::AgentVaultUnlock {
+                    caller: "Claude Code",
+                    host: "alpha",
+                },
+                vault_prompt("alpha"),
+            )
+            .with_timeout(Duration::from_secs(60)),
+            t0,
+        )
+        .unwrap();
+
+    // Two minutes pass while the clipboard card is in front; the queued vault wait must not lose time.
+    let t120 = t0 + Duration::from_secs(120);
+    assert_eq!(q.sweep(t120), 0);
+    assert_eq!(vault.try_outcome(), None);
+
+    // Answering the clipboard card brings the vault wait to the front with a full 60s countdown.
+    assert!(q.answer(clip.id(), "once", t120).is_some());
+    let front = q.front(t120).unwrap();
+    assert_eq!(
+        front.kind,
+        &MixedKind::AgentVaultUnlock {
+            caller: "Claude Code",
+            host: "alpha",
+        }
+    );
+    assert_eq!(front.remaining_secs, Some(60));
+
+    // 59s later it is still waiting; at 60s it expires and cannot be revived by a late unlock.
+    assert_eq!(q.sweep(t120 + Duration::from_secs(59)), 0);
+    let resolved = q.resolve_where(
+        |k| matches!(k, MixedKind::AgentVaultUnlock { .. }),
+        "vault_unlocked",
+        t120 + Duration::from_secs(60),
+    );
+    assert_eq!(resolved, 0);
+    assert_eq!(vault.try_outcome(), Some(DecisionOutcome::Expired));
+    assert!(q.is_empty());
+}
+
+#[test]
+fn resolve_where_wakes_all_vault_waits_together_and_leaves_single_choice_decisions_intact() {
+    let mut q = DecisionQueue::new();
+    let t0 = Instant::now();
+    let approval = q
+        .enqueue(
+            DecisionRequest::new(
+                MixedKind::AgentApproval("alpha"),
+                agent_prompt("alpha", "uptime"),
+            )
+            .with_timeout(Duration::from_secs(60)),
+            t0,
+        )
+        .unwrap();
+    let v1 = q
+        .enqueue(
+            DecisionRequest::new(
+                MixedKind::AgentVaultUnlock {
+                    caller: "Agent A",
+                    host: "alpha",
+                },
+                vault_prompt("alpha"),
+            )
+            .with_timeout(Duration::from_secs(60)),
+            t0,
+        )
+        .unwrap();
+    let v2 = q
+        .enqueue(
+            DecisionRequest::new(
+                MixedKind::AgentVaultUnlock {
+                    caller: "Agent B",
+                    host: "beta",
+                },
+                vault_prompt("beta"),
+            )
+            .with_timeout(Duration::from_secs(60)),
+            t0,
+        )
+        .unwrap();
+
+    assert_eq!(
+        q.front(t0).unwrap().position,
+        QueuePosition {
+            current: 1,
+            total: 3,
+        }
+    );
+
+    let woken = q.resolve_where(
+        |k| matches!(k, MixedKind::AgentVaultUnlock { .. }),
+        "vault_unlocked",
+        t0 + Duration::from_secs(5),
+    );
+    assert_eq!(woken, 2);
+    assert_eq!(
+        v1.try_outcome(),
+        Some(DecisionOutcome::Chosen("vault_unlocked".into()))
+    );
+    assert_eq!(
+        v2.try_outcome(),
+        Some(DecisionOutcome::Chosen("vault_unlocked".into()))
+    );
+    assert_eq!(approval.try_outcome(), None);
+    assert_eq!(q.len(), 1);
+}
+
+#[test]
+fn per_caller_cancel_and_group_cancel_handle_vault_waits_and_approvals_together() {
+    let mut q = DecisionQueue::new();
+    let t0 = Instant::now();
+    let wake = q.cancel_wake();
+    let clip = q
+        .enqueue(
+            DecisionRequest::new(MixedKind::Clipboard("web"), clipboard_prompt("web")),
+            t0,
+        )
+        .unwrap();
+    let v1 = q
+        .enqueue(
+            DecisionRequest::new(
+                MixedKind::AgentVaultUnlock {
+                    caller: "Agent A",
+                    host: "alpha",
+                },
+                vault_prompt("alpha"),
+            )
+            .with_timeout(Duration::from_secs(60)),
+            t0,
+        )
+        .unwrap();
+    let v2 = q
+        .enqueue(
+            DecisionRequest::new(
+                MixedKind::AgentVaultUnlock {
+                    caller: "Agent B",
+                    host: "beta",
+                },
+                vault_prompt("beta"),
+            )
+            .with_timeout(Duration::from_secs(60)),
+            t0,
+        )
+        .unwrap();
+    let approval = q
+        .enqueue(
+            DecisionRequest::new(
+                MixedKind::AgentApproval("gamma"),
+                agent_prompt("gamma", "df -h"),
+            )
+            .with_timeout(Duration::from_secs(60)),
+            t0,
+        )
+        .unwrap();
+
+    // Cancelling one caller's handle drops only that waiter and wakes the single watch channel.
+    assert!(v1.cancel());
+    assert!(wake.try_recv().is_ok());
+    assert_eq!(q.sweep(t0), 1);
+    assert_eq!(v1.try_outcome(), Some(DecisionOutcome::Cancelled));
+    assert_eq!(v2.try_outcome(), None);
+
+    // Pause / sleep group-cancel drops Agent approvals and remaining vault waits, keeping clipboard.
+    let cancelled = q.cancel_where(|k| {
+        matches!(
+            k,
+            MixedKind::AgentApproval(_) | MixedKind::AgentVaultUnlock { .. }
+        )
+    });
+    assert_eq!(cancelled, 2);
+    assert_eq!(v2.try_outcome(), Some(DecisionOutcome::Cancelled));
+    assert_eq!(approval.try_outcome(), Some(DecisionOutcome::Cancelled));
+    assert_eq!(clip.try_outcome(), None);
+    assert_eq!(q.len(), 1);
+}
+
+#[test]
+fn unified_queue_limit_returns_queue_full_for_vault_unlock_too() {
+    let mut q = DecisionQueue::with_limit(2);
+    let t0 = Instant::now();
+    let _c = q
+        .enqueue(
+            DecisionRequest::new(MixedKind::Clipboard("web"), clipboard_prompt("web")),
+            t0,
+        )
+        .unwrap();
+    let _v = q
+        .enqueue(
+            DecisionRequest::new(
+                MixedKind::AgentVaultUnlock {
+                    caller: "Agent A",
+                    host: "alpha",
+                },
+                vault_prompt("alpha"),
+            )
+            .with_timeout(Duration::from_secs(60)),
+            t0,
+        )
+        .unwrap();
+    assert_eq!(
+        q.enqueue(
+            DecisionRequest::new(
+                MixedKind::AgentVaultUnlock {
+                    caller: "Agent B",
+                    host: "beta",
+                },
+                vault_prompt("beta"),
+            )
+            .with_timeout(Duration::from_secs(60)),
+            t0,
+        )
+        .unwrap_err(),
+        QueueFull
+    );
+}

@@ -595,6 +595,33 @@ impl<K> DecisionQueue<K> {
         cancelled
     }
 
+    /// Resolves every pending, non-expired Decision matching `predicate` with `choice` in one
+    /// step (for shared conditions such as Vault unlock). Sweeps expired and externally cancelled
+    /// entries first so an expired waiter is never revived by a late resolution.
+    pub fn resolve_where(
+        &mut self,
+        mut predicate: impl FnMut(&K) -> bool,
+        choice: &str,
+        now: Instant,
+    ) -> usize {
+        self.sweep(now);
+        let mut resolved = 0;
+        self.entries.retain(|entry| {
+            if !entry.resolution.is_pending() {
+                return false;
+            }
+            if predicate(&entry.kind) {
+                if entry.resolution.answer(choice.to_owned()) {
+                    resolved += 1;
+                }
+                return false;
+            }
+            true
+        });
+        self.activate_front(now);
+        resolved
+    }
+
     #[must_use]
     pub fn has_matching(&self, mut predicate: impl FnMut(&K) -> bool) -> bool {
         self.entries

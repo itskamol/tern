@@ -11,20 +11,24 @@ use gpui::{
     WeakEntity, Window, anchored, deferred, div, point, px,
 };
 
+#[path = "shell_decision_card.rs"]
+mod decision_card;
 #[path = "shell_toast.rs"]
 mod toast;
 
+use decision_card::ChoiceCard;
 pub(crate) use toast::{Alert, CubicBezier};
 
-use super::{Shell, connections_ui::action_button};
+use super::Shell;
+use crate::agents::broker::VAULT_UNLOCKED_CHOICE;
 use crate::clipboard::Answer;
 use crate::decisions::{
     DecisionChoice, DecisionId, DecisionPrompt, DecisionQueue, DecisionRequest, DecisionTag,
-    PendingDecision, QueueFull,
+    PendingDecision, QueueFull, sanitize_display_text,
 };
 use crate::messages::{Kind, Messages, Place, SHOWN_FOR, Work};
 use crate::session::Session;
-use crate::theme::{CONTROL_RADIUS, MONO_FONT, SPACE_SM, TITLEBAR_HEIGHT};
+use crate::theme::{SPACE_SM, TITLEBAR_HEIGHT};
 
 const CLIPBOARD_ONCE: &str = "once";
 const CLIPBOARD_ALWAYS: &str = "always";
@@ -75,6 +79,10 @@ enum DecisionKind {
     External {
         tag: DecisionTag,
     },
+    AgentVaultUnlock {
+        caller: String,
+        host: String,
+    },
 }
 
 fn clipboard_choices() -> Vec<DecisionChoice> {
@@ -93,7 +101,6 @@ pub(super) struct ActivityUi {
     decisions: DecisionQueue<DecisionKind>,
     /// Which Decision currently has its full multi-line command expanded.
     expanded_decision: Option<DecisionId>,
-    vault_first: bool,
     messages: Messages,
     list_state: ListState,
     /// The one wake-up for when the newest Activity's time is up; a newer one replaces it.
@@ -246,16 +253,88 @@ impl Shell {
         Ok(pending)
     }
 
-    /// Cancels every pending external Decision matching `tag` (e.g., all Agent Decisions on
-    /// sleep, screen lock, or Pause agents) without disturbing clipboard Decisions.
+    /// Enqueues an Agent Vault unlock Decision in FIFO order; its `timeout` starts only when it
+    /// reaches the front of the queue.
+    ///
+    /// # Errors
+    /// Returns [`QueueFull`] when the Decision queue is already at its pending limit.
+    pub(super) fn enqueue_agent_vault_unlock(
+        &mut self,
+        caller: &str,
+        host: &str,
+        timeout: Duration,
+        cx: &mut Context<Self>,
+    ) -> Result<PendingDecision, QueueFull> {
+        self.prune_stale_decisions(cx);
+        let caller = sanitize_display_text(caller);
+        let host = sanitize_display_text(host);
+        let question = format!("Unlock vault for {host}");
+        let now = Instant::now();
+        self.activity.messages.raise(
+            Kind::Decision,
+            &question,
+            false,
+            false,
+            SystemTime::now(),
+            now,
+        );
+        let request = DecisionRequest::new(
+            DecisionKind::AgentVaultUnlock { caller, host },
+            DecisionPrompt::new(question, Vec::new()),
+        )
+        .with_timeout(timeout);
+        let pending = self.activity.decisions.enqueue(request, now)?;
+        self.sync_decision_tasks(cx);
+        cx.notify();
+        Ok(pending)
+    }
+
+    pub(super) fn has_agent_vault_unlocks(&self) -> bool {
+        self.activity
+            .decisions
+            .has_matching(|kind| matches!(kind, DecisionKind::AgentVaultUnlock { .. }))
+    }
+
+    pub(super) fn resolve_agent_vault_unlocks(&mut self, cx: &mut Context<Self>) -> usize {
+        let resolved = self.activity.decisions.resolve_where(
+            |kind| matches!(kind, DecisionKind::AgentVaultUnlock { .. }),
+            VAULT_UNLOCKED_CHOICE,
+            Instant::now(),
+        );
+        if resolved > 0 {
+            self.sync_decision_tasks(cx);
+            cx.notify();
+        }
+        resolved
+    }
+
+    pub(super) fn cancel_agent_vault_unlocks(&mut self, cx: &mut Context<Self>) -> usize {
+        let cancelled = self
+            .activity
+            .decisions
+            .cancel_where(|kind| matches!(kind, DecisionKind::AgentVaultUnlock { .. }));
+        if cancelled > 0 {
+            self.sync_decision_tasks(cx);
+            cx.notify();
+        }
+        cancelled
+    }
+
+    /// Cancels every pending external Decision matching `tag` (including Agent vault-unlock
+    /// Decisions when `tag` is [`DecisionTag::Agent`]) without disturbing clipboard Decisions.
     pub(crate) fn cancel_decisions_for(
         &mut self,
         tag: &DecisionTag,
         cx: &mut Context<Self>,
     ) -> usize {
-        let cancelled = self.activity.decisions.cancel_where(
-            |kind| matches!(kind, DecisionKind::External { tag: entry_tag } if entry_tag == tag),
-        );
+        let cancelled = self.activity.decisions.cancel_where(|kind| match kind {
+            DecisionKind::External { tag: entry_tag } => entry_tag == tag,
+            DecisionKind::AgentVaultUnlock { .. } => *tag == DecisionTag::Agent,
+            DecisionKind::Clipboard { .. } => false,
+        });
+        if !self.has_agent_vault_unlocks() {
+            self.clear_agent_vault_prompt(cx);
+        }
         if cancelled > 0 {
             self.sync_decision_tasks(cx);
             cx.notify();
@@ -294,7 +373,7 @@ impl Shell {
             DecisionKind::Clipboard { session, .. } => session
                 .upgrade()
                 .is_none_or(|s| s.read(cx).alias() == alias),
-            DecisionKind::External { .. } => false,
+            DecisionKind::External { .. } | DecisionKind::AgentVaultUnlock { .. } => false,
         });
         if removed > 0 {
             self.sync_decision_tasks(cx);
@@ -310,7 +389,7 @@ impl Shell {
                 .upgrade()
                 .and_then(|s| s.read(cx).clipboard_waiting())
                 .is_none(),
-            DecisionKind::External { .. } => false,
+            DecisionKind::External { .. } | DecisionKind::AgentVaultUnlock { .. } => false,
         });
         swept + stale
     }
@@ -375,19 +454,33 @@ impl Shell {
         }));
     }
 
-    /// The front Decision's card (click-only; never bound to bare Enter or Space). Card geometry
-    /// matches the Activity list (340 wide, 12 radius, 13 pt, inset and gap `SPACE_SM`); meta row
-    /// uses 11 pt (Activity header/time), details use 12 pt with a 52 px label column (Files panel
-    /// Size column) and 4 px row gap (`shell_connections::row`), command box uses `SPACE_SM`×
-    /// `CONTROL_RADIUS` inset with `CONTROL_RADIUS` radius and 11/16 `MONO_FONT`, and buttons
-    /// match the connection form's, `CONTROL_RADIUS` (6) apart (`docs/ui.md`, Messages / Agents).
-    fn decision_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The front Decision's card: either the contextual `Unlock Vault` card or a click-only choice
+    /// card rendered by `shell_decision_card.rs`.
+    fn decision_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !crate::keeper::Keeper::locked(cx) && self.has_agent_vault_unlocks() {
+            self.on_vault_unlocked(cx);
+        }
         self.prune_stale_decisions(cx);
+        if !self.has_agent_vault_unlocks() {
+            self.clear_agent_vault_prompt(cx);
+        }
         let front = self.activity.decisions.front(Instant::now())?;
-        let id = front.id;
-        let queue_label = front.position.label();
-        let urgent = front.remaining_secs.is_some_and(|s| s <= 10);
-        let countdown = front.remaining_secs.map(|s| format!("{s}s"));
+        if let DecisionKind::AgentVaultUnlock { caller, host } = front.kind {
+            let (caller, host, position, remaining_secs) = (
+                caller.clone(),
+                host.clone(),
+                front.position,
+                front.remaining_secs,
+            );
+            return self.render_agent_vault_unlock_card(
+                &caller,
+                &host,
+                position,
+                remaining_secs,
+                window,
+                cx,
+            );
+        }
         let question = match front.kind {
             DecisionKind::Clipboard { session, who } => {
                 let chars = session
@@ -395,225 +488,35 @@ impl Shell {
                     .and_then(|s| s.read(cx).clipboard_waiting())?;
                 crate::clipboard::question(who, chars)
             }
-            DecisionKind::External { .. } => front.prompt.question.clone(),
+            DecisionKind::External { .. } | DecisionKind::AgentVaultUnlock { .. } => {
+                front.prompt.question.clone()
+            }
         };
-        let details = front.prompt.details.clone();
-        let command = front.prompt.command.clone();
-        let full_command = front.prompt.full_command.clone();
-        let footnote = front.prompt.footnote.clone();
-        let choices = front.prompt.choices.clone();
-        let expanded = self.activity.expanded_decision == Some(id);
-        let t = self.theme;
-        let show_meta = queue_label.is_some() || countdown.is_some();
-        Some(
-            div()
-                .id("decision")
-                .occlude()
-                .w(px(340.))
-                .p(px(SPACE_SM))
-                .flex()
-                .flex_col()
-                .gap(px(SPACE_SM))
-                .rounded(px(12.))
-                .border_1()
-                .border_color(t.border)
-                .bg(t.popup)
-                .shadow_lg()
-                .text_size(px(13.))
-                .text_color(t.text)
-                .when(show_meta, |el| {
-                    let left = match queue_label {
-                        Some(label) => div()
-                            .px(px(CONTROL_RADIUS))
-                            .py(px(2.))
-                            .rounded(px(4.))
-                            .bg(t.row_hover)
-                            .text_color(t.text)
-                            .child(SharedString::from(label)),
-                        None => div().text_color(t.muted).child("Decision"),
-                    };
-                    el.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .text_size(px(11.))
-                            .child(left)
-                            .when_some(countdown, |row, text| {
-                                row.child(
-                                    div()
-                                        .font_family(MONO_FONT)
-                                        .text_color(if urgent { t.danger } else { t.muted })
-                                        .child(SharedString::from(text)),
-                                )
-                            }),
-                    )
-                })
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(SharedString::from(question)),
-                )
-                .when(!details.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .text_size(px(12.))
-                            .children(details.into_iter().map(|d| {
-                                div()
-                                    .flex()
-                                    .items_start()
-                                    .gap(px(CONTROL_RADIUS))
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .min_w(px(52.))
-                                            .text_color(t.muted)
-                                            .child(SharedString::from(format!("{}:", d.label))),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex_wrap()
-                                            .items_center()
-                                            .gap(px(CONTROL_RADIUS))
-                                            .child(
-                                                div()
-                                                    .min_w_0()
-                                                    .overflow_hidden()
-                                                    .text_color(t.text)
-                                                    .child(SharedString::from(d.value)),
-                                            )
-                                            .when_some(d.badge, |row, badge| {
-                                                row.child(
-                                                    div()
-                                                        .flex_none()
-                                                        .px(px(CONTROL_RADIUS))
-                                                        .py(px(1.))
-                                                        .rounded(px(4.))
-                                                        .bg(t.danger.opacity(0.14))
-                                                        .text_size(px(11.))
-                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                        .text_color(t.danger)
-                                                        .child(SharedString::from(badge)),
-                                                )
-                                            }),
-                                    )
-                            })),
-                    )
-                })
-                .when_some(command, |el, cmd| {
-                    let has_full = full_command.is_some();
-                    let displayed = if expanded {
-                        full_command.clone().unwrap_or(cmd)
-                    } else {
-                        cmd
-                    };
-                    el.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .child(
-                                div()
-                                    .id("decision-command-box")
-                                    .w_full()
-                                    .min_w_0()
-                                    .when(expanded, |b| b.max_h(px(180.)).overflow_y_scroll())
-                                    .when(!expanded, |b| b.overflow_hidden())
-                                    .px(px(SPACE_SM))
-                                    .py(px(CONTROL_RADIUS))
-                                    .rounded(px(CONTROL_RADIUS))
-                                    .bg(t.row_hover)
-                                    .border_1()
-                                    .border_color(t.hairline)
-                                    .font_family(MONO_FONT)
-                                    .text_size(px(11.))
-                                    .line_height(px(16.))
-                                    .text_color(t.text)
-                                    .child(SharedString::from(displayed)),
-                            )
-                            .when(has_full, |col| {
-                                col.child(
-                                    div()
-                                        .id("decision-command-toggle")
-                                        .self_start()
-                                        .text_size(px(11.))
-                                        .text_color(t.accent)
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |s, _, _, cx| {
-                                            s.activity.expanded_decision =
-                                                if s.activity.expanded_decision == Some(id) {
-                                                    None
-                                                } else {
-                                                    Some(id)
-                                                };
-                                            cx.notify();
-                                        }))
-                                        .child(if expanded {
-                                            "Show less"
-                                        } else {
-                                            "Show full command"
-                                        }),
-                                )
-                            }),
-                    )
-                })
-                .child(div().flex().flex_wrap().gap(px(CONTROL_RADIUS)).children(
-                    choices.into_iter().enumerate().map(|(ix, choice)| {
-                        let choice_id = choice.id;
-                        action_button(
-                            ("decision-choice", ix),
-                            format!("decision-button-{ix}"),
-                            choice.label,
-                            choice.primary,
-                            &t,
-                        )
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.answer_decision(id, &choice_id, cx);
-                        }))
-                    }),
-                ))
-                .when_some(footnote, |el, note| {
-                    el.child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(t.muted)
-                            .child(SharedString::from(note)),
-                    )
-                })
-                .into_any_element(),
-        )
+        let card = ChoiceCard {
+            id: front.id,
+            queue_label: front.position.label(),
+            urgent: front.remaining_secs.is_some_and(|s| s <= 10),
+            countdown: front.remaining_secs.map(|s| format!("{s}s")),
+            question,
+            details: front.prompt.details.clone(),
+            command: front.prompt.command.clone(),
+            full_command: front.prompt.full_command.clone(),
+            footnote: front.prompt.footnote.clone(),
+            choices: front.prompt.choices.clone(),
+        };
+        Some(self.render_choice_decision_card(card, cx))
     }
 
-    #[cfg(target_os = "macos")]
-    pub(crate) fn show_agent_card(&mut self, kind: crate::agents::attention::AttentionKind) {
-        self.activity.vault_first = kind == crate::agents::attention::AttentionKind::Vault;
-    }
-
-    /// The top right under the titlebar: the Decision card, then the snackbar under it, so
+    /// The top right under the titlebar: the front Decision card, then the snackbar under it, so
     /// neither covers the other.
     pub(super) fn render_top_right(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let decision = self.decision_card(cx);
-        let vault_unlock = self.agent_vault_unlock_card(window, cx);
-        self.activity.vault_first &= vault_unlock.is_some();
-        let cards = if self.activity.vault_first {
-            [vault_unlock, decision]
-        } else {
-            [decision, vault_unlock]
-        };
+        let decision = self.decision_card(window, cx);
         let snackbar = self.render_snackbar(window, cx);
-        if cards.iter().all(Option::is_none) && snackbar.is_none() {
+        if decision.is_none() && snackbar.is_none() {
             return None;
         }
         Some(
@@ -628,7 +531,7 @@ impl Shell {
                             .flex_col()
                             .items_end()
                             .gap(px(SPACE_SM))
-                            .children(cards.into_iter().flatten())
+                            .children(decision)
                             .children(snackbar),
                     ),
             )

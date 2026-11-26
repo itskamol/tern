@@ -17,6 +17,9 @@ scripts (`.sh`, `.js`, `.ts`, `.py`, etc.) across Linux, macOS, Alpine, and Dock
   (immediate stdin EOF, `forward_agent = false`, no port forwards). Timeout defaults to `30 s`,
   clamped to `1..=300 s`; `stdout` and `stderr` remain capped at `64 KiB` each with truncation
   flags, returned with `exit_code`, `signal`, and `duration_ms`.
+  *Amendment (2026-11-26):* Streaming `tern exec` shares the same local broker and SSH `exec_stream`
+  engine without an output cap and with an optional timeout; the `64 KiB` per-stream caps and
+  `1..=300 s` timeout clamp apply to buffered `run_command` only.
 - **All Saved connections available when MCP is enabled.** Neither `Allowed services` nor a
   per-Host `Allow Agents` allowlist is kept. When **Enable MCP** is on and not paused, all
   **Saved connections** (`hosts.json`) are visible to Agents; `~/.ssh/config` entries still
