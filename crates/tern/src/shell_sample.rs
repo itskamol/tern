@@ -33,7 +33,7 @@ impl Shell {
     /// nothing is held while Settings is closed.
     pub(super) fn sync_sample(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wanted = matches!(
-            self.settings_page,
+            self.settings_section(),
             Some(Section::Appearance | Section::Terminal)
         );
         if wanted == self.sample.is_some() {

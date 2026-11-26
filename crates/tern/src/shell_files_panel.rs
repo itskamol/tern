@@ -112,7 +112,7 @@ impl Shell {
         let panel = self.panels.files.clone()?;
         self.tabs
             .active_tab()
-            .filter(|t| t.is_session() && self.settings_page.is_none())?;
+            .filter(|t| t.is_session() && !self.in_settings())?;
         let (width, t) = (self.files_panel_width(), self.theme);
         let handle = div()
             .id("files-panel-resize")

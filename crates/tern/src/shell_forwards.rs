@@ -270,8 +270,8 @@ impl Shell {
     /// it is not at a prompt, the one pane that is gets the focus and the password. Two such
     /// panes are not guessed between. One press types once, and nothing types without it.
     pub(super) fn fill_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A form or the Settings page has the keyboard; the pane behind it is not the target.
-        if self.settings_page.is_some() || self.form.is_some() {
+        // An overlay or the Settings page has the keyboard; the pane behind it is not the target.
+        if self.in_settings() || self.main_area.overlay().is_some() {
             return;
         }
         let target = self.tabs.fill_target(|pane| pane.waiting_for_fill(cx));
@@ -300,7 +300,7 @@ impl Shell {
     fn hint_fill(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
         let combo = cx.global::<Keymap>().combo(ShortcutId::FillPassword);
         // Unbound, there is no shortcut to name.
-        if self.settings_page.is_some() || combo.is_empty() {
+        if self.in_settings() || combo.is_empty() {
             return;
         }
         let Some(tab) = self.tabs.active_tab() else {
@@ -324,7 +324,7 @@ impl Shell {
 
     /// ⌘K: clears the focused pane's scrollback and screen, keeping the prompt line.
     pub(super) fn clear_terminal(&mut self, cx: &mut Context<Self>) {
-        if self.settings_page.is_some() || self.form.is_some() {
+        if self.in_settings() || self.main_area.overlay().is_some() {
             return;
         }
         let Some(tab) = self.tabs.active_tab() else {

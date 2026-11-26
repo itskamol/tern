@@ -64,6 +64,10 @@ enum VaultStep {
 }
 
 impl ConnectionForm {
+    pub(super) fn first_focus(&self, cx: &gpui::App) -> FocusHandle {
+        self.name.focus_handle(cx)
+    }
+
     fn fields(&self) -> Vec<&Entity<TextInput>> {
         let mut all = vec![
             &self.name,
@@ -100,6 +104,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.open_overlay(crate::main_area::Overlay::ConnectionForm, cx) {
+            return;
+        }
         let t = self.theme;
         let colors = t.input_colors();
         let mut field = |placeholder: &str, masked: bool, value: String| {
@@ -193,14 +200,11 @@ impl Shell {
                 shell.unlock_from_keychain(cx);
             }
         }));
-        let first = form.name.focus_handle(cx);
         self.form = Some(ConnectionForm {
             _repaint: repaint,
             ..form
         });
-        self.picker = None;
-        window.focus(&first, cx);
-        cx.notify();
+        self.apply_focus(window, cx);
     }
 
     pub(crate) fn connection(&self, ix: usize) -> Option<Connection> {
@@ -209,7 +213,8 @@ impl Shell {
 
     pub(super) fn close_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.form.take().is_some() {
-            self.restore_focus(window, cx);
+            self.close_overlay(crate::main_area::Overlay::ConnectionForm);
+            self.apply_focus(window, cx);
         }
     }
 

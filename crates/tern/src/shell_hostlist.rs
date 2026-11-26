@@ -63,8 +63,10 @@ impl Shell {
     /// Moves the caret into the sidebar's search box, opening the sidebar and leaving
     /// Settings first when needed.
     pub(super) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings_page = None;
-        self.picker = None;
+        if !self.dismiss_overlay_for_navigation(cx) {
+            return;
+        }
+        self.go_route(crate::main_area::Route::ActiveTab, cx);
         if self.settings.sidebar_collapsed {
             self.toggle_sidebar(cx);
         }

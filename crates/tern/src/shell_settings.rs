@@ -167,39 +167,38 @@ impl Shell {
 
 impl Shell {
     pub(crate) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings_page.take().is_some() {
-            // The next visit starts on a whole page, not on what was searched last.
-            self.clear_settings_search(cx);
-            self.restore_focus(window, cx);
-        } else {
-            self.picker = None;
-            self.settings_page = Some(Section::Appearance);
-            window.focus(&self.focus, cx);
-            cx.notify();
+        if !self.dismiss_overlay_for_navigation(cx) {
+            return;
         }
+        if self.in_settings() {
+            self.go_route(crate::main_area::Route::ActiveTab, cx);
+        } else {
+            self.go_route(crate::main_area::Route::Settings(Section::Appearance), cx);
+        }
+        self.apply_focus(window, cx);
     }
 
     /// tern → About tern: the Settings page that has the version and links.
     pub(crate) fn open_settings_at_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.picker = None;
+        if !self.dismiss_overlay_for_navigation(cx) {
+            return;
+        }
         self.select_section(Section::About, cx);
-        window.focus(&self.focus, cx);
-        cx.notify();
+        self.apply_focus(window, cx);
     }
 
     pub(crate) fn open_settings_at_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.picker = None;
-        self.settings_page = Some(Section::Sync);
-        self.ensure_sync_ui(cx);
-        window.focus(&self.focus, cx);
-        cx.notify();
+        if !self.dismiss_overlay_for_navigation(cx) {
+            return;
+        }
+        self.select_section(Section::Sync, cx);
+        self.apply_focus(window, cx);
     }
 
     /// Opens `section` and starts whatever it shows that loads lazily.
     fn select_section(&mut self, section: Section, cx: &mut Context<Self>) {
         // Picking a section ends a search: the page shows that section whole.
-        self.clear_settings_search(cx);
-        self.settings_page = Some(section);
+        self.go_route(crate::main_area::Route::Settings(section), cx);
         if section == Section::Sync {
             self.ensure_sync_ui(cx);
         }

@@ -46,6 +46,7 @@ mod lifecycle;
 mod lock_on_sleep;
 mod login;
 mod login_ladder;
+mod main_area;
 mod messages;
 mod panel_login;
 mod password_command;

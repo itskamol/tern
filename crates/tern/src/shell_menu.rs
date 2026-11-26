@@ -59,6 +59,19 @@ pub(super) struct ContextMenu {
 }
 
 impl Shell {
+    fn open_context_menu(
+        &mut self,
+        position: Point<Pixels>,
+        items: Vec<Item>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.open_overlay(crate::main_area::Overlay::ContextMenu, cx) {
+            return;
+        }
+        self.context_menu = Some(ContextMenu { position, items });
+        cx.notify();
+    }
+
     /// Right-click on a host row; `editable` is its index among tern's connections.
     pub(crate) fn open_host_menu(
         &mut self,
@@ -91,8 +104,7 @@ impl Shell {
             s.confirm_delete = Some(editable);
             s.delete_connection(editable, cx);
         }));
-        self.context_menu = Some(ContextMenu { position, items });
-        cx.notify();
+        self.open_context_menu(position, items, cx);
     }
 
     /// Right-click on a tab.
@@ -111,8 +123,8 @@ impl Shell {
             let items = vec![destructive(icons::CLOSE, "Close tab", move |s, w, cx| {
                 s.close_tab_at(ix, w, cx)
             })];
-            self.context_menu = Some(ContextMenu { position, items });
-            return cx.notify();
+            self.open_context_menu(position, items, cx);
+            return;
         };
         let closed = session.read(cx).status().is_dormant();
         let logging = session.read(cx).is_logging();
@@ -178,8 +190,7 @@ impl Shell {
                 move |s, w, cx| s.close_other_tabs(ix, w, cx),
             ));
         }
-        self.context_menu = Some(ContextMenu { position, items });
-        cx.notify();
+        self.open_context_menu(position, items, cx);
     }
 
     /// The button at the end of an overflowing tab strip: every tab by name, the one in front
@@ -201,8 +212,7 @@ impl Shell {
                 })
             })
             .collect();
-        self.context_menu = Some(ContextMenu { position, items });
-        cx.notify();
+        self.open_context_menu(position, items, cx);
     }
 
     /// Right-click on an entry in Settings → Vault.
@@ -223,8 +233,7 @@ impl Shell {
         items.push(destructive(icons::TRASH, "Delete", move |s, _, cx| {
             s.delete_secret(&key, cx)
         }));
-        self.context_menu = Some(ContextMenu { position, items });
-        cx.notify();
+        self.open_context_menu(position, items, cx);
     }
 
     /// A second session to the same host, even when one is already open.
@@ -236,16 +245,20 @@ impl Shell {
     }
 
     fn close_other_tabs(&mut self, keep: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.close_others(keep).is_empty() {
+        let closed = self.tabs.close_others(keep);
+        if closed.is_empty() {
             return;
         }
-        self.renaming = None;
+        for tab in &closed {
+            self.on_tab_closed(tab.id);
+        }
         self.sync_broadcast(cx);
         self.front_tab_changed(window, cx);
     }
 
-    fn close_menu(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) {
         if self.context_menu.take().is_some() {
+            self.close_overlay(crate::main_area::Overlay::ContextMenu);
             cx.notify();
         }
     }
@@ -303,6 +316,7 @@ impl Shell {
                             )
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 s.context_menu = None;
+                                s.close_overlay(crate::main_area::Overlay::ContextMenu);
                                 run(s, w, cx);
                                 cx.notify();
                             }))
@@ -349,8 +363,7 @@ impl Shell {
                 })
             })
             .collect();
-        self.context_menu = Some(ContextMenu { position, items });
-        cx.notify();
+        self.open_context_menu(position, items, cx);
     }
 }
 

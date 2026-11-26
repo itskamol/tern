@@ -53,7 +53,7 @@ pub(super) struct ThemePicker {
     target: ThemeTarget,
     query: String,
     active: usize,
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
     scroll: ScrollHandle,
     /// The value before the picker opened, restored on Escape.
     saved: Option<String>,
@@ -78,6 +78,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.open_overlay(crate::main_area::Overlay::Theme, cx) {
+            return;
+        }
         let saved = self.theme_value(&target);
         let all = choices(&target);
         // Start on the current choice: for a host without its own theme that is "use the
@@ -98,10 +101,8 @@ impl Shell {
             saved,
         };
         picker.scroll.scroll_to_item(active);
-        window.focus(&picker.focus, cx);
-        self.picker = None;
         self.theme_picker = Some(picker);
-        cx.notify();
+        self.apply_focus(window, cx);
     }
 
     fn theme_value(&self, target: &ThemeTarget) -> Option<String> {
@@ -141,6 +142,13 @@ impl Shell {
         cx.notify();
     }
 
+    /// Drops the theme picker when replaced by another overlay, reverting any unsaved preview.
+    pub(super) fn discard_theme_picker(&mut self, cx: &mut Context<Self>) {
+        if let Some(picker) = self.theme_picker.take() {
+            self.set_theme_value(&picker.target, picker.saved.as_deref(), false, cx);
+        }
+    }
+
     fn close_theme_picker(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(picker) = self.theme_picker.take() else {
             return;
@@ -151,11 +159,8 @@ impl Shell {
         } else {
             self.set_theme_value(&picker.target, picker.saved.as_deref(), false, cx);
         }
-        if self.settings_page.is_some() {
-            window.focus(&self.focus, cx);
-        } else {
-            self.restore_focus(window, cx);
-        }
+        self.close_overlay(crate::main_area::Overlay::Theme);
+        self.apply_focus(window, cx);
     }
 
     fn matches(&self) -> Vec<Choice> {

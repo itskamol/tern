@@ -66,7 +66,7 @@ impl Shell {
         };
         self.tabs.open(FILES_ALIAS.into(), pane);
         self.error = None;
-        self.settings_page = None;
+        self.go_route(crate::main_area::Route::ActiveTab, cx);
         self.front_tab_changed(window, cx);
     }
 
@@ -143,7 +143,7 @@ impl Shell {
     /// Quit (⌘Q): asks first when copies would be cut off.
     pub(crate) fn request_quit(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.copies_running(cx) {
-            self.quit_ask = true;
+            self.open_overlay(crate::main_area::Overlay::QuitAsk, cx);
             if window.is_window_active() {
                 cx.notify();
             } else {
@@ -157,7 +157,7 @@ impl Shell {
     /// The window's close button: the same question, and the window stays until it is answered.
     pub(crate) fn close_allowed(&mut self, cx: &mut Context<Self>) -> bool {
         if self.copies_running(cx) {
-            self.quit_ask = true;
+            self.open_overlay(crate::main_area::Overlay::QuitAsk, cx);
             cx.notify();
             return false;
         }
@@ -208,7 +208,7 @@ impl Shell {
     /// A transfer list is on screen (the Files tab, or the Files panel beside a session), so a
     /// name that is taken is asked in its row.
     fn transfer_rows_in_view(&self) -> bool {
-        self.settings_page.is_none()
+        !self.in_settings()
             && self
                 .tabs
                 .active_tab()
@@ -259,7 +259,7 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.quit_ask {
+        if self.main_area.overlay() != Some(crate::main_area::Overlay::QuitAsk) {
             return None;
         }
         let t = self.theme;
@@ -288,9 +288,9 @@ impl Shell {
                     .justify_end()
                     .gap(px(8.))
                     .child(button("quit-stay", "Keep copying", true, &t).on_click(
-                        cx.listener(|s, _, _, cx| {
-                            s.quit_ask = false;
-                            cx.notify();
+                        cx.listener(|s, _, window, cx| {
+                            s.close_overlay(crate::main_area::Overlay::QuitAsk);
+                            s.apply_focus(window, cx);
                         }),
                     ))
                     .child(button("quit-go", "Quit", false, &t).on_click(

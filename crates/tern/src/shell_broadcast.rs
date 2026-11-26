@@ -13,7 +13,7 @@ use crate::session::Status;
 
 /// A tab's identity for as long as it is open; unlike its slot it survives reordering, and
 /// unlike its session it survives a change of the focused pane.
-pub(super) type TabId = u64;
+pub(super) use crate::tab_set::TabId;
 
 /// Who is typing and who receives it, by tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,12 +81,26 @@ impl Shell {
         let Some(source) = self.tabs.get(ix).map(|t| t.id) else {
             return;
         };
+        if !self.open_overlay(crate::main_area::Overlay::Broadcast, cx) {
+            return;
+        }
         if self.broadcast.as_ref().is_none_or(|b| b.source != source) {
             self.broadcast = Some(Broadcast::new(source));
             self.apply_broadcast(cx);
         }
         self.broadcast_picker = Some(BroadcastPicker { source, position });
         cx.notify();
+    }
+
+    pub(super) fn discard_broadcast_picker(&mut self) {
+        if self.broadcast_picker.take().is_some()
+            && self
+                .broadcast
+                .as_ref()
+                .is_some_and(|b| b.targets.is_empty())
+        {
+            self.broadcast = None;
+        }
     }
 
     pub(crate) fn toggle_broadcast_target(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -101,7 +115,9 @@ impl Shell {
 
     pub(crate) fn stop_broadcast(&mut self, cx: &mut Context<Self>) {
         self.broadcast = None;
-        self.broadcast_picker = None;
+        if self.broadcast_picker.take().is_some() {
+            self.close_overlay(crate::main_area::Overlay::Broadcast);
+        }
         self.apply_broadcast(cx);
     }
 
@@ -115,7 +131,9 @@ impl Shell {
                 broadcast.retain_open(&open) || (picking && open.contains(&broadcast.source));
             if !alive {
                 self.broadcast = None;
-                self.broadcast_picker = None;
+                if self.broadcast_picker.take().is_some() {
+                    self.close_overlay(crate::main_area::Overlay::Broadcast);
+                }
             }
         }
         self.apply_broadcast(cx);
@@ -143,14 +161,9 @@ impl Shell {
 
     /// Escape ends a broadcast (or just closes the list); true when the key was used.
     pub(super) fn on_broadcast_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.broadcast_picker.take().is_some() {
-            if self
-                .broadcast
-                .as_ref()
-                .is_some_and(|b| b.targets.is_empty())
-            {
-                self.broadcast = None;
-            }
+        if self.broadcast_picker.is_some() {
+            self.discard_broadcast_picker();
+            self.close_overlay(crate::main_area::Overlay::Broadcast);
             cx.notify();
             return true;
         }

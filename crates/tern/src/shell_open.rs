@@ -64,7 +64,7 @@ impl Shell {
         let pane = self.make_pane(launch, &alias, window, cx);
         self.tabs.open(alias, pane);
         self.error = None;
-        self.settings_page = None;
+        self.go_route(Route::ActiveTab, cx);
         self.front_tab_changed(window, cx);
     }
 
@@ -123,8 +123,7 @@ impl Shell {
                     .tabs
                     .iter()
                     .position(|t| t.panes().iter().any(|p| p.session() == Some(&session)));
-                if let Some(ix) =
-                    ix.filter(|ix| *ix != shell.tabs.active() || shell.settings_page.is_some())
+                if let Some(ix) = ix.filter(|ix| *ix != shell.tabs.active() || shell.in_settings())
                 {
                     let alias = shell.tabs[ix].alias.clone();
                     shell.alert(
@@ -165,44 +164,37 @@ impl Shell {
         }
     }
 
-    /// Makes tab `ix` the active one. Settings, when open, stays open over it: this runs for
-    /// reorders, closes and restores too, which are not a request to see the session.
-    pub fn activate_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.activate(ix) {
-            self.front_tab_changed(window, cx);
-        }
-    }
-
-    /// The tab in front changed, or what it is: keep it in view in the strip, give its
-    /// terminal the keyboard, update any open Files panel, and point a broadcast at it.
+    /// The tab in front changed, or what it is: keep it in view in the strip, hand focus
+    /// through [`MainArea::focus_target`], update any open Files panel, and point a broadcast at
+    /// it.
     pub(super) fn front_tab_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_files_panel(cx);
-        let Some(tab) = self.tabs.active_tab() else {
-            window.focus(&self.focus, cx);
-            return cx.notify();
-        };
-        self.tab_scroll.reveal(self.tabs.active());
-        // Behind Settings the terminal is hidden, and keys sent to it would be typed blind.
-        if self.settings_page.is_none() {
-            let focus = tab.focus_handle(cx);
-            window.focus(&focus, cx);
+        if self.tabs.active_tab().is_some() {
+            self.tab_scroll.reveal(self.tabs.active());
+            self.apply_broadcast(cx);
         }
-        self.apply_broadcast(cx);
-        cx.notify();
+        self.apply_focus(window, cx);
     }
 
     /// Shows tab `ix` because the user asked for that session, so Settings closes.
     pub fn show_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings_page = None;
-        self.activate_tab(ix, window, cx);
+        let was_in_settings = self.in_settings();
+        self.go_route(Route::ActiveTab, cx);
+        if !self.tabs.activate(ix) {
+            if was_in_settings {
+                self.apply_focus(window, cx);
+            }
+            return;
+        }
+        self.front_tab_changed(window, cx);
     }
 
     /// Closing a tab drops its session, which ends the connection.
     pub fn close_tab_at(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.close(ix).is_none() {
+        let Some(closed) = self.tabs.close(ix) else {
             return;
-        }
-        self.renaming = None;
+        };
+        self.on_tab_closed(closed.id);
         self.sync_broadcast(cx);
         self.front_tab_changed(window, cx);
     }
@@ -267,15 +259,11 @@ impl Shell {
         }
     }
 
-    /// Gives the keyboard to the focused pane of the front tab, updates any open Files panel,
-    /// and points a broadcast at it.
+    /// Gives the keyboard to the focused pane of the front tab (when the main area route and
+    /// overlay allow it), updates any open Files panel, and points a broadcast at it.
     pub(super) fn focus_front_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_files_panel(cx);
-        if let Some(tab) = self.tabs.active_tab() {
-            let focus = tab.focus_handle(cx);
-            window.focus(&focus, cx);
-        }
         self.apply_broadcast(cx);
-        cx.notify();
+        self.apply_focus(window, cx);
     }
 }

@@ -71,6 +71,22 @@ impl SnippetsUi {
             }
         }
     }
+
+    pub(super) fn clear_picker(&mut self) {
+        self.picker = None;
+    }
+
+    pub(super) fn clear_form(&mut self) {
+        self.form = None;
+    }
+
+    pub(super) fn picker_focus(&self) -> Option<FocusHandle> {
+        self.picker.as_ref().map(|p| p.focus.clone())
+    }
+
+    pub(super) fn form_focus(&self, cx: &gpui::App) -> Option<FocusHandle> {
+        self.form.as_ref().map(|f| f.name.focus_handle(cx))
+    }
 }
 
 struct SnippetPicker {
@@ -95,25 +111,27 @@ impl Shell {
         if self.snippets.picker.is_some() {
             return self.close_snippet_picker(window, cx);
         }
-        let active_session = self.tabs.active_tab().is_some() && self.settings_page.is_none();
+        let active_session = self.tabs.active_tab().is_some() && !self.in_settings();
         if !active_session {
             return self.activity("Open a session to use a snippet", cx);
         }
-        self.picker = None;
+        if !self.open_overlay(crate::main_area::Overlay::SnippetPicker, cx) {
+            return;
+        }
         let focus = cx.focus_handle();
-        window.focus(&focus, cx);
         self.snippets.picker = Some(SnippetPicker {
             query: String::new(),
             active: 0,
             focus,
             scroll: ScrollHandle::new(),
         });
-        cx.notify();
+        self.apply_focus(window, cx);
     }
 
     fn close_snippet_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.snippets.picker.take().is_some() {
-            self.restore_focus(window, cx);
+            self.close_overlay(crate::main_area::Overlay::SnippetPicker);
+            self.apply_focus(window, cx);
         }
     }
 
@@ -315,10 +333,17 @@ impl Shell {
                                             )
                                             .on_click(
                                                 cx.listener(|s, _, w, cx| {
-                                                    s.close_snippet_picker(w, cx);
-                                                    s.settings_page = Some(Section::Snippets);
-                                                    w.focus(&s.focus, cx);
-                                                    cx.notify();
+                                                    s.snippets.picker = None;
+                                                    s.close_overlay(
+                                                        crate::main_area::Overlay::SnippetPicker,
+                                                    );
+                                                    s.go_route(
+                                                        crate::main_area::Route::Settings(
+                                                            Section::Snippets,
+                                                        ),
+                                                        cx,
+                                                    );
+                                                    s.apply_focus(w, cx);
                                                 }),
                                             ),
                                         ),
@@ -437,6 +462,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.open_overlay(crate::main_area::Overlay::SnippetForm, cx) {
+            return;
+        }
         let t = self.theme;
         let colors = t.input_colors();
         let current = editing.and_then(|ix| self.snippets.items.get(ix).cloned());
@@ -460,7 +488,6 @@ impl Shell {
                 .map(|s| snippets::to_field(&s.command))
                 .unwrap_or_default(),
         );
-        let first = name.focus_handle(cx);
         let repaint = vec![
             cx.observe(&name, |_, _, cx| cx.notify()),
             cx.observe(&command, |_, _, cx| cx.notify()),
@@ -472,14 +499,13 @@ impl Shell {
             error: None,
             _repaint: repaint,
         });
-        window.focus(&first, cx);
-        cx.notify();
+        self.apply_focus(window, cx);
     }
 
     fn close_snippet_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.snippets.form.take().is_some() {
-            window.focus(&self.focus, cx);
-            cx.notify();
+            self.close_overlay(crate::main_area::Overlay::SnippetForm);
+            self.apply_focus(window, cx);
         }
     }
 

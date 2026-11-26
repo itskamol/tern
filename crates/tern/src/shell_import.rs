@@ -18,7 +18,7 @@ use crate::picker;
 
 pub(super) struct ImportSheet {
     rows: Vec<Row>,
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
 }
 
 struct Row {
@@ -61,19 +61,21 @@ fn to_import(rows: &[Row], local_user: &str) -> Vec<Connection> {
 
 impl Shell {
     pub(crate) fn open_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.picker = None;
+        if !self.open_overlay(crate::main_area::Overlay::Import, cx) {
+            return;
+        }
         let focus = cx.focus_handle();
-        window.focus(&focus, cx);
         self.import = Some(ImportSheet {
             rows: rows(tern_ssh::load_ssh_config_hosts(), self.saved.list()),
             focus,
         });
-        cx.notify();
+        self.apply_focus(window, cx);
     }
 
     fn close_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.import.take().is_some() {
-            self.restore_focus(window, cx);
+            self.close_overlay(crate::main_area::Overlay::Import);
+            self.apply_focus(window, cx);
         }
     }
 

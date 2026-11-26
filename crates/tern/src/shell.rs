@@ -12,6 +12,7 @@ use tern_ssh::ConnectSpec;
 use tern_ssh::HostEntry;
 
 use crate::chrome::{self, DragGhost, SidebarResize, WidthTween};
+use crate::main_area::{FocusTarget, MainArea, OpenOverlay, Overlay, Route};
 use crate::picker::Picker;
 use crate::saved_connections::SavedConnections;
 use crate::session::{Launch, Session, Status};
@@ -188,13 +189,12 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
                 transfers: cx.new(|cx| {
                     crate::transfers::Transfers::new(crate::platform::SshRuntime::handle(cx), cx)
                 }),
-                quit_ask: false,
+                main_area: MainArea::new(),
                 _transfers_subs: Vec::new(),
                 error: None,
                 picker: None,
                 history: Default::default(),
                 sidebar_tween: None,
-                settings_page: None,
                 sample: None,
                 theme_picker: None,
                 recording: None,
@@ -313,14 +313,13 @@ pub struct Shell {
     /// The copies in progress: the queue is the shell's, so closing a Files tab does not stop
     /// one.
     transfers: Entity<crate::transfers::Transfers>,
-    /// Quitting with copies running is being asked about.
-    quit_ask: bool,
+    /// Route (`ActiveTab` vs `Settings`), single overlay slot, active rename tab id, and Settings search.
+    main_area: MainArea<settings_ui::Section>,
     _transfers_subs: Vec<Subscription>,
     error: Option<String>,
     picker: Option<Picker>,
     history: history_ui::HistoryUi,
     sidebar_tween: Option<WidthTween>,
-    settings_page: Option<settings_ui::Section>,
     /// The Settings sample terminal, alive only while a page showing it is open.
     sample: Option<Entity<tern_term::TerminalView>>,
     theme_picker: Option<themes_ui::ThemePicker>,
@@ -369,16 +368,18 @@ impl Shell {
         if self.picker.is_some() {
             return self.close_picker(window, cx);
         }
-        let picker = Picker::new(cx);
-        window.focus(picker.focus(), cx);
-        self.picker = Some(picker);
-        cx.notify();
+        if !self.open_overlay(Overlay::Picker, cx) {
+            return;
+        }
+        self.picker = Some(Picker::new(cx));
+        self.apply_focus(window, cx);
     }
 
-    /// Closing hands focus back to the active terminal, so typing resumes where it was.
+    /// Closing hands focus back according to [`MainArea::focus_target`].
     pub fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.picker.take().is_some() {
-            self.restore_focus(window, cx);
+            self.close_overlay(Overlay::Picker);
+            self.apply_focus(window, cx);
         }
     }
 
@@ -449,18 +450,105 @@ impl Shell {
             )
     }
 
-    /// Focus back to the active terminal, or the window when Settings is open or there is no tab.
-    fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = if self.settings_page.is_some() {
-            self.focus.clone()
-        } else {
-            match self.tabs.active_tab() {
-                Some(tab) => tab.focus_handle(cx),
-                None => self.focus.clone(),
+    pub(super) fn settings_section(&self) -> Option<settings_ui::Section> {
+        self.main_area.settings_section()
+    }
+
+    pub(super) fn in_settings(&self) -> bool {
+        self.main_area.in_settings()
+    }
+
+    /// Moves the main area to `route`, clearing any Settings search query on the way out or when
+    /// switching sections.
+    pub(super) fn go_route(&mut self, route: Route<settings_ui::Section>, cx: &mut Context<Self>) {
+        let cleared = self.main_area.go(route);
+        if cleared || !self.settings_search_input().read(cx).text().is_empty() {
+            self.clear_settings_search(cx);
+        }
+    }
+
+    /// Claims the single overlay slot, dropping any replaced overlay's state. Returns `false` if a
+    /// blocking overlay (such as `QuitAsk`) refused replacement.
+    pub(super) fn open_overlay(&mut self, overlay: Overlay, cx: &mut Context<Self>) -> bool {
+        match self.main_area.open_overlay(overlay) {
+            OpenOverlay::Refused => false,
+            OpenOverlay::Opened { replaced } => {
+                if let Some(prev) = replaced
+                    && prev != overlay
+                {
+                    self.drop_overlay_state(prev, cx);
+                }
+                true
             }
+        }
+    }
+
+    pub(super) fn close_overlay(&mut self, overlay: Overlay) {
+        self.main_area.close_overlay(overlay);
+    }
+
+    /// Dismisses any non-blocking overlay before switching route or moving focus to search.
+    pub(super) fn dismiss_overlay_for_navigation(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.main_area.dismiss_overlay_for_navigation() {
+            Ok(Some(prev)) => {
+                self.drop_overlay_state(prev, cx);
+                true
+            }
+            Ok(None) => true,
+            Err(()) => false,
+        }
+    }
+
+    fn drop_overlay_state(&mut self, overlay: Overlay, cx: &mut Context<Self>) {
+        match overlay {
+            Overlay::Picker => self.picker = None,
+            Overlay::ConnectionForm => self.form = None,
+            Overlay::Import => self.import = None,
+            Overlay::SnippetPicker => self.snippets.clear_picker(),
+            Overlay::SnippetForm => self.snippets.clear_form(),
+            Overlay::History => self.history.clear_window(),
+            Overlay::Theme => self.discard_theme_picker(cx),
+            Overlay::Broadcast => self.discard_broadcast_picker(),
+            Overlay::ContextMenu => self.context_menu = None,
+            Overlay::QuitAsk => {}
+        }
+    }
+
+    fn overlay_focus_handle(&self, overlay: Overlay, cx: &App) -> Option<FocusHandle> {
+        match overlay {
+            Overlay::Picker => self.picker.as_ref().map(|p| p.focus().clone()),
+            Overlay::ConnectionForm => self.form.as_ref().map(|f| f.first_focus(cx)),
+            Overlay::Import => self.import.as_ref().map(|i| i.focus.clone()),
+            Overlay::SnippetPicker => self.snippets.picker_focus(),
+            Overlay::SnippetForm => self.snippets.form_focus(cx),
+            Overlay::History => self.history.window_focus(cx),
+            Overlay::Theme => self.theme_picker.as_ref().map(|p| p.focus.clone()),
+            Overlay::Broadcast | Overlay::ContextMenu | Overlay::QuitAsk => None,
+        }
+    }
+
+    /// Applies [`MainArea::focus_target`]: overlay -> Settings -> focused pane -> window root.
+    pub(super) fn apply_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = self
+            .main_area
+            .focus_target(self.tabs.active_tab().is_some());
+        let focus = match target {
+            FocusTarget::Overlay(overlay) => self
+                .overlay_focus_handle(overlay, cx)
+                .unwrap_or_else(|| self.focus.clone()),
+            FocusTarget::Settings | FocusTarget::Root => self.focus.clone(),
+            FocusTarget::FocusedPane => self
+                .tabs
+                .active_tab()
+                .map_or_else(|| self.focus.clone(), |tab| tab.focus_handle(cx)),
         };
         window.focus(&focus, cx);
         cx.notify();
+    }
+
+    /// Hands keyboard focus back according to [`MainArea::focus_target`].
+    fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_focus(window, cx);
     }
 
     pub fn hosts(&self) -> &[HostEntry] {

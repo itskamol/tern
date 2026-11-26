@@ -147,7 +147,7 @@ impl Shell {
     /// front.
     pub(super) fn status_line_showing(&self) -> bool {
         self.settings.show_status_line
-            && self.settings_page.is_none()
+            && !self.in_settings()
             && self.tabs.active_tab().and_then(|t| t.session()).is_some()
     }
 

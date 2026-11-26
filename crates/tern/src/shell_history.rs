@@ -37,6 +37,16 @@ pub(super) struct HistoryUi {
     confirm: Option<Clear>,
 }
 
+impl HistoryUi {
+    pub(super) fn clear_window(&mut self) {
+        self.window = None;
+    }
+
+    pub(super) fn window_focus(&self, cx: &gpui::App) -> Option<gpui::FocusHandle> {
+        self.window.as_ref().map(|w| w.input.focus_handle(cx))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Clear {
     Host(String),
@@ -131,17 +141,18 @@ impl Shell {
             .tabs
             .active_tab()
             .and_then(|tab| tab.session())
-            .filter(|_| self.settings_page.is_none());
+            .filter(|_| !self.in_settings());
         let Some(session) = session else {
             return self.activity("Open a session to see its command history", cx);
         };
         let alias = session.read(cx).alias().to_owned();
-        self.picker = None;
+        if !self.open_overlay(crate::main_area::Overlay::History, cx) {
+            return;
+        }
         let colors = self.theme.input_colors();
         let input = cx.new(|cx| {
             TextInput::new("Search command history…", false, colors, cx).backspace_to_parent()
         });
-        window.focus(&input.focus_handle(cx), cx);
         let watch = watch_query(
             &input,
             |shell: &mut Shell, text, cx| {
@@ -164,12 +175,13 @@ impl Shell {
             _watch: watch,
         });
         self.history_search(cx);
-        cx.notify();
+        self.apply_focus(window, cx);
     }
 
     fn close_command_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.history.window.take().is_some() {
-            self.restore_focus(window, cx);
+            self.close_overlay(crate::main_area::Overlay::History);
+            self.apply_focus(window, cx);
         }
     }
 

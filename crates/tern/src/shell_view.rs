@@ -27,12 +27,11 @@ impl Shell {
     pub(super) fn tab_infos(&self, cx: &App) -> Vec<TabInfo> {
         self.tabs
             .iter()
-            .enumerate()
-            .map(|(ix, tab)| {
+            .map(|tab| {
                 let panes = tab.in_reading_order();
-                (ix, tab, panes)
+                (tab, panes)
             })
-            .map(|(ix, tab, panes)| TabInfo {
+            .map(|(tab, panes)| TabInfo {
                 alias: tab.alias.clone(),
                 heading: tab.heading(),
                 logging: tab.session().is_some_and(|s| s.read(cx).is_logging()),
@@ -43,7 +42,7 @@ impl Shell {
                 rename: self
                     .renaming
                     .as_ref()
-                    .filter(|r| r.ix == ix)
+                    .filter(|r| r.id == tab.id)
                     .map(|r| r.input.clone()),
             })
             .collect()
@@ -254,16 +253,16 @@ impl Render for Shell {
                     return;
                 }
                 if e.keystroke.key == "escape" && s.context_menu.is_some() {
-                    s.context_menu = None;
-                    cx.notify();
+                    s.close_menu(cx);
                     cx.stop_propagation();
                     return;
                 }
-                if s.settings_page.is_some() && s.settings_find_key(e, w, cx) {
+                if s.in_settings() && s.settings_find_key(e, w, cx) {
                     cx.stop_propagation();
                     return;
                 }
-                if e.keystroke.key == "escape" && s.settings_page.is_some() && s.form.is_none() {
+                if e.keystroke.key == "escape" && s.in_settings() && s.main_area.overlay().is_none()
+                {
                     s.toggle_settings(w, cx);
                     cx.stop_propagation();
                 }
@@ -293,7 +292,7 @@ impl Render for Shell {
                 },
                 cx,
             ))
-            .child(match self.settings_page {
+            .child(match self.settings_section() {
                 Some(section) => self.render_settings(section, window, cx),
                 None => div()
                     .flex_1()

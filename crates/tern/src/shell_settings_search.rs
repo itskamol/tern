@@ -19,7 +19,9 @@ impl SettingsSearch {
         // The Vault page's fields are made when Vault is opened; a search draws it unopened,
         // so they are made once something is typed and its unlock row can show.
         let repaint = cx.observe(&input, |shell, input, cx| {
-            if !input.read(cx).text().trim().is_empty() {
+            let text = input.read(cx).text().to_owned();
+            shell.main_area.set_settings_search(text.clone());
+            if !text.trim().is_empty() {
                 shell.ensure_vault_ui(cx);
             }
             cx.notify();
@@ -33,7 +35,7 @@ impl SettingsSearch {
 
 impl Shell {
     /// The Settings search's field and what is typed in it.
-    pub(super) fn settings_search_input(&self) -> &Entity<TextInput> {
+    pub(in super::super) fn settings_search_input(&self) -> &Entity<TextInput> {
         &self.settings_search.input
     }
 
@@ -63,7 +65,7 @@ impl Shell {
         find && e.keystroke.key == "f"
     }
 
-    pub(super) fn clear_settings_search(&mut self, cx: &mut Context<Self>) {
+    pub(in super::super) fn clear_settings_search(&mut self, cx: &mut Context<Self>) {
         self.settings_search
             .input
             .update(cx, |input, cx| input.set_text(String::new(), cx));

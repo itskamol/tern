@@ -108,7 +108,7 @@ impl Shell {
         let floor = self.pane_floor(cx);
         let pane = self.make_pane(launch, host, window, cx);
         if self.tabs.split(target, side, pane, floor).is_ok() {
-            self.settings_page = None;
+            self.go_route(Route::ActiveTab, cx);
             self.focus_front_pane(window, cx);
         }
     }
@@ -161,10 +161,11 @@ impl Shell {
         if !self.room_to_split(target, side, cx) {
             return;
         }
-        let picker = Picker::for_split(side, cx);
-        window.focus(picker.focus(), cx);
-        self.picker = Some(picker);
-        cx.notify();
+        if !self.open_overlay(Overlay::Picker, cx) {
+            return;
+        }
+        self.picker = Some(Picker::for_split(side, cx));
+        self.apply_focus(window, cx);
     }
 
     /// A host from the sidebar dropped on a pane: it opens on the half the highlight showed.

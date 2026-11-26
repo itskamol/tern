@@ -5,18 +5,21 @@ use tern_ssh::ConnectSpec;
 
 use super::Shell;
 use crate::session::Launch;
+use crate::tab_set::TabId;
 use crate::tabs_store::{SavedKind, SavedTabs};
 use crate::text_input::TextInput;
 
-/// A title being edited: which tab, and the field holding the text.
+/// A title being edited: which tab (by stable [`TabId`]), and the field holding the text.
 pub(super) struct Rename {
-    pub ix: usize,
+    pub id: TabId,
     pub input: Entity<TextInput>,
 }
 
 impl Shell {
     pub(crate) fn is_renaming(&self, ix: usize) -> bool {
-        self.renaming.as_ref().is_some_and(|r| r.ix == ix)
+        self.tabs
+            .get(ix)
+            .is_some_and(|tab| self.main_area.renaming() == Some(tab.id))
     }
 
     /// Swaps the tab's title for a field holding it, selected for typing over.
@@ -24,6 +27,7 @@ impl Shell {
         let Some(tab) = self.tabs.get(ix) else {
             return;
         };
+        let id = tab.id;
         let current = tab.heading().text;
         let t = self.theme;
         let colors = t.input_colors();
@@ -34,26 +38,36 @@ impl Shell {
             input
         });
         window.focus(&gpui::Focusable::focus_handle(input.read(cx), cx), cx);
-        self.renaming = Some(Rename { ix, input });
+        self.main_area.start_rename(id);
+        self.renaming = Some(Rename { id, input });
         cx.notify();
     }
 
     /// Saves the field. An empty title, or what the tab is called anyway, clears the custom title.
     pub(crate) fn commit_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.main_area.finish_rename();
         let Some(rename) = self.renaming.take() else {
             return;
         };
         let typed = rename.input.read(cx).text().trim().to_owned();
-        if let Some(tab) = self.tabs.get(rename.ix) {
-            let title = custom_title(&typed, tab.untitled());
-            self.tabs.set_title(rename.ix, title);
+        if let Some(ix) = self.tabs.iter().position(|t| t.id == rename.id) {
+            let title = custom_title(&typed, self.tabs[ix].untitled());
+            self.tabs.set_title(ix, title);
         }
         self.restore_focus(window, cx);
     }
 
     pub(crate) fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.main_area.finish_rename();
         if self.renaming.take().is_some() {
             self.restore_focus(window, cx);
+        }
+    }
+
+    /// Drops an active rename when its tab was closed.
+    pub(super) fn on_tab_closed(&mut self, id: TabId) {
+        if self.main_area.tab_closed(id) {
+            self.renaming = None;
         }
     }
 
@@ -83,6 +97,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.main_area.finish_rename();
         self.renaming = None;
         self.tabs.reorder(from, to);
         self.front_tab_changed(window, cx);
