@@ -109,16 +109,15 @@ impl Session {
     /// passphrase. A Keychain that cannot open it falls through without a word.
     pub(super) fn ask_unlock(&mut self, after: After, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
-        let need = Keeper::need_vault(cx, after, move |after, cx| {
-            let _ = this.update(cx, |s, cx| s.keychain_resolved(after, cx));
+        let need = Keeper::need_vault(cx, after, move |opening, after, cx| {
+            let _ = this.update(cx, |s, cx| s.keychain_resolved(opening, after, cx));
         });
         match need {
             Pending::Waiting => {
                 self.attempt.vault_busy = true;
                 self.note("Asking the Keychain…", cx);
             }
-            Pending::Now(Opening::Open, after) => self.keychain_resolved(after, cx),
-            Pending::Now(Opening::Ask(ask), after) => self.ask_for(ask, after, cx),
+            Pending::Now(opening, after) => self.keychain_resolved(opening, after, cx),
         }
     }
 
@@ -132,33 +131,19 @@ impl Session {
         }
     }
 
-    /// The Keychain attempt is over. The vault is open if it worked, or if the person opened it
-    /// another way meanwhile; otherwise the usual question.
-    fn keychain_resolved(
-        &mut self,
-        After {
-            prompt,
-            entry,
-            fill,
-        }: After,
-        cx: &mut Context<Self>,
-    ) {
+    /// The vault check (or Keychain attempt) returned its final answer: go on or prompt once.
+    fn keychain_resolved(&mut self, opening: Opening, after: After, cx: &mut Context<Self>) {
         self.attempt.vault_busy = false;
-        if Keeper::locked(cx) {
-            return self.ask_unlock(
-                After {
-                    prompt,
-                    entry,
-                    fill,
-                },
-                cx,
-            );
+        match opening {
+            Opening::Open => {
+                if let Some((key, secret)) = after.entry {
+                    self.store(key, secret, cx);
+                }
+                self.resume(after.prompt, after.fill, true, cx);
+                self.release_held(cx);
+            }
+            Opening::Ask(ask) => self.ask_for(ask, after, cx),
         }
-        if let Some((key, secret)) = entry {
-            self.store(key, secret, cx);
-        }
-        self.resume(prompt, fill, true, cx);
-        self.release_held(cx);
     }
 
     fn ask_passphrase(&mut self, after: After, cx: &mut Context<Self>) {

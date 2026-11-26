@@ -89,6 +89,20 @@ impl CredentialStore for OsCredentialStore {
     }
 }
 
+impl vault_pin::Store for OsCredentialStore {
+    fn save(&self, blob: &[u8]) -> Result<(), String> {
+        self.store_pin_blob(blob)
+    }
+
+    fn load(&self) -> Option<Vec<u8>> {
+        self.load_pin_blob()
+    }
+
+    fn delete(&self) -> Result<(), String> {
+        self.delete_pin_blob()
+    }
+}
+
 pub(crate) mod keychain {
     //! The vault passphrase in the platform credential store, for the opt-in Keychain unlock
     //! setting: the login Keychain on macOS, Credential Manager on Windows, the Secret Service

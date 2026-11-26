@@ -190,7 +190,7 @@ impl Shell {
     /// Keychain's one try this run. The fields show as before when it cannot open the vault.
     pub(super) fn unlock_from_keychain(&mut self, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
-        let _ = Keeper::need_vault(cx, (), move |(), cx| {
+        let _ = Keeper::need_vault(cx, (), move |_, (), cx| {
             let _ = this.update(cx, |_, cx| cx.notify());
         });
     }
@@ -250,7 +250,6 @@ impl Shell {
 
     pub(super) fn vault_unlock_succeeded(&mut self, cx: &mut Context<Self>) {
         self.activity("Vault unlocked", cx);
-        self.on_vault_unlocked(cx);
     }
 
     pub(super) fn toggle_use_passphrase(&mut self, cx: &mut Context<Self>) {

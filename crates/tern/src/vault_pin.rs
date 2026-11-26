@@ -9,14 +9,13 @@
 //! from standard input (two lines), so a password manager can pipe them in and nothing lands
 //! in shell history or a file. It also turns on Keychain unlock, as Settings → Vault does.
 
+use std::io::BufRead;
 use std::path::Path;
 
 use tern_vault::{SecretString, Vault, VaultError, pin};
 
+use crate::keeper::{CredentialStore, OsCredentialStore};
 use crate::settings;
-
-use crate::keeper::keychain;
-use std::io::BufRead;
 
 /// This many wrong PINs in a row delete the sealed passphrase.
 pub const MAX_WRONG: u32 = 5;
@@ -132,26 +131,11 @@ pub fn check(dir: &Path, blob: &[u8], entered: &str, wipe: impl FnOnce()) -> Che
     }
 }
 
-/// Where the sealed passphrase is kept: the login Keychain, or memory in tests.
+/// Where the sealed passphrase is kept: the OS credential store, or memory in tests.
 pub trait Store {
     fn load(&self) -> Option<Vec<u8>>;
     fn save(&self, blob: &[u8]) -> Result<(), String>;
     fn delete(&self) -> Result<(), String>;
-}
-
-/// The login Keychain item `tern vault pin`.
-pub struct KeychainStore;
-
-impl Store for KeychainStore {
-    fn load(&self) -> Option<Vec<u8>> {
-        keychain::load_pin_blob()
-    }
-    fn save(&self, blob: &[u8]) -> Result<(), String> {
-        keychain::store_pin_blob(blob)
-    }
-    fn delete(&self) -> Result<(), String> {
-        keychain::delete_pin_blob()
-    }
 }
 
 /// What a PIN unlock did.
@@ -254,7 +238,8 @@ pub const WIPED: &str = "Too many wrong PINs — PIN unlock is off; use your pas
 /// digits, or the Keychain refuses.
 pub fn init(input: impl BufRead) -> Result<String, String> {
     let dir = settings::dir().ok_or("no settings directory")?;
-    init_in(&dir, input, &KeychainStore, &|p| keychain::store(p))
+    let store = OsCredentialStore;
+    init_in(&dir, input, &store, &|p| store.store_passphrase(p))
 }
 
 fn init_in(

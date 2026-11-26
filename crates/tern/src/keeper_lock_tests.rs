@@ -127,7 +127,7 @@ fn passphrase(p: &str) -> Typed {
 fn a_need_asks_for_the_pin_while_one_is_set_else_the_passphrase() {
     let (mut app, dir) = keeper(None);
     vault_with("a").save(&dir.path().join("vault.age")).unwrap();
-    let need = |app: &mut gpui::TestApp| app.update(|cx| Keeper::need_vault(cx, 7, |_, _| {}));
+    let need = |app: &mut gpui::TestApp| app.update(|cx| Keeper::need_vault(cx, 7, |_, _, _| {}));
     assert_eq!(
         need(&mut app),
         Pending::Now(Opening::Ask(Ask::Passphrase), 7)
@@ -202,8 +202,8 @@ fn work_waiting_on_a_keychain_read_is_handed_back_when_it_answers() {
             k.gate.need(true, true, Box::new(|_: &mut gpui::App, _| {})),
             Need::Start
         );
-        let need = Keeper::need_vault(cx, "prompt", move |work, cx| {
-            sink.borrow_mut().push((work, Keeper::locked(cx)));
+        let need = Keeper::need_vault(cx, "prompt", move |opening, work, cx| {
+            sink.borrow_mut().push((opening, work, Keeper::locked(cx)));
         });
         assert_eq!(need, Pending::Waiting);
         assert!(
@@ -220,7 +220,10 @@ fn work_waiting_on_a_keychain_read_is_handed_back_when_it_answers() {
             cx,
         );
     });
-    assert_eq!(*got.borrow(), [("prompt", true)]);
+    assert_eq!(
+        *got.borrow(),
+        [(Opening::Ask(Ask::Passphrase), "prompt", true)]
+    );
 }
 
 /// Regression test for the production crash `cannot update tern::shell::Shell while it is already
@@ -291,4 +294,112 @@ fn transitions_triggered_inside_a_subscribed_entity_update_do_not_reenter_the_en
             (VaultTransition::Locked, false),
         ]
     );
+}
+
+#[test]
+fn keychain_refusal_delivers_ask_without_recall_and_explicit_retry_reads_again() {
+    use crate::keeper_gate::Load;
+    use std::sync::{Arc, Mutex};
+
+    struct ScriptedStore {
+        refuse: Mutex<bool>,
+        reads: Mutex<usize>,
+        passphrase: SecretString,
+    }
+
+    impl CredentialStore for ScriptedStore {
+        fn read_passphrase(&self) -> Load {
+            *self.reads.lock().unwrap() += 1;
+            if *self.refuse.lock().unwrap() {
+                Load::Refused
+            } else {
+                Load::Found(self.passphrase.clone())
+            }
+        }
+        fn store_passphrase(&self, _: &SecretString) -> Result<(), String> {
+            Ok(())
+        }
+        fn delete_passphrase(&self) -> Result<(), String> {
+            Ok(())
+        }
+        fn store_pin_blob(&self, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn load_pin_blob(&self) -> Option<Vec<u8>> {
+            None
+        }
+        fn delete_pin_blob(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vault.age");
+    vault_with("alpha").save(&path).unwrap();
+    let store = Arc::new(ScriptedStore {
+        refuse: Mutex::new(true),
+        reads: Mutex::new(0),
+        passphrase: SecretString::from("p".to_owned()),
+    });
+
+    let mut app = gpui::TestApp::new();
+    let got = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let sink = got.clone();
+    app.update(|cx| {
+        Keeper::install_at_with_store(path.clone(), true, Arc::clone(&store) as _, cx);
+        let need = Keeper::need_vault(cx, "login", move |opening, work, _| {
+            *sink.borrow_mut() = Some((opening, work));
+        });
+        assert_eq!(need, Pending::Waiting);
+    });
+    app.run_until_parked();
+    assert_eq!(
+        *got.borrow(),
+        Some((Opening::Ask(Ask::Passphrase), "login"))
+    );
+    assert_eq!(*store.reads.lock().unwrap(), 1);
+
+    // Explicit retry hits the credential store again and opens the vault when allowed.
+    *store.refuse.lock().unwrap() = false;
+    let retried = std::rc::Rc::new(std::cell::Cell::new(false));
+    let retried_flag = retried.clone();
+    app.update(|cx| {
+        assert!(Keeper::unlock_with_keychain(cx, move |cx, refused| {
+            assert!(!refused);
+            retried_flag.set(Keeper::len(cx).is_some());
+        }));
+    });
+    app.run_until_parked();
+    assert!(retried.get());
+    assert_eq!(*store.reads.lock().unwrap(), 2);
+}
+
+#[test]
+fn separate_keeper_instances_keep_independent_write_tickets() {
+    let (mut app_a, dir_a) = keeper(Some(vault_with("a")));
+    let (mut app_b, dir_b) = keeper(Some(vault_with("b")));
+
+    // Bump instance A's ticket high; instance B starts at 0 and must still write its own file.
+    app_a.update(|cx| cx.global_mut::<Keeper>().ticket = 10_000);
+    let _task_a = app_a
+        .update(|cx| Keeper::store(login("a2"), SecretString::from("pw".to_owned()), cx))
+        .unwrap();
+    let _task_b = app_b
+        .update(|cx| Keeper::store(login("b2"), SecretString::from("pw".to_owned()), cx))
+        .unwrap();
+    app_a.run_until_parked();
+    app_b.run_until_parked();
+
+    let va = Vault::unlock(
+        &dir_a.path().join("vault.age"),
+        SecretString::from("p".to_owned()),
+    )
+    .unwrap();
+    let vb = Vault::unlock(
+        &dir_b.path().join("vault.age"),
+        SecretString::from("p".to_owned()),
+    )
+    .unwrap();
+    assert!(va.get(&login("a2")).is_some());
+    assert!(vb.get(&login("b2")).is_some());
 }

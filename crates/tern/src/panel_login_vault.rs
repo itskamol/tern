@@ -12,8 +12,8 @@ impl PanelLogin {
     /// The vault is needed for `then` (a server question, a save), or to dial.
     pub(super) fn need_vault(&mut self, then: Then, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
-        let need = Keeper::need_vault(cx, then, move |then, cx| {
-            let _ = this.update(cx, |s, cx| s.vault_resolved(then, cx));
+        let need = Keeper::need_vault(cx, then, move |opening, then, cx| {
+            let _ = this.update(cx, |s, cx| s.vault_resolved(opening, then, cx));
         });
         match need {
             Pending::Waiting => {
@@ -21,18 +21,17 @@ impl PanelLogin {
                 self.note = Some("Asking the Keychain…".into());
                 cx.notify();
             }
-            Pending::Now(Opening::Open, then) => self.vault_resolved(then, cx),
-            Pending::Now(Opening::Ask(ask), then) => self.ask_vault(ask, then, cx),
+            Pending::Now(opening, then) => self.vault_resolved(opening, then, cx),
         }
     }
 
-    /// The Keychain attempt is over: the vault is open, or the usual question follows.
-    pub(super) fn vault_resolved(&mut self, then: Then, cx: &mut Context<Self>) {
+    /// The vault check (or Keychain attempt) returned its final answer: go on or prompt once.
+    pub(super) fn vault_resolved(&mut self, opening: Opening, then: Then, cx: &mut Context<Self>) {
         self.note = None;
-        if Keeper::locked(cx) {
-            return self.need_vault(then, cx);
+        match opening {
+            Opening::Open => self.resume(then, true, cx),
+            Opening::Ask(ask) => self.ask_vault(ask, then, cx),
         }
-        self.resume(then, true, cx);
     }
 
     pub(super) fn ask_vault(&mut self, ask: VaultAsk, then: Then, cx: &mut Context<Self>) {

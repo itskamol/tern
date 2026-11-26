@@ -148,15 +148,25 @@ impl Keeper {
         });
     }
 
+    fn opening_now(cx: &App) -> Opening {
+        if cx.global::<Self>().open.is_some() {
+            Opening::Open
+        } else if Self::pin_set(cx) {
+            Opening::Ask(Ask::Pin)
+        } else {
+            Opening::Ask(Ask::Passphrase)
+        }
+    }
+
     /// The vault is needed for `work`. With the Keychain opt-in on, the first need in this run
     /// reads the passphrase off the UI thread and opens the vault; `work` is held meanwhile and
-    /// handed to `then` when the read answers, open or not (`Waiting`). A need while that read
-    /// runs waits for it too. Otherwise `work` comes straight back with what to do: go on (the
-    /// vault is open) or ask for the PIN when one is set, else the passphrase.
+    /// handed to `then` with the final [`Opening`] answer (`Open` or `Ask`), so callers never
+    /// re-call `need_vault`. A need while that read runs waits for it too. Otherwise `work` comes
+    /// straight back with `Open` or `Ask`.
     pub fn need_vault<T: 'static>(
         cx: &mut App,
         work: T,
-        then: impl FnOnce(T, &mut App) + 'static,
+        then: impl FnOnce(Opening, T, &mut App) + 'static,
     ) -> Pending<T> {
         if cx.global::<Self>().open.is_some() {
             return Pending::Now(Opening::Open, work);
@@ -165,20 +175,14 @@ impl Keeper {
         let held = slot.clone();
         let waiting = Self::keychain_then(cx, move |cx, _| {
             if let Some(work) = held.borrow_mut().take() {
-                then(work, cx);
+                let opening = Self::opening_now(cx);
+                then(opening, work, cx);
             }
         });
         // Not waiting, the closure (and `held`) was dropped: the work is only in `slot`.
         let work = slot.borrow_mut().take();
         match work {
-            Some(work) if !waiting => Pending::Now(
-                Opening::Ask(if Self::pin_set(cx) {
-                    Ask::Pin
-                } else {
-                    Ask::Passphrase
-                }),
-                work,
-            ),
+            Some(work) if !waiting => Pending::Now(Self::opening_now(cx), work),
             Some(work) => {
                 *slot.borrow_mut() = Some(work);
                 Pending::Waiting
