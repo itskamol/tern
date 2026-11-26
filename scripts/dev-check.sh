@@ -94,6 +94,7 @@ case "${1:-}" in
 ]}
 JSON
     printf '{"tabs":[{"kind":"ssh","alias":"demo"}],"active":0}\n' > "$agent_cfg/tabs.json"
+    rm -f "$agent_cfg/agent.sock"
     trap 'scripts/dev-check.sh stop >/dev/null 2>&1 || true' EXIT
     scripts/dev-check.sh keys "sleep-500" "$agent_cfg"
     python3 - "$agent_cfg/agent.sock" "$host" "$cmd" "$out" <<'PY'
