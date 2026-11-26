@@ -8,8 +8,8 @@
 
 use tern_ssh::{FileEntry, FileError};
 
-use crate::files_model::{Sort, SortKey, order};
-use crate::files_pick::Picked;
+pub use crate::directory_pane::{DirectoryPane, Ticket};
+use crate::files_model::SortKey;
 
 /// What a panel shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,10 +75,6 @@ pub enum State {
     Dropped(Reason),
 }
 
-/// Names one ask of the host; the answer to it says which ask it is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Ticket(u64);
-
 /// What the panel needs from its file source next.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
@@ -90,15 +86,15 @@ pub enum Ask {
 pub struct PanelModel {
     pub target: Target,
     pub state: State,
-    /// The folder listed; empty until one was.
-    pub cwd: String,
-    pub entries: Vec<FileEntry>,
-    pub sort: Sort,
-    pub selection: Picked,
-    pub notice: Option<String>,
-    /// The ticket of the last ask.
-    wanted: u64,
-    waiting: bool,
+    pub pane: DirectoryPane,
+}
+
+impl std::ops::Deref for PanelModel {
+    type Target = DirectoryPane;
+
+    fn deref(&self) -> &DirectoryPane {
+        &self.pane
+    }
 }
 
 impl PanelModel {
@@ -106,25 +102,14 @@ impl PanelModel {
         Self {
             target,
             state: State::Connecting,
-            cwd: String::new(),
-            entries: Vec::new(),
-            sort: Sort::default(),
-            selection: Picked::default(),
-            notice: None,
-            wanted: 0,
-            waiting: false,
+            pane: DirectoryPane::new(true),
         }
     }
 
     /// Starts over on the current target, dropping everything still pending for the last one.
     pub fn start(&mut self) {
-        self.wanted += 1;
-        self.waiting = false;
+        self.pane.reset();
         self.state = State::Connecting;
-        self.cwd.clear();
-        self.entries.clear();
-        self.selection.clear();
-        self.notice = None;
     }
 
     /// Shows `target` from its start.
@@ -141,31 +126,28 @@ impl PanelModel {
     /// The connection is up and the files are being opened on it.
     pub fn opening(&mut self) -> Ticket {
         self.state = State::Loading;
-        self.waiting = true;
-        Ticket(self.wanted)
+        self.pane.mark_busy()
     }
 
     /// The panel's files are open: ask for the host's home folder. The Mac's are open at once.
     pub fn files_open(&mut self) -> Ask {
-        self.waiting = true;
-        Ask::Home(Ticket(self.wanted))
+        Ask::Home(self.pane.mark_busy())
     }
 
     /// The person asked for the home folder again.
     pub fn go_home(&mut self) -> Ask {
-        self.wanted += 1;
-        self.files_open()
+        Ask::Home(self.pane.begin_request())
     }
 
     /// The answer to [`Self::opening`].
     pub fn opened(&mut self, ticket: Ticket, answer: Result<(), Reason>) -> Option<Ask> {
-        if !self.is_wanted(ticket) {
+        if !self.pane.is_wanted(ticket) {
             return None;
         }
         match answer {
             Ok(()) => Some(self.files_open()),
             Err(why) => {
-                self.waiting = false;
+                self.pane.finish_pending(ticket);
                 self.state = State::Failed(why);
                 None
             }
@@ -174,13 +156,13 @@ impl PanelModel {
 
     /// The answer to [`Ask::Home`]: the panel starts in that folder.
     pub fn home(&mut self, ticket: Ticket, answer: Result<String, Reason>) -> Option<Ask> {
-        if !self.is_wanted(ticket) {
+        if !self.pane.is_wanted(ticket) {
             return None;
         }
         match answer {
             Ok(home) => Some(self.open(home)),
             Err(why) => {
-                self.waiting = false;
+                self.pane.finish_pending(ticket);
                 self.failed(why);
                 None
             }
@@ -190,13 +172,11 @@ impl PanelModel {
     /// The person opened `path` (or the folder shown is listed again). The old rows stay on
     /// screen until it is listed, so a slow host does not flash an empty list.
     pub fn open(&mut self, path: String) -> Ask {
-        self.wanted += 1;
-        self.waiting = true;
-        if self.entries.is_empty() {
+        let ticket = self.pane.begin_request();
+        if self.pane.entries.is_empty() {
             self.state = State::Loading;
         }
-        self.notice = None;
-        Ask::List(Ticket(self.wanted), path)
+        Ask::List(ticket, path)
     }
 
     /// The answer to [`Ask::List`] for `path`. True when the folder shown changed, so the path
@@ -207,24 +187,17 @@ impl PanelModel {
         path: &str,
         answer: Result<Vec<FileEntry>, Reason>,
     ) -> bool {
-        if !self.is_wanted(ticket) {
+        if !self.pane.is_wanted(ticket) {
             return false;
         }
-        self.waiting = false;
         match answer {
-            Ok(mut entries) => {
-                order(&mut entries, self.sort);
-                if self.cwd == path {
-                    self.selection.keep_only(&paths(&entries));
-                } else {
-                    self.selection.clear();
-                }
-                path.clone_into(&mut self.cwd);
-                self.entries = entries;
+            Ok(entries) => {
+                self.pane.accept_list(ticket, path, entries);
                 self.state = State::Ready;
                 true
             }
             Err(why) => {
+                self.pane.finish_pending(ticket);
                 self.listing_failed(why);
                 false
             }
@@ -233,74 +206,46 @@ impl PanelModel {
 
     /// The host went away while the panel's login owned the connection.
     pub fn dropped(&mut self, why: String) {
-        self.wanted += 1;
-        self.waiting = false;
+        self.pane.cancel_pending();
         self.state = State::Dropped(Reason::Lost(why));
     }
 
     /// True while an ask of the host is unanswered.
     #[cfg(test)]
     pub fn pending(&self) -> bool {
-        self.waiting
+        self.pane.busy()
     }
 
     /// Words for the notice line, until the next folder is opened.
     pub fn set_notice(&mut self, text: String) {
-        self.notice = Some(text);
+        self.pane.set_notice(text);
     }
 
     /// Re-orders the rows by `key`; the choice applies to every listing after.
     pub fn sort_by(&mut self, key: SortKey) {
-        self.sort = self.sort.click(key);
-        order(&mut self.entries, self.sort);
-    }
-
-    /// The paths of the rows shown, top to bottom.
-    pub fn paths(&self) -> Vec<String> {
-        paths(&self.entries)
-    }
-
-    /// The row last plainly clicked, if it is still listed.
-    pub fn anchor_row(&self) -> Option<usize> {
-        let anchor = self.selection.anchor()?;
-        self.entries.iter().position(|e| e.path == anchor)
+        self.pane.sort_by(key);
     }
 
     pub fn click_row(&mut self, ix: usize, command: bool, shift: bool) {
-        self.selection.click(&self.paths(), ix, command, shift);
+        self.pane.click_row(ix, command, shift);
     }
 
     /// Up and down keys: move the pick by `delta` rows from the last one clicked.
     pub fn step(&mut self, delta: isize) {
-        if let Some(next) = crate::files_text::step(self.anchor_row(), delta, self.entries.len()) {
-            self.selection.only(&self.paths(), next);
-        }
+        self.pane.step(delta);
     }
 
     pub fn unpick(&mut self) {
-        self.selection.clear();
-    }
-
-    /// The rows picked, as entries.
-    pub fn picked(&self) -> Vec<FileEntry> {
-        self.entries
-            .iter()
-            .filter(|e| self.selection.contains(&e.path))
-            .cloned()
-            .collect()
-    }
-
-    fn is_wanted(&self, ticket: Ticket) -> bool {
-        ticket.0 == self.wanted
+        self.pane.unpick();
     }
 
     /// A gone connection is its own state; anything else stays a notice when there is a folder
     /// to stay in, and a failure with Retry when there is not.
     fn listing_failed(&mut self, why: Reason) {
-        if self.cwd.is_empty() {
+        if self.pane.cwd.is_empty() {
             return self.failed(why);
         }
-        self.notice = Some(why.text());
+        self.pane.set_notice(why.text());
         self.state = if why == Reason::Gone {
             State::Dropped(Reason::Gone)
         } else {
@@ -315,10 +260,6 @@ impl PanelModel {
             State::Failed(why)
         };
     }
-}
-
-fn paths(entries: &[FileEntry]) -> Vec<String> {
-    entries.iter().map(|e| e.path.clone()).collect()
 }
 
 #[cfg(test)]

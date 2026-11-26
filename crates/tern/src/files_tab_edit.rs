@@ -132,7 +132,11 @@ impl FilesView {
                     this.refresh(side, cx);
                     // After the refresh, which clears the notice line as listing starts.
                     if let Some(text) = failure {
-                        this.panels[side].model.set_notice(text);
+                        this.panels[side].model.set_notice(text.clone());
+                        let shell = this.shell.clone();
+                        gpui::App::defer(cx, move |cx| {
+                            let _ = shell.update(cx, |s, cx| s.alert_failed(text, cx));
+                        });
                     }
                 });
             })

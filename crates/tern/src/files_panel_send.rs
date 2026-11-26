@@ -167,7 +167,7 @@ impl FilesPanel {
         moving: bool,
         cx: &mut Context<Self>,
     ) {
-        let here = self.listing.as_ref().map(|l| l.cwd.as_str());
+        let here = self.listing.as_ref().map(|l| l.dir.cwd.as_str());
         let Some(place) = self.model.target_for(pane, here) else {
             // Dropped where the rows already are: nothing to do.
             if !self.model.connected(pane) {
@@ -245,7 +245,7 @@ impl FilesPanel {
             [one] => format!("\u{201c}{}\u{201d}", one.name),
             many => format!("{} items", many.len()),
         };
-        let here = self.listing.as_ref().map(|l| l.cwd.as_str());
+        let here = self.listing.as_ref().map(|l| l.dir.cwd.as_str());
         let targets = self.model.send_targets(here);
         let item =
             |id: (&'static str, usize), glyph: &'static str, host: String, folder: String| {

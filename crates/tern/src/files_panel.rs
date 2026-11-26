@@ -1,10 +1,9 @@
 //! The Files panel: the pane in view's folder, listed over that pane's own connection.
 //!
-//! [`FilesPanelModel`] decides what is shown; this file does what that needs from the world:
-//! opens SFTP on the pane's connection, lists the folder, and hands downloads to the shell's
-//! transfer queue. Only the pane in view has rows in memory, and nothing runs while nothing
-//! changes: the shell hands the panel the panes' state when it renders, and the panel asks for a
-//! listing only when what it shows is not what it listed.
+//! [`FilesPanelModel`] tracks each pane's Shell folder and browsing mode, while [`DirectoryPane`]
+//! owns the shared ticketed listing, sorting, dotfile filter, and selection-retention state.
+//! Updates are strictly event-driven: the shell pushes pane/focus changes, and this panel observes
+//! each tracked `Session` for status and OSC 7 folder changes — never syncing during render.
 //!
 //! A pane that is not connected is never dialled here. The panel says it is waiting, or offers
 //! Reconnect, which is the session's own.
@@ -15,7 +14,8 @@ use std::sync::Arc;
 use gpui::{ClipboardItem, Context, Entity, FocusHandle, Subscription, WeakEntity};
 use tern_ssh::{FileEntry, FileError, FileSource, SftpFiles};
 
-use crate::files_model::{Sort, order};
+use crate::directory_pane::{DirectoryPane, Ticket, list_dir};
+use crate::files_model::SortKey;
 use crate::files_panel_clip::Carried;
 use crate::files_panel_model::{FilesPanelModel, Link, Place, SNIPPET, Shown};
 use crate::files_panel_send::{SendMenu, SendTo};
@@ -37,6 +37,7 @@ pub struct PaneInfo {
 pub(crate) struct Pane {
     pub(crate) session: WeakEntity<Session>,
     pub(crate) name: String,
+    _sub: Subscription,
 }
 
 /// How far the listing of the pane in view has got.
@@ -47,62 +48,39 @@ pub enum Load {
     Failed(String),
 }
 
-/// The rows of the pane in view.
-pub struct Listing {
+/// The rows of the pane in view, backed by the shared [`DirectoryPane`].
+pub struct PaneListing {
     pane: PaneId,
     /// The connection and folder last asked for, so the same ask is not made twice.
     asked: Option<(u64, Place)>,
-    /// Answers to an older ask are dropped.
-    generation: u64,
-    pub(crate) cwd: String,
-    pub(crate) entries: Vec<FileEntry>,
-    /// Indexes into `entries` of the rows shown: dotfiles may be hidden.
-    pub(crate) visible: Vec<usize>,
-    hidden_shown: bool,
+    pub(crate) dir: DirectoryPane,
     pub(crate) load: Load,
 }
 
-impl Listing {
-    fn new(pane: PaneId) -> Self {
+impl PaneListing {
+    fn new(pane: PaneId, hidden: bool, sort: crate::files_model::Sort) -> Self {
+        let mut dir = DirectoryPane::new(hidden);
+        dir.sort = sort;
         Self {
             pane,
             asked: None,
-            generation: 0,
-            cwd: String::new(),
-            entries: Vec::new(),
-            visible: Vec::new(),
-            hidden_shown: false,
+            dir,
             load: Load::Loading,
         }
     }
 
-    fn show_hidden(&mut self, on: bool) {
-        self.hidden_shown = on;
-        self.visible = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| on || !e.name.starts_with('.'))
-            .map(|(ix, _)| ix)
-            .collect();
-    }
-
     /// The folder listed, once it is: nothing goes into a folder still loading or that failed.
     pub(crate) fn folder(&self) -> Option<&str> {
-        (self.load == Load::Ready && !self.cwd.is_empty()).then_some(self.cwd.as_str())
+        (self.load == Load::Ready && !self.dir.cwd.is_empty()).then_some(self.dir.cwd.as_str())
     }
 
     /// The entry on row `ix` of what is shown.
     pub(crate) fn row(&self, ix: usize) -> Option<&FileEntry> {
-        self.entries.get(*self.visible.get(ix)?)
+        self.dir.row(ix)
     }
 
     fn paths(&self) -> Vec<String> {
-        self.visible
-            .iter()
-            .filter_map(|&ix| self.entries.get(ix))
-            .map(|e| e.path.clone())
-            .collect()
+        self.dir.paths()
     }
 }
 
@@ -112,7 +90,7 @@ pub struct FilesPanel {
     /// The SFTP channel of each pane's connection, tagged with the connection it belongs to.
     pub(crate) sources: BTreeMap<PaneId, (u64, Arc<dyn FileSource>)>,
     opening: Option<(PaneId, u64)>,
-    pub(crate) listing: Option<Listing>,
+    pub(crate) listing: Option<PaneListing>,
     pub(crate) theme: Theme,
     /// The panel's width, which decides how many columns fit.
     pub(crate) width: f32,
@@ -127,8 +105,8 @@ pub struct FilesPanel {
     pub(crate) send_menu: Option<SendMenu>,
     /// tern's clipboard: rows taken with ⌘C, for ⌘V in another pane's panel.
     pub(crate) clip: Option<Arc<Carried>>,
-    /// A copy that ends in the folder shown lists it again.
-    _finished: Subscription,
+    /// Transfer completion & live progress observers.
+    _transfer_subs: Vec<Subscription>,
 }
 
 impl FilesPanel {
@@ -142,6 +120,7 @@ impl FilesPanel {
         let finished = cx.subscribe(&transfers, |this: &mut Self, _, done: &Finished, cx| {
             this.copy_finished(done, cx)
         });
+        let progress = cx.observe(&transfers, |_, _, cx| cx.notify());
         Self {
             model: FilesPanelModel::default(),
             panes: BTreeMap::new(),
@@ -157,50 +136,85 @@ impl FilesPanel {
             rename_input: None,
             send_menu: None,
             clip: None,
-            _finished: finished,
+            _transfer_subs: vec![finished, progress],
         }
     }
 
-    /// What the shell sees now: every pane with a session, and the one in front (`None` when a
-    /// Files tab or nothing is in front). Called on every render of the window, so it only
-    /// acts on a change.
-    pub fn sync(
+    pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        self.theme = theme;
+        cx.notify();
+    }
+
+    pub fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        if (self.width - width).abs() > f32::EPSILON {
+            self.width = width;
+            cx.notify();
+        }
+    }
+
+    /// Updates the tracked panes and focused pane in response to shell tab/pane events (never
+    /// called from render). Subscribes once per live session to follow status & OSC 7 changes.
+    pub fn set_panes(
         &mut self,
         panes: Vec<PaneInfo>,
         focused: Option<PaneId>,
-        theme: Theme,
-        width: f32,
         cx: &mut Context<Self>,
     ) {
-        self.theme = theme;
-        self.width = width;
-        for p in &panes {
-            let s = p.session.read(cx);
-            self.model
-                .pane(p.id, s.host(), Link::of(&s.status()), s.shell_folder());
-        }
         let live: Vec<PaneId> = panes.iter().map(|p| p.id).collect();
         self.model.keep_only(&live);
-        self.keep_clip();
         self.sources.retain(|id, _| live.contains(id));
-        self.panes = panes
-            .into_iter()
-            .map(|p| {
-                (
-                    p.id,
-                    Pane {
-                        session: p.session.downgrade(),
-                        name: p.name,
-                    },
-                )
-            })
-            .collect();
-        // The menu is about the rows of the pane it was opened on.
+
+        let mut next = BTreeMap::new();
+        for p in panes {
+            let id = p.id;
+            let s = p.session.read(cx);
+            self.model
+                .pane(id, s.host(), Link::of(&s.status()), s.shell_folder());
+            let entry = if let Some(mut existing) = self.panes.remove(&id) {
+                existing.name = p.name;
+                existing
+            } else {
+                let sub = cx.observe(&p.session, move |this, session, cx| {
+                    this.on_session_changed(id, &session, cx);
+                });
+                Pane {
+                    session: p.session.downgrade(),
+                    name: p.name,
+                    _sub: sub,
+                }
+            };
+            next.insert(id, entry);
+        }
+        self.panes = next;
+        self.keep_clip();
         if self.model.focused() != focused {
             self.send_menu = None;
         }
         self.model.focus(focused);
         self.update_listing(cx);
+        cx.notify();
+    }
+
+    fn on_session_changed(
+        &mut self,
+        id: PaneId,
+        session: &Entity<Session>,
+        cx: &mut Context<Self>,
+    ) {
+        let prev_epoch = self.model.epoch(id);
+        let s = session.read(cx);
+        self.model
+            .pane(id, s.host(), Link::of(&s.status()), s.shell_folder());
+        if self.model.epoch(id) != prev_epoch {
+            self.sources.remove(&id);
+        }
+        self.keep_clip();
+        if self.model.focused() == Some(id) {
+            self.update_listing(cx);
+            cx.notify();
+        } else if self.send_menu.is_some() {
+            cx.notify();
+        }
     }
 
     /// The host name the header shows.
@@ -222,16 +236,15 @@ impl FilesPanel {
             self.listing = None;
             return;
         };
+        let sort = self.model.sort();
         if self.listing.as_ref().is_none_or(|l| l.pane != pane) {
-            self.listing = Some(Listing::new(pane));
+            self.listing = Some(PaneListing::new(pane, hidden, sort));
         }
         let epoch = self.model.epoch(pane);
         let Some(listing) = self.listing.as_mut() else {
             return;
         };
-        if listing.hidden_shown != hidden {
-            listing.show_hidden(hidden);
-        }
+        listing.dir.set_show_hidden(hidden);
         if listing.asked == Some((epoch, place.clone())) {
             return;
         }
@@ -299,26 +312,20 @@ impl FilesPanel {
         let Some(l) = self.listing.as_mut() else {
             return;
         };
-        l.generation += 1;
-        let generation = l.generation;
+        let ticket = l.dir.begin_request();
         l.asked = Some((epoch, place.clone()));
-        if l.entries.is_empty() {
+        if l.dir.entries.is_empty() {
             l.load = Load::Loading;
         }
         cx.notify();
+        let target = match place {
+            Place::Path(path) => Some(path),
+            Place::Home => None,
+        };
         let rt = self.rt.clone();
         cx.spawn(async move |this, cx| {
-            let found = rt
-                .spawn(async move {
-                    let path = match place {
-                        Place::Path(path) => path,
-                        Place::Home => source.home().await?,
-                    };
-                    let entries = source.list(&path).await?;
-                    Ok::<_, FileError>((path, entries))
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| this.listed(pane, generation, found, cx));
+            let found = rt.spawn(list_dir(source, target)).await;
+            let _ = this.update(cx, |this, cx| this.listed(pane, ticket, found, cx));
         })
         .detach();
     }
@@ -326,35 +333,41 @@ impl FilesPanel {
     fn listed(
         &mut self,
         pane: PaneId,
-        generation: u64,
+        ticket: Ticket,
         found: Result<Result<(String, Vec<FileEntry>), FileError>, tokio::task::JoinError>,
         cx: &mut Context<Self>,
     ) {
         let Some(l) = self.listing.as_mut() else {
             return;
         };
-        if l.pane != pane || l.generation != generation {
+        if l.pane != pane || !l.dir.is_wanted(ticket) {
             return;
         }
         match found {
-            Ok(Ok((path, mut entries))) => {
+            Ok(Ok((path, entries))) => {
                 tracing::info!(count = entries.len(), "files_panel_list");
-                order(&mut entries, Sort::default());
-                l.cwd = path;
-                l.entries = entries;
+                let same_folder = l.dir.cwd == path;
+                l.dir.accept_list(ticket, &path, entries);
                 l.load = Load::Ready;
-                let hidden = l.hidden_shown;
-                l.show_hidden(hidden);
-                self.model.clear_picked();
+                if same_folder {
+                    let valid = l.paths();
+                    self.model.keep_picked(&valid);
+                } else {
+                    self.model.clear_picked();
+                }
             }
             Ok(Err(e)) => {
                 tracing::warn!(error = %e, "files_panel_list_failed");
+                l.dir.finish_pending(ticket);
                 l.load = Load::Failed(match e {
                     FileError::Closed => "The host stopped answering.".to_owned(),
                     other => other.to_string(),
                 });
             }
-            Err(_) => l.load = Load::Failed("The host stopped answering.".into()),
+            Err(_) => {
+                l.dir.finish_pending(ticket);
+                l.load = Load::Failed("The host stopped answering.".into());
+            }
         }
         cx.notify();
     }
@@ -384,7 +397,7 @@ impl FilesPanel {
 
     /// The folder above the one shown.
     pub fn up(&mut self, cx: &mut Context<Self>) {
-        let Some(cwd) = self.listing.as_ref().map(|l| l.cwd.clone()) else {
+        let Some(cwd) = self.listing.as_ref().map(|l| l.dir.cwd.clone()) else {
             return;
         };
         if !cwd.is_empty() {
@@ -401,6 +414,14 @@ impl FilesPanel {
     pub fn toggle_hidden(&mut self, cx: &mut Context<Self>) {
         self.model.toggle_hidden();
         self.update_listing(cx);
+        cx.notify();
+    }
+
+    pub fn sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
+        self.model.sort_by(key);
+        if let Some(l) = self.listing.as_mut() {
+            l.dir.sort_by(key);
+        }
         cx.notify();
     }
 
@@ -422,7 +443,7 @@ impl FilesPanel {
     }
 
     pub fn click_row(&mut self, ix: usize, command: bool, shift: bool, cx: &mut Context<Self>) {
-        let Some(rows) = self.listing.as_ref().map(Listing::paths) else {
+        let Some(rows) = self.listing.as_ref().map(PaneListing::paths) else {
             return;
         };
         self.model.click_row(&rows, ix, command, shift);
@@ -465,8 +486,8 @@ impl FilesPanel {
         self.listing
             .as_ref()
             .map(|l| {
-                l.entries
-                    .iter()
+                (0..l.dir.visible_len())
+                    .filter_map(|ix| l.row(ix))
                     .filter(|e| picked.binary_search(&e.path).is_ok())
                     .cloned()
                     .collect()
@@ -509,48 +530,132 @@ impl FilesPanel {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::disallowed_methods)]
 mod tests {
+    use std::time::{Duration, Instant};
+
+    use gpui::AppContext as _;
+    use tern_ssh::LocalFs;
+    use tern_term::ShellFolder;
+
     use super::*;
 
-    fn entry(name: &str, dir: bool) -> FileEntry {
-        FileEntry {
-            name: name.into(),
-            path: format!("/srv/{name}"),
-            is_dir: dir,
-            is_symlink: false,
-            size: 1,
-            modified: None,
+    fn settle(
+        app: &mut gpui::TestApp,
+        panel: &Entity<FilesPanel>,
+        ready: impl Fn(&FilesPanel) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            app.run_until_parked();
+            if app.read(|cx| ready(panel.read(cx))) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "files panel test timed out");
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
     #[test]
-    fn a_folder_takes_files_only_once_it_is_listed() {
-        let mut l = Listing::new(1);
-        l.cwd = "/srv".into();
-        assert_eq!(l.folder(), None, "still loading");
-        l.load = Load::Ready;
-        assert_eq!(l.folder(), Some("/srv"));
-        l.load = Load::Failed("gone".into());
-        assert_eq!(l.folder(), None);
-        l.load = Load::Ready;
-        l.cwd.clear();
-        assert_eq!(l.folder(), None, "no folder yet");
-    }
+    fn focus_change_follows_other_pane_shell_folder_and_refresh_keeps_selection() {
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        std::fs::write(dir_a.path().join("keep.txt"), b"hello world").unwrap();
+        std::fs::write(dir_a.path().join("gone.txt"), b"bye").unwrap();
+        std::fs::write(dir_b.path().join("small.txt"), b"1").unwrap();
+        std::fs::write(dir_b.path().join("large.txt"), b"1234567890").unwrap();
+        let path_a = dir_a.path().to_string_lossy().into_owned();
+        let path_b = dir_b.path().to_string_lossy().into_owned();
 
-    #[test]
-    fn dotfiles_are_hidden_until_asked_for_and_rows_count_only_what_is_shown() {
-        let mut l = Listing::new(1);
-        l.entries = vec![
-            entry(".env", false),
-            entry("app", true),
-            entry("a.txt", false),
-        ];
-        l.show_hidden(false);
-        assert_eq!(l.visible, [1, 2]);
-        assert_eq!(l.row(0).map(|e| e.name.as_str()), Some("app"));
-        assert_eq!(l.paths(), ["/srv/app", "/srv/a.txt"]);
-        l.show_hidden(true);
-        assert_eq!(l.visible, [0, 1, 2]);
-        assert!(l.row(3).is_none());
+        let mut app = gpui::TestApp::new();
+        let panel = app.update(|cx| {
+            crate::platform::SshRuntime::install(cx).unwrap();
+            let rt = crate::platform::SshRuntime::handle(cx);
+            let transfers = cx.new(|cx| Transfers::new(rt, cx));
+            cx.new(|cx| {
+                FilesPanel::new(
+                    transfers,
+                    WeakEntity::new_invalid(),
+                    Theme::zeron_dark(),
+                    300.0,
+                    cx,
+                )
+            })
+        });
+
+        let folder_a = ShellFolder {
+            host: "web".into(),
+            path: path_a.clone(),
+        };
+        let folder_b = ShellFolder {
+            host: "db".into(),
+            path: path_b.clone(),
+        };
+        app.update(|cx| {
+            panel.update(cx, |p, cx| {
+                p.model.pane(1, "web", Link::Connected, Some(&folder_a));
+                p.model.pane(2, "db", Link::Connected, Some(&folder_b));
+                let e1 = p.model.epoch(1);
+                let e2 = p.model.epoch(2);
+                p.sources.insert(1, (e1, Arc::new(LocalFs::new())));
+                p.sources.insert(2, (e2, Arc::new(LocalFs::new())));
+                p.model.focus(Some(1));
+                p.update_listing(cx);
+            });
+        });
+
+        settle(&mut app, &panel, |p| {
+            p.listing
+                .as_ref()
+                .is_some_and(|l| l.load == Load::Ready && l.dir.cwd == path_a)
+        });
+
+        // Pick both rows, remove `gone.txt`, refresh: `keep.txt` stays picked!
+        app.update(|cx| {
+            panel.update(cx, |p, cx| {
+                p.click_row(0, false, false, cx);
+                p.click_row(1, true, false, cx);
+                assert_eq!(p.model.picked().len(), 2);
+                std::fs::remove_file(dir_a.path().join("gone.txt")).unwrap();
+                p.refresh(cx);
+            });
+        });
+        settle(&mut app, &panel, |p| {
+            p.listing
+                .as_ref()
+                .is_some_and(|l| l.load == Load::Ready && l.dir.visible_len() == 1)
+        });
+        let picked_names: Vec<String> = app.read(|cx| {
+            panel
+                .read(cx)
+                .picked_entries()
+                .into_iter()
+                .map(|e| e.name)
+                .collect()
+        });
+        assert_eq!(picked_names, vec!["keep.txt"]);
+
+        // Switching focus to pane 2 follows pane 2's Shell folder and supports column sorting.
+        app.update(|cx| {
+            panel.update(cx, |p, cx| {
+                p.model.focus(Some(2));
+                p.update_listing(cx);
+            });
+        });
+        settle(&mut app, &panel, |p| {
+            p.listing
+                .as_ref()
+                .is_some_and(|l| l.load == Load::Ready && l.dir.cwd == path_b)
+        });
+        app.update(|cx| {
+            panel.update(cx, |p, cx| p.sort_by(SortKey::Size, cx));
+        });
+        let sorted_names: Vec<String> = app.read(|cx| {
+            let l = panel.read(cx).listing.as_ref().unwrap();
+            (0..l.dir.visible_len())
+                .map(|i| l.row(i).unwrap().name.clone())
+                .collect()
+        });
+        assert_eq!(sorted_names, vec!["small.txt", "large.txt"]);
     }
 }

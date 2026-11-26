@@ -12,6 +12,7 @@ mod connections;
 mod decisions;
 #[cfg(any(debug_assertions, feature = "dev-keys"))]
 mod devkeys;
+mod directory_pane;
 mod drawables;
 mod empty_state;
 mod files_change;

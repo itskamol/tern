@@ -12,6 +12,7 @@ use std::net::IpAddr;
 
 use tern_term::ShellFolder;
 
+use crate::files_model::{Sort, SortKey};
 use crate::files_pick::Picked;
 use crate::lifecycle::Status;
 use crate::split::PaneId;
@@ -113,6 +114,7 @@ struct PaneState {
     shell: Option<String>,
     browsing: Option<String>,
     hidden: bool,
+    sort: Sort,
     picked: Picked,
     /// Ends with what was picked: it is about those rows.
     edit: Option<Edit>,
@@ -128,6 +130,7 @@ impl PaneState {
             shell: None,
             browsing: None,
             hidden: false,
+            sort: Sort::default(),
             picked: Picked::default(),
             edit: None,
         }
@@ -383,7 +386,39 @@ impl FilesPanelModel {
         }
     }
 
-    /// The listing changed under the pane in view: what was picked may be gone.
+    pub fn sort(&self) -> Sort {
+        self.focused
+            .and_then(|id| self.panes.get(&id))
+            .map_or_else(Sort::default, |p| p.sort)
+    }
+
+    pub fn sort_by(&mut self, key: SortKey) -> Sort {
+        if let Some(p) = self.view() {
+            p.sort = p.sort.click(key);
+            p.sort
+        } else {
+            Sort::default()
+        }
+    }
+
+    /// Retains picked paths that still exist in `valid` after a same-folder refresh (`Picked::keep_only`),
+    /// clearing any pending edit whose target disappeared.
+    pub fn keep_picked(&mut self, valid: &[String]) {
+        if let Some(p) = self.view() {
+            p.picked.keep_only(valid);
+            if let Some(edit) = &p.edit {
+                let intact = match edit {
+                    Edit::Rename(path) => valid.contains(path),
+                    Edit::Delete(paths) => paths.iter().all(|path| valid.contains(path)),
+                };
+                if !intact {
+                    p.edit = None;
+                }
+            }
+        }
+    }
+
+    /// Clears selection when changing folders.
     pub fn clear_picked(&mut self) {
         if let Some(p) = self.view() {
             p.unpick();

@@ -78,7 +78,7 @@ pub struct FilesView {
     pub(crate) focus: FocusHandle,
     pub(crate) theme: Theme,
     pub(crate) transfers: Entity<Transfers>,
-    shell: WeakEntity<Shell>,
+    pub(crate) shell: WeakEntity<Shell>,
     pub(crate) hosts: Vec<HostEntry>,
     pub(crate) panels: [Panel; 2],
     /// The panel the keyboard goes to.

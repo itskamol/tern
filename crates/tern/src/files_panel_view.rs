@@ -14,6 +14,7 @@ use gpui::{
 };
 
 use crate::empty_state;
+use crate::files_model::SortKey;
 use crate::files_panel::{FilesPanel, Load};
 use crate::files_panel_edit::{EditKey, edit_key};
 use crate::files_panel_model::{Edit, Mode, SNIPPET, Shown, crumbs};
@@ -121,7 +122,7 @@ impl FilesPanel {
         let cwd = self
             .listing
             .as_ref()
-            .map(|l| l.cwd.clone())
+            .map(|l| l.dir.cwd.clone())
             .unwrap_or_default();
         let parts = if cwd.is_empty() {
             Vec::new()
@@ -191,8 +192,23 @@ impl FilesPanel {
             .into_any_element()
     }
 
-    fn columns(&self) -> AnyElement {
+    fn columns(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
+        let sort = self.model.sort();
+        let arrow = |key: SortKey| {
+            if sort.key == key {
+                if sort.ascending { " ↑" } else { " ↓" }
+            } else {
+                ""
+            }
+        };
+        let name_label = format!(
+            "{}{}",
+            name_title(self.model.picked().len()),
+            arrow(SortKey::Name)
+        );
+        let size_label = format!("Size{}", arrow(SortKey::Size));
+        let mod_label = format!("Modified{}", arrow(SortKey::Modified));
         div()
             .flex_none()
             .h(px(22.))
@@ -207,21 +223,38 @@ impl FilesPanel {
             .child(div().w(px(ICON_WIDTH)).flex_none())
             .child(
                 div()
+                    .id("files-panel-sort-name")
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(SharedString::from(name_title(self.model.picked().len()))),
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(t.text))
+                    .on_click(cx.listener(|this, _, _, cx| this.sort_by(SortKey::Name, cx)))
+                    .child(SharedString::from(name_label)),
             )
             .child(
                 div()
+                    .id("files-panel-sort-size")
                     .w(px(SIZE_WIDTH))
                     .flex_none()
                     .flex()
                     .justify_end()
-                    .child("Size"),
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(t.text))
+                    .on_click(cx.listener(|this, _, _, cx| this.sort_by(SortKey::Size, cx)))
+                    .child(SharedString::from(size_label)),
             )
             .when(self.width >= MODIFIED_MIN_PANEL, |el| {
-                el.child(div().w(px(MODIFIED_WIDTH)).flex_none().child("Modified"))
+                el.child(
+                    div()
+                        .id("files-panel-sort-modified")
+                        .w(px(MODIFIED_WIDTH))
+                        .flex_none()
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(t.text))
+                        .on_click(cx.listener(|this, _, _, cx| this.sort_by(SortKey::Modified, cx)))
+                        .child(SharedString::from(mod_label)),
+                )
             })
             .into_any_element()
     }
@@ -261,7 +294,7 @@ impl FilesPanel {
     fn body(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let (load, count) = match &self.listing {
-            Some(l) => (l.load.clone(), l.visible.len()),
+            Some(l) => (l.load.clone(), l.dir.visible_len()),
             None => (Load::Loading, 0),
         };
         match load {
@@ -318,7 +351,7 @@ impl FilesPanel {
             _ => Vec::new(),
         };
         // The question goes in the first row it is about, in the order shown.
-        let asks_on = (0..listing.visible.len())
+        let asks_on = (0..listing.dir.visible_len())
             .find(|ix| listing.row(*ix).is_some_and(|e| deleting.contains(&e.path)));
         range
             .filter_map(|ix| listing.row(ix).map(|e| (ix, e)))
@@ -553,7 +586,7 @@ impl Render for FilesPanel {
                 let silent = (!reports).then(|| self.silent_notice(cx));
                 let path_bar = self.path_bar(hidden, cx);
                 let clip = self.render_clip_banner(cx);
-                let columns = self.columns();
+                let columns = self.columns(cx);
                 let rows = self.body(cx);
                 let footer = self.footer(cx);
                 div()

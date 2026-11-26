@@ -143,13 +143,21 @@ fn row_view(
         .gap(px(6.))
         .text_size(px(12.))
         .child(top)
-        .when_some(question, |el, q| el.child(clash(transfers, row, q, t)))
+        .when_some(question, |el, q| {
+            el.child(conflict_prompt(transfers, row, q, t))
+        })
         .into_any_element()
 }
 
-/// A name that is taken, asked in the row: Skip, Keep both (its hover names the copy's new
-/// name) or Replace, and "for the rest" when more of the batch could clash.
-fn clash(transfers: &Entity<Transfers>, row: &Row, q: &Question, t: Theme) -> AnyElement {
+/// A name that is taken: Skip, Keep both (its hover names the copy's new name) or Replace, and
+/// "for the rest" when more of the batch could clash. Reused by both inline transfer rows and
+/// the shell's modal conflict sheet.
+pub fn conflict_prompt(
+    transfers: &Entity<Transfers>,
+    row: &Row,
+    q: &Question,
+    t: Theme,
+) -> AnyElement {
     let batch = row.batch;
     let choose = |id: &'static str, text: &'static str, choice: Conflict, primary: bool| {
         let transfers = transfers.clone();

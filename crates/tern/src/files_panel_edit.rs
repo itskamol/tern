@@ -113,7 +113,7 @@ impl FilesPanel {
             && self.source().is_some_and(|s| {
                 self.listing
                     .as_ref()
-                    .is_some_and(|l| done.touched(s.id(), &l.cwd))
+                    .is_some_and(|l| done.touched(s.id(), &l.dir.cwd))
             });
         if here {
             self.refresh(cx);
@@ -138,7 +138,6 @@ impl FilesPanel {
                     if let Some(text) = failure {
                         this.alert(&text, cx);
                     }
-                    this.model.clear_picked();
                     this.refresh(cx);
                 });
             })

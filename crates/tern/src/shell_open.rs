@@ -167,8 +167,9 @@ impl Shell {
     }
 
     /// The tab in front changed, or what it is: keep it in view in the strip, give its
-    /// terminal the keyboard, and point a broadcast at it.
+    /// terminal the keyboard, update any open Files panel, and point a broadcast at it.
     pub(super) fn front_tab_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_files_panel(cx);
         let Some(tab) = self.tabs.active_tab() else {
             window.focus(&self.focus, cx);
             return cx.notify();
@@ -259,8 +260,10 @@ impl Shell {
         }
     }
 
-    /// Gives the keyboard to the focused pane of the front tab, and points a broadcast at it.
+    /// Gives the keyboard to the focused pane of the front tab, updates any open Files panel,
+    /// and points a broadcast at it.
     pub(super) fn focus_front_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_files_panel(cx);
         if let Some(tab) = self.tabs.active_tab() {
             let focus = tab.focus_handle(cx);
             window.focus(&focus, cx);

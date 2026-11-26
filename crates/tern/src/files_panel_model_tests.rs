@@ -300,15 +300,15 @@ fn a_closed_pane_is_forgotten_and_cannot_be_in_view() {
 }
 
 #[test]
-fn picking_goes_with_the_folder_and_a_new_listing_drops_it() {
+fn picking_keeps_surviving_rows_on_refresh_and_clears_when_changing_folder() {
     let mut m = one_pane();
     let rows: Vec<String> = ["a", "b"].map(|n| format!("/x/{n}")).to_vec();
     m.click_row(&rows, 0, false, false);
     m.click_row(&rows, 1, true, false);
     assert_eq!(m.picked(), ["/x/a", "/x/b"]);
-    m.clear_picked();
-    assert!(m.picked().is_empty());
-    m.click_row(&rows, 0, false, false);
+    // Same-folder refresh where `/x/b` disappeared keeps `/x/a` picked.
+    m.keep_picked(&["/x/a".to_owned(), "/x/c".to_owned()]);
+    assert_eq!(m.picked(), ["/x/a"]);
     assert!(m.is_picked("/x/a"));
     m.open_folder("/y");
     assert!(m.picked().is_empty());

@@ -149,6 +149,7 @@ impl Shell {
         if what.reopen_tabs {
             self.tabs.set_saving(self.settings.reopen_tabs);
         }
+        self.update_files_panel_width(cx);
         // The Settings sample follows every look and terminal change, whichever path made it.
         self.restyle_sample(cx);
     }

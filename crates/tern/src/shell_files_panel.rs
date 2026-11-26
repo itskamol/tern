@@ -28,9 +28,45 @@ impl Shell {
             return cx.notify();
         }
         let (transfers, shell, theme) = (self.transfers.clone(), cx.weak_entity(), self.theme);
-        let width = self.settings.files_panel_width;
+        let width = self.files_panel_width();
         self.panels.files = Some(cx.new(|cx| FilesPanel::new(transfers, shell, theme, width, cx)));
+        self.sync_files_panel(cx);
         cx.notify();
+    }
+
+    /// Pushes the current tab/pane list and focused pane to the open Files panel (event-driven,
+    /// never called during render).
+    pub(super) fn sync_files_panel(&self, cx: &mut Context<Self>) {
+        let Some(panel) = self.panels.files.clone() else {
+            return;
+        };
+        let focused = self
+            .tabs
+            .active_tab()
+            .filter(|t| t.is_session())
+            .map(|t| t.focused());
+        let panes = self
+            .tabs
+            .iter()
+            .flat_map(|t| t.panes())
+            .filter_map(|p| {
+                Some(PaneInfo {
+                    id: p.id,
+                    name: p.host.clone(),
+                    session: p.session()?.clone(),
+                })
+            })
+            .collect();
+        panel.update(cx, |p, cx| p.set_panes(panes, focused, cx));
+    }
+
+    /// Tells the open Files panel its snapped width after a resize or settings reload.
+    pub(super) fn update_files_panel_width(&self, cx: &mut Context<Self>) {
+        let Some(panel) = self.panels.files.clone() else {
+            return;
+        };
+        let width = self.files_panel_width();
+        panel.update(cx, |p, cx| p.set_width(width, cx));
     }
 
     /// Panel rows dropped on pane `target`: sent to its Shell folder, else its home; held ⌥
@@ -70,29 +106,14 @@ impl Shell {
         look::snap(self.settings.files_panel_width, self.frame.scale)
     }
 
-    /// The panel's tile, when it is open and a terminal pane is in front. Tells the panel what
-    /// the panes are as it goes, so it follows focus and each pane's folder.
+    /// The panel's tile, when it is open and a terminal pane is in front. Pure render: pane list,
+    /// focus, theme, width, and Session OSC 7 changes are pushed by events, never per frame.
     pub(super) fn files_panel_tile(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let panel = self.panels.files.clone()?;
-        let tab = self
-            .tabs
+        self.tabs
             .active_tab()
             .filter(|t| t.is_session() && self.settings_page.is_none())?;
-        let focused = tab.focused();
-        let panes = self
-            .tabs
-            .iter()
-            .flat_map(|t| t.panes())
-            .filter_map(|p| {
-                Some(PaneInfo {
-                    id: p.id,
-                    name: p.host.clone(),
-                    session: p.session()?.clone(),
-                })
-            })
-            .collect();
         let (width, t) = (self.files_panel_width(), self.theme);
-        panel.update(cx, |p, cx| p.sync(panes, Some(focused), t, width, cx));
         let handle = div()
             .id("files-panel-resize")
             .absolute()
@@ -142,6 +163,7 @@ impl Shell {
                         let width = f32::from(e.bounds.right() - e.event.position.x);
                         s.settings.files_panel_width =
                             look::snap(chrome::dragged_width(width), s.frame.scale);
+                        s.update_files_panel_width(cx);
                         cx.notify();
                     }),
                 )

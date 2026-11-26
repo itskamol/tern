@@ -2,16 +2,14 @@
 //! be answered wherever the person is, because copies outlive the tab: a name that is taken, a
 //! batch that ended, and quitting while copies run.
 
-use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, AppContext, Context, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px,
 };
-use tern_ssh::{Conflict, ConnectSpec};
+use tern_ssh::ConnectSpec;
 
 use super::{Alert, Content, Pane, Shell};
 use crate::files_tab::{FilesView, HostAccess};
-use crate::hover::Accessible as _;
 use crate::messages::Work;
 use crate::shell::connections_ui::button;
 use crate::statusline;
@@ -92,13 +90,16 @@ impl Shell {
         })
     }
 
-    /// The Files tabs follow the theme.
+    /// The Files tabs and open Files panel follow the theme.
     pub(super) fn retheme_files(&self, cx: &mut Context<Self>) {
         let theme = self.theme;
         for pane in self.tabs.iter().flat_map(|t| t.panes()) {
             if let Content::Files(view) = &pane.content {
                 view.update(cx, |v, cx| v.set_theme(theme, cx));
             }
+        }
+        if let Some(panel) = self.panels.files.clone() {
+            panel.update(cx, |p, cx| p.set_theme(theme, cx));
         }
     }
 
@@ -119,10 +120,14 @@ impl Shell {
     }
 
     /// Running copies show as one progress Activity, updated in place until the last ends.
+    /// Also repaints when no transfer list is in view so the modal conflict sheet tracks changes.
     pub(super) fn on_transfers_changed(&mut self, cx: &mut Context<Self>) {
         match crate::transfers::progress_line(self.transfers.read(cx).rows()) {
             Some(line) => self.progress_activity(Work::Copies, line, cx),
             None => self.end_progress_activity(Work::Copies, cx),
+        }
+        if !self.transfer_rows_in_view() {
+            cx.notify();
         }
     }
 
@@ -206,8 +211,9 @@ impl Shell {
                 .is_some_and(|t| !t.is_session() || self.panels.files.is_some())
     }
 
-    /// A name that is taken while no transfer list is on screen: asked here instead, so a copy
-    /// never waits on a question nobody can see.
+    /// A name that is taken while no transfer list is on screen: reuses the transfer list's
+    /// [`crate::transfer_rows::conflict_prompt`] inside a modal sheet so a copy never waits on a
+    /// question nobody can see.
     pub(super) fn render_conflict_sheet(
         &self,
         window: &Window,
@@ -219,24 +225,8 @@ impl Shell {
         let t = self.theme;
         let transfers = self.transfers.read(cx);
         let (question, row) = transfers.question()?;
-        let what = if question.is_dir {
-            "A folder"
-        } else {
-            "A file"
-        };
-        let (name, batch) = (question.name.clone(), question.batch);
-        let keep_both = question.keep_both.clone();
-        let (label, many, all) = (row.label.clone(), row.many, row.rest);
-        let choose = |id: &'static str, text: &'static str, choice: Conflict, primary: bool| {
-            button(id, text, primary, &t).on_click(cx.listener(move |s, _, _, cx| {
-                s.transfers.update(cx, |t, cx| t.answer(batch, choice, cx));
-                cx.notify();
-            }))
-        };
-        let skip = choose("conflict-skip", "Skip", Conflict::Skip, false);
-        let both = choose("conflict-both", "Keep both", Conflict::KeepBoth, false)
-            .hint(format!("Saves the copy as \u{201c}{keep_both}\u{201d}"), &t);
-        let replace = choose("conflict-replace", "Replace", Conflict::Replace, true);
+        let label = row.label.clone();
+        let prompt = crate::transfer_rows::conflict_prompt(&self.transfers, row, question, t);
         let card = div()
             .id("conflict-sheet")
             .w(px(420.))
@@ -249,40 +239,13 @@ impl Shell {
             .border_color(t.border)
             .bg(t.popup)
             .text_color(t.text)
-            .child(div().text_size(px(14.)).child(SharedString::from(format!(
-                "{what} named \u{201c}{name}\u{201d} is already there"
-            ))))
             .child(
                 div()
                     .text_size(px(12.))
                     .text_color(t.muted)
                     .child(SharedString::from(label)),
             )
-            .when(many, |el| {
-                el.child(
-                    div()
-                        .id("conflict-all")
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .cursor_pointer()
-                        .text_size(px(12.))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.transfers.update(cx, |t, cx| t.toggle_rest(batch, cx));
-                        }))
-                        .child(crate::files_tab_parts::tick_box(all, 14., &t))
-                        .child("Apply to all the rest of this copy"),
-                )
-            })
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(skip)
-                    .child(both)
-                    .child(replace),
-            );
+            .child(prompt);
         Some(self.sheet(window, card))
     }
 
