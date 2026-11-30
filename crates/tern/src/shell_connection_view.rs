@@ -242,7 +242,7 @@ pub(in super::super) fn row(
         )
 }
 
-pub(in super::super) fn note(text: &'static str, t: &Theme) -> impl IntoElement + use<> {
+pub(crate) fn note(text: &'static str, t: &Theme) -> impl IntoElement + use<> {
     div().text_xs().text_color(t.muted).child(text)
 }
 

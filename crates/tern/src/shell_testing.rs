@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui::{App, Context, TestApp, Window, WindowHandle};
+use gpui::{App, AppContext as _, Context, TestApp, Window, WindowHandle};
 
 use super::{Shell, open_main_window_in};
 use crate::activity_log::ActivityLog;
@@ -104,5 +104,17 @@ impl TestShell {
 
     pub fn read<R>(&self, f: impl FnOnce(&Shell, &App) -> R) -> R {
         self.app.read(|cx| f(self.window.read(cx).unwrap(), cx))
+    }
+
+    pub fn dispatch_keystroke(&mut self, keystroke: &str) {
+        let keystroke = gpui::Keystroke::parse(keystroke).unwrap();
+        let window: gpui::AnyWindowHandle = self.window.into();
+        self.app.update(|cx| {
+            cx.update_window(window, |_, window, cx| {
+                window.dispatch_keystroke(keystroke, cx);
+            })
+            .unwrap();
+        });
+        self.app.run_until_parked();
     }
 }

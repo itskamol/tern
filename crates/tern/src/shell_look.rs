@@ -62,6 +62,7 @@ impl Shell {
         self.restyle_tabs(cx);
         self.retheme_files(cx);
         self.retheme_history(cx);
+        self.retheme_import(cx);
         cx.notify();
         true
     }

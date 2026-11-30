@@ -177,7 +177,6 @@ impl Render for Shell {
             cx,
         );
         let form = self.render_form(window, cx);
-        let import = self.render_import(window, cx);
         let snippet_picker = self.render_snippet_picker(window, cx);
         let snippet_form = self.render_snippet_form(window, cx);
         let panel_bg = self.panel_background();
@@ -318,7 +317,7 @@ impl Render for Shell {
                     .into_any_element(),
             })
             .when_some(form, |el, form| el.child(form))
-            .when_some(import, |el, i| el.child(i))
+            .when_some(self.import_sheet(), |el, i| el.child(i))
             .when_some(snippet_picker, |el, p| el.child(p))
             .when_some(self.history_window(), |el, p| el.child(p))
             .when_some(snippet_form, |el, f| el.child(f))

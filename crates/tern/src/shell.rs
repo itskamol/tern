@@ -364,7 +364,7 @@ pub struct Shell {
     hostlist: hostlist::HostList,
     settings_search: settings_ui::SettingsSearch,
     snippets: snippets_ui::SnippetsUi,
-    import: Option<import_ui::ImportSheet>,
+    import: Option<import_ui::ImportHandle>,
     frame: look::FrameState,
     /// Whether macOS is in its light appearance; what `Appearance: System` follows.
     system_light: bool,
@@ -549,7 +549,7 @@ impl Shell {
         match overlay {
             Overlay::Picker => self.picker.as_ref().map(|p| p.focus().clone()),
             Overlay::ConnectionForm => self.form.as_ref().map(|f| f.first_focus(cx)),
-            Overlay::Import => self.import.as_ref().map(|i| i.focus.clone()),
+            Overlay::Import => self.import.as_ref().map(|i| i.focus(cx)),
             Overlay::SnippetPicker => self.snippets.picker_focus(),
             Overlay::SnippetForm => self.snippets.form_focus(cx),
             Overlay::History => self.history.window_focus(cx),
