@@ -81,8 +81,7 @@ Still open:
 
 ## Tests
 
-- The store sits behind `keeper_store::CredentialStore`, and recovering the passphrase behind
-  `keeper_recover::Recovery`: this is one more adapter there. A fake returns Found,
+- The store sits behind a trait, like `keeper_gate::Passphrases`. A fake returns Found,
   Cancelled, NotFound, MissingEntitlement or NoPasscode.
 - Unit tests cover every fallback edge, and check that no path leaves the vault open without
   one of the two secrets.
