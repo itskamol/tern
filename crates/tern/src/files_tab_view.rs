@@ -78,8 +78,9 @@ impl FilesView {
         let side = self.active;
         let shift = e.keystroke.modifiers.shift;
         match key {
-            "down" if plain && !e.keystroke.modifiers.alt => self.step(side, 1, shift, cx),
-            "up" if plain && !e.keystroke.modifiers.alt => self.step(side, -1, shift, cx),
+            "down" | "up" if let Some(delta) = pick_step(key, &e.keystroke.modifiers) => {
+                self.step(side, delta, shift, cx);
+            }
             "enter" if plain => {
                 if let Some(ix) = self.panels[side].anchor_row() {
                     self.open_row(side, ix, cx);
@@ -562,9 +563,37 @@ fn footer_text(notice: Option<&str>, login_note: Option<&str>, picked: usize) ->
     }
 }
 
+/// The arrow keys move the pick by one row; Shift extends it and Alt changes nothing. Command
+/// and Control keep their other meanings.
+fn pick_step(key: &str, m: &gpui::Modifiers) -> Option<isize> {
+    if m.platform || m.control {
+        return None;
+    }
+    match key {
+        "down" => Some(1),
+        "up" => Some(-1),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::footer_text;
+    use super::{footer_text, pick_step};
+
+    #[test]
+    fn the_arrow_keys_move_the_pick_with_or_without_alt_or_shift_but_not_with_command() {
+        let with = |f: fn(&mut gpui::Modifiers)| {
+            let mut m = gpui::Modifiers::default();
+            f(&mut m);
+            m
+        };
+        assert_eq!(pick_step("down", &with(|_| {})), Some(1));
+        assert_eq!(pick_step("up", &with(|m| m.alt = true)), Some(-1));
+        assert_eq!(pick_step("down", &with(|m| m.shift = true)), Some(1));
+        assert_eq!(pick_step("down", &with(|m| m.platform = true)), None);
+        assert_eq!(pick_step("up", &with(|m| m.control = true)), None);
+        assert_eq!(pick_step("left", &with(|_| {})), None);
+    }
 
     #[test]
     fn the_login_note_shows_under_the_listing_until_something_else_has_to_be_said() {
