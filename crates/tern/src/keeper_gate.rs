@@ -9,6 +9,8 @@ use tern_vault::{SecretString, Vault, VaultError};
 
 use gpui::App;
 
+use crate::keeper_recover::{PinRecovery, Recovery};
+use crate::keeper_store::CredentialStore;
 use crate::vault_pin::{self, Outcome};
 
 /// Which secret the person is asked for to open the vault.
@@ -56,23 +58,15 @@ pub enum Tried {
 }
 
 /// Opens the vault at `path` with what was typed; scrypt runs, so call it off the UI thread.
-/// `dir` holds the PIN's attempt count, `pins` its sealed passphrase.
-pub(crate) fn open_typed(
-    typed: Typed,
-    path: &Path,
-    dir: Option<&Path>,
-    pins: &impl vault_pin::Store,
-) -> Outcome {
+/// A PIN is recovered through `store`, as the Keychain's passphrase is.
+pub(crate) fn open_typed(typed: Typed, path: &Path, store: &dyn CredentialStore) -> Outcome {
     match typed {
         Typed::Passphrase(passphrase) => match Vault::unlock(path, passphrase) {
             Ok(vault) => Outcome::Opened(vault),
             Err(VaultError::WrongPassphrase) => Outcome::Failed("Wrong vault passphrase.".into()),
             Err(e) => Outcome::Failed(format!("Vault unavailable: {e}")),
         },
-        Typed::Pin(pin) => match dir {
-            Some(dir) => vault_pin::unlock(dir, path, &pin, pins),
-            None => Outcome::Gone,
-        },
+        Typed::Pin(entered) => PinRecovery { entered }.recover(store, path),
     }
 }
 
@@ -100,11 +94,11 @@ pub(crate) fn tried(outcome: Outcome, stale: bool) -> (Tried, Option<Vault>) {
             },
             None,
         ),
-        Outcome::Failed(_) => (Tried::Failed(message), None),
+        Outcome::Failed(_) | Outcome::Refused => (Tried::Failed(message), None),
     }
 }
 
-/// What the Keychain answered when asked for the passphrase.
+/// What the credential store answered when asked for the passphrase.
 pub(crate) enum Load {
     Found(SecretString),
     /// There is no item.
@@ -113,33 +107,30 @@ pub(crate) enum Load {
     Refused,
 }
 
-/// Where the Keychain passphrase comes from: the platform store, or a fake in tests.
-pub(crate) trait Passphrases {
-    fn load(&self) -> Load;
-}
-
 /// What one Keychain attempt came to.
 pub(crate) struct Read {
     pub(crate) vault: Option<Vault>,
     pub(crate) refused: bool,
 }
 
-/// Opens the vault at `path` with the stored passphrase; scrypt runs, so call it off the UI
-/// thread. No vault for no item, a refusal or a wrong passphrase.
-pub(crate) fn open_with(store: &impl Passphrases, path: &Path) -> Read {
-    match store.load() {
-        Load::Found(passphrase) => Read {
-            vault: Vault::unlock(path, passphrase).ok(),
-            refused: false,
-        },
-        Load::Missing => Read {
-            vault: None,
-            refused: false,
-        },
-        Load::Refused => Read {
-            vault: None,
-            refused: true,
-        },
+impl From<Outcome> for Read {
+    /// What the automatic attempt keeps of a recovery: the vault it opened, or that the store
+    /// refused. Anything else says nothing, so the person is asked as usual.
+    fn from(outcome: Outcome) -> Self {
+        match outcome {
+            Outcome::Opened(vault) => Self {
+                vault: Some(vault),
+                refused: false,
+            },
+            Outcome::Refused => Self {
+                vault: None,
+                refused: true,
+            },
+            _ => Self {
+                vault: None,
+                refused: false,
+            },
+        }
     }
 }
 
@@ -243,6 +234,8 @@ mod tests {
     use tern_vault::Key;
 
     use super::*;
+    use crate::keeper_recover::KeychainRecovery;
+    use crate::keeper_store::MemoryStore;
 
     #[test]
     fn explicit_click_retries_a_spent_attempt_but_never_starts_two_reads() {
@@ -258,49 +251,36 @@ mod tests {
         assert_eq!(gate.need(true, true, 5), Need::Skip);
     }
 
-    /// Counts reads; a fake for the Keychain so no test reaches the real one.
-    struct Counting {
-        answer: fn() -> Load,
-        loads: std::cell::Cell<u32>,
+    /// What one automatic Keychain attempt came to, as the keeper reads it.
+    fn attempt(store: &MemoryStore, path: &Path) -> Read {
+        KeychainRecovery.recover(store, path).into()
     }
 
-    impl Counting {
-        fn new(answer: fn() -> Load) -> Self {
-            Self {
-                answer,
-                loads: std::cell::Cell::new(0),
-            }
-        }
+    fn right() -> MemoryStore {
+        MemoryStore::holding("right")
     }
-
-    impl Passphrases for Counting {
-        fn load(&self) -> Load {
-            self.loads.set(self.loads.get() + 1);
-            (self.answer)()
-        }
+    fn stale() -> MemoryStore {
+        MemoryStore::holding("changed elsewhere")
     }
-
-    fn found(p: &str) -> Load {
-        Load::Found(SecretString::from(p.to_owned()))
+    fn missing() -> MemoryStore {
+        MemoryStore::default()
     }
-    fn right() -> Load {
-        found("right")
-    }
-    fn stale() -> Load {
-        found("changed elsewhere")
-    }
-    fn missing() -> Load {
-        Load::Missing
-    }
-    fn refused() -> Load {
-        Load::Refused
+    fn refused() -> MemoryStore {
+        let store = right();
+        store.refuse_reads();
+        store
     }
 
     /// One need as `Keeper::keychain_then` makes it: the gate decides, and only `Start` reads.
     /// Returns what the need did and, when it started the read, what the read came to.
-    fn need(gate: &mut Gate<u32>, store: &Counting, path: &Path, id: u32) -> (Need, Option<Read>) {
+    fn need(
+        gate: &mut Gate<u32>,
+        store: &MemoryStore,
+        path: &Path,
+        id: u32,
+    ) -> (Need, Option<Read>) {
         let n = gate.need(true, true, id);
-        let read = (n == Need::Start).then(|| open_with(store, path));
+        let read = (n == Need::Start).then(|| attempt(store, path));
         (n, read)
     }
 
@@ -316,7 +296,7 @@ mod tests {
     #[test]
     fn the_first_need_reads_once_and_a_failed_attempt_is_not_repeated() {
         let (_dir, path) = vault_file("right");
-        let store = Counting::new(stale);
+        let store = stale();
         let mut gate = Gate::default();
         let (n, read) = need(&mut gate, &store, &path, 1);
         assert_eq!(n, Need::Start);
@@ -325,26 +305,26 @@ mod tests {
         for id in 2..5 {
             assert_eq!(need(&mut gate, &store, &path, id).0, Need::Skip);
         }
-        assert_eq!(store.loads.get(), 1, "no second dialog this run");
+        assert_eq!(store.reads(), 1, "no second dialog this run");
     }
 
     #[test]
     fn a_refusal_or_missing_item_counts_as_the_attempt() {
         let (_dir, path) = vault_file("right");
         for answer in [missing, refused] {
-            let store = Counting::new(answer);
+            let store = answer();
             let mut gate = Gate::default();
             assert_eq!(need(&mut gate, &store, &path, 1).0, Need::Start);
             gate.finish(false);
             assert_eq!(need(&mut gate, &store, &path, 2).0, Need::Skip);
-            assert_eq!(store.loads.get(), 1);
+            assert_eq!(store.reads(), 1);
         }
     }
 
     #[test]
     fn a_need_during_the_attempt_waits_for_it_and_is_woken_in_order() {
         let (_dir, path) = vault_file("right");
-        let store = Counting::new(right);
+        let store = right();
         let mut gate = Gate::default();
         let (first, read) = need(&mut gate, &store, &path, 1);
         assert_eq!(first, Need::Start);
@@ -353,7 +333,7 @@ mod tests {
         assert_eq!(need(&mut gate, &store, &path, 3).0, Need::Wait);
         assert!(read.unwrap().vault.is_some());
         assert_eq!(gate.finish(false), vec![1, 2, 3]);
-        assert_eq!(store.loads.get(), 1);
+        assert_eq!(store.reads(), 1);
         assert_eq!(need(&mut gate, &store, &path, 4).0, Need::Skip);
     }
 
@@ -372,16 +352,16 @@ mod tests {
     #[test]
     fn the_stored_passphrase_opens_the_vault_without_a_prompt() {
         let (_dir, path) = vault_file("right");
-        assert!(open_with(&Counting::new(right), &path).vault.is_some());
+        assert!(attempt(&right(), &path).vault.is_some());
     }
 
     #[test]
     fn a_stale_passphrase_leaves_the_vault_locked() {
         let (_dir, path) = vault_file("right");
-        let read = open_with(&Counting::new(stale), &path);
+        let read = attempt(&stale(), &path);
         assert!(read.vault.is_none() && !read.refused);
         assert!(
-            open_with(&Counting::new(right), &path.with_file_name("none.age"))
+            attempt(&right(), &path.with_file_name("none.age"))
                 .vault
                 .is_none()
         );
@@ -395,11 +375,11 @@ mod tests {
         open.as_mut()
             .unwrap()
             .set(key.clone(), SecretString::from("edited".to_owned()));
-        let stale_copy = open_with(&Counting::new(right), &path).vault;
+        let stale_copy = attempt(&right(), &path).vault;
         assert!(!adopt(&mut open, stale_copy));
         assert!(open.unwrap().get(&key).is_some(), "the edit survives");
         let mut locked = None;
-        let fresh = open_with(&Counting::new(right), &path).vault;
+        let fresh = attempt(&right(), &path).vault;
         assert!(adopt(&mut locked, fresh) && locked.is_some());
     }
 
@@ -420,28 +400,13 @@ mod tests {
         assert!(!store_due(false, false, false, false));
         assert!(!store_due(true, true, false, false));
         let (_dir, path) = vault_file("right");
-        assert!(open_with(&Counting::new(refused), &path).refused);
+        assert!(attempt(&refused(), &path).refused);
     }
 
     #[test]
     fn nothing_is_stored_while_a_read_is_in_flight() {
         assert!(!store_due(true, false, false, true));
         assert!(store_due(true, false, false, false));
-    }
-
-    /// A PIN store with nothing in it, as after a wipe.
-    struct NoPin;
-
-    impl vault_pin::Store for NoPin {
-        fn load(&self) -> Option<Vec<u8>> {
-            None
-        }
-        fn save(&self, _: &[u8]) -> Result<(), String> {
-            Ok(())
-        }
-        fn delete(&self) -> Result<(), String> {
-            Ok(())
-        }
     }
 
     fn typed(pass: &str) -> Typed {
@@ -451,32 +416,33 @@ mod tests {
     #[test]
     fn a_typed_passphrase_opens_the_vault_or_says_why_not() {
         let (dir, path) = vault_file("right");
-        let opened = open_typed(typed("right"), &path, Some(dir.path()), &NoPin);
+        let opened = open_typed(typed("right"), &path, &MemoryStore::default());
         assert!(matches!(tried(opened, false), (Tried::Opened, Some(_))));
-        let wrong = open_typed(typed("wrong"), &path, Some(dir.path()), &NoPin);
+        let wrong = open_typed(typed("wrong"), &path, &MemoryStore::default());
         assert_eq!(
             tried(wrong, false).0,
             Tried::Failed("Wrong vault passphrase.".into())
         );
         let gone = dir.path().join("none.age");
-        let (missing, vault) = tried(open_typed(typed("right"), &gone, None, &NoPin), false);
+        let (missing, vault) = tried(
+            open_typed(typed("right"), &gone, &MemoryStore::default()),
+            false,
+        );
         assert!(vault.is_none());
         assert!(matches!(missing, Tried::Failed(m) if m.starts_with("Vault unavailable: ")));
     }
 
     #[test]
     fn a_pin_with_nothing_sealed_moves_on_to_the_passphrase() {
-        let (dir, path) = vault_file("right");
-        for d in [Some(dir.path()), None] {
-            let outcome = open_typed(Typed::Pin("1234".into()), &path, d, &NoPin);
-            assert_eq!(
-                tried(outcome, false).0,
-                Tried::Again {
-                    ask: Ask::Passphrase,
-                    message: "PIN unlock is off; use your passphrase.".into()
-                }
-            );
-        }
+        let (_dir, path) = vault_file("right");
+        let outcome = open_typed(Typed::Pin("1234".into()), &path, &MemoryStore::default());
+        assert_eq!(
+            tried(outcome, false).0,
+            Tried::Again {
+                ask: Ask::Passphrase,
+                message: "PIN unlock is off; use your passphrase.".into()
+            }
+        );
     }
 
     #[test]
@@ -501,6 +467,10 @@ mod tests {
             tried(Outcome::Failed("keychain broke".into()), false).0,
             Tried::Failed("keychain broke".into())
         );
+        assert!(matches!(
+            tried(Outcome::Refused, false),
+            (Tried::Failed(m), None) if m.ends_with("access was cancelled or unavailable.")
+        ));
     }
 
     #[test]
