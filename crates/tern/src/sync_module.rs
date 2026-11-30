@@ -61,8 +61,9 @@ struct Config {
 /// otherwise. Called off the UI thread.
 type RemoteFor = Arc<dyn Fn(&Path, Option<&str>) -> Result<Box<dyn Remote>, String> + Send + Sync>;
 
-/// Who started a sync. Only a person's may type a passphrase.
-#[derive(Debug, Clone)]
+/// Who started a sync. Only a person's may type a passphrase. It holds that passphrase, so it
+/// has no `Debug`.
+#[derive(Clone)]
 enum Who {
     Background,
     Person { passphrase: Option<String> },

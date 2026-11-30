@@ -447,7 +447,9 @@ fn overlay_open_state_comes_from_the_overlay_slot() {
     assert!(shell.read(|s, _| s.is_overlay_open(Overlay::Picker)));
 
     // Opening another overlay replaces the picker in the single slot.
-    shell.update(|s, window, cx| s.open_import(window, cx));
+    shell.update(|s, window, cx| {
+        s.open_import_with_hosts(Vec::new(), String::new(), window, cx);
+    });
     assert!(shell.read(|s, _| s.has_overlay()));
     assert!(!shell.read(|s, _| s.is_overlay_open(Overlay::Picker)));
     assert!(shell.read(|s, _| s.is_overlay_open(Overlay::Import)));
