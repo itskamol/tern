@@ -6,9 +6,9 @@
 //! older ticket than the last ask is ignored, so a slow listing never shows a folder the person
 //! left. File sources, the path field and the login stay with the window.
 
-use tern_ssh::{FileEntry, FileError};
+use tern_ssh::FileError;
 
-pub use crate::directory_pane::{DirectoryPane, Ticket};
+pub use crate::directory_pane::{Answer, Ask, DirectoryPane, Outcome, Place, Ticket};
 use crate::files_model::SortKey;
 
 /// What a panel shows.
@@ -75,13 +75,6 @@ pub enum State {
     Dropped(Reason),
 }
 
-/// What the panel needs from its file source next.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Ask {
-    Home(Ticket),
-    List(Ticket, String),
-}
-
 #[derive(Debug)]
 pub struct PanelModel {
     pub target: Target,
@@ -131,12 +124,12 @@ impl PanelModel {
 
     /// The panel's files are open: ask for the host's home folder. The Mac's are open at once.
     pub fn files_open(&mut self) -> Ask {
-        Ask::Home(self.pane.mark_busy())
+        self.ask(Place::Home)
     }
 
     /// The person asked for the home folder again.
     pub fn go_home(&mut self) -> Ask {
-        Ask::Home(self.pane.begin_request())
+        self.ask(Place::Home)
     }
 
     /// The answer to [`Self::opening`].
@@ -154,51 +147,31 @@ impl PanelModel {
         }
     }
 
-    /// The answer to [`Ask::Home`]: the panel starts in that folder.
-    pub fn home(&mut self, ticket: Ticket, answer: Result<String, Reason>) -> Option<Ask> {
-        if !self.pane.is_wanted(ticket) {
-            return None;
-        }
-        match answer {
-            Ok(home) => Some(self.open(home)),
-            Err(why) => {
-                self.pane.finish_pending(ticket);
-                self.failed(why);
-                None
-            }
-        }
-    }
-
     /// The person opened `path` (or the folder shown is listed again). The old rows stay on
     /// screen until it is listed, so a slow host does not flash an empty list.
     pub fn open(&mut self, path: String) -> Ask {
-        let ticket = self.pane.begin_request();
-        if self.pane.entries.is_empty() {
-            self.state = State::Loading;
-        }
-        Ask::List(ticket, path)
+        self.ask(Place::Path(path))
     }
 
-    /// The answer to [`Ask::List`] for `path`. True when the folder shown changed, so the path
-    /// field should show it.
-    pub fn listed(
-        &mut self,
-        ticket: Ticket,
-        path: &str,
-        answer: Result<Vec<FileEntry>, Reason>,
-    ) -> bool {
-        if !self.pane.is_wanted(ticket) {
-            return false;
+    fn ask(&mut self, place: Place) -> Ask {
+        let ask = self.pane.ask(place);
+        if !self.pane.has_entries() {
+            self.state = State::Loading;
         }
-        match answer {
-            Ok(entries) => {
-                self.pane.accept_list(ticket, path, entries);
+        ask
+    }
+
+    /// The answer to an [`Ask`]. True when a folder is now listed, so the path field should
+    /// show it.
+    pub fn listed(&mut self, answer: Answer) -> bool {
+        match self.pane.accept(answer) {
+            Outcome::Stale => false,
+            Outcome::Listed { .. } => {
                 self.state = State::Ready;
                 true
             }
-            Err(why) => {
-                self.pane.finish_pending(ticket);
-                self.listing_failed(why);
+            Outcome::Failed(e) => {
+                self.listing_failed(Reason::from(&e));
                 false
             }
         }

@@ -60,6 +60,8 @@ gpui = { package = "gpui-pre", version = "=0.3.8", features = ["test-support"] }
 russh = "0.65"
 rand = { version = "0.10", features = ["thread_rng"] }
 tokio = { version = "1", features = ["net", "macros"] }
+# The directory pane tests list over SFTP from tern-ssh's in-process server (tests/common).
+russh-sftp = { workspace = true }
 
 [lints]
 workspace = true
