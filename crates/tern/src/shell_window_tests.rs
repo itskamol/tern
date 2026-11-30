@@ -240,3 +240,122 @@ fn a_check_for_updates_in_the_window_leaves_one_entry_in_the_list() {
     assert!(shell.read(|s, cx| s.update_waiting(cx)));
     assert_eq!(shell.updates.installs(), 0);
 }
+
+#[test]
+fn failed_open_with_a_tab_in_front_raises_an_alert() {
+    let dir = tempfile::tempdir().unwrap();
+    seed(dir.path(), "front", 300.0);
+    let mut shell = TestShell::open(dir.path());
+    assert!(shell.read(|s, _| s.tabs.active_tab().is_some()));
+
+    shell.update(|s, window, cx| s.connect_target("deploy@example.com:notaport", window, cx));
+
+    let expected = "Could not open that: invalid port in connection target: notaport";
+    let entries: Vec<_> = shell.read(|_, cx| {
+        crate::activity_log::ActivityLog::global(cx)
+            .read(cx)
+            .entries()
+            .map(|e| (e.kind, e.text.clone(), e.failed))
+            .collect()
+    });
+    assert_eq!(
+        entries,
+        [(crate::messages::Kind::Alert, expected.to_owned(), true)]
+    );
+    assert_eq!(
+        shell.read(|s, _| s.snackbar_text().map(str::to_owned)),
+        Some(expected.to_owned())
+    );
+    assert_eq!(shell.read(|s, _| s.error.clone()), None);
+}
+
+#[test]
+fn failed_split_raises_an_alert() {
+    let dir = tempfile::tempdir().unwrap();
+    seed(dir.path(), "front", 300.0);
+    let mut shell = TestShell::open(dir.path());
+    let pane = shell.read(|s, _| s.focused_pane().unwrap());
+
+    shell.update(|s, window, cx| {
+        s.split_with_target(
+            pane,
+            crate::split::Direction::Right,
+            "deploy@example.com:notaport",
+            window,
+            cx,
+        );
+    });
+
+    let expected = "Could not open that: invalid port in connection target: notaport";
+    let entries: Vec<_> = shell.read(|_, cx| {
+        crate::activity_log::ActivityLog::global(cx)
+            .read(cx)
+            .entries()
+            .map(|e| (e.kind, e.text.clone(), e.failed))
+            .collect()
+    });
+    assert_eq!(
+        entries,
+        [(crate::messages::Kind::Alert, expected.to_owned(), true)]
+    );
+    assert_eq!(
+        shell.read(|s, _| s.snackbar_text().map(str::to_owned)),
+        Some(expected.to_owned())
+    );
+    assert_eq!(shell.read(|s, _| s.error.clone()), None);
+}
+
+#[test]
+fn failed_open_with_no_tab_shows_the_empty_window_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    assert!(shell.read(|s, _| s.tabs.active_tab().is_none()));
+
+    shell.update(|s, window, cx| s.connect_target("deploy@example.com:notaport", window, cx));
+
+    let (title, detail) = shell.read(|s, cx| s.empty_window_message(cx));
+    assert_eq!(title.as_ref(), "Could not open that");
+    assert_eq!(
+        detail.as_deref(),
+        Some("invalid port in connection target: notaport")
+    );
+    let entries = shell.read(|_, cx| {
+        crate::activity_log::ActivityLog::global(cx)
+            .read(cx)
+            .entries()
+            .len()
+    });
+    assert_eq!(entries, 0);
+    assert_eq!(
+        shell.read(|s, _| s.snackbar_text().map(str::to_owned)),
+        None
+    );
+}
+
+#[test]
+fn failed_open_while_settings_is_open_raises_an_alert() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    shell.update(|s, window, cx| s.toggle_settings(window, cx));
+    assert!(shell.read(|s, _| s.in_settings()));
+
+    shell.update(|s, window, cx| s.connect_target("deploy@example.com:notaport", window, cx));
+
+    let expected = "Could not open that: invalid port in connection target: notaport";
+    let entries: Vec<_> = shell.read(|_, cx| {
+        crate::activity_log::ActivityLog::global(cx)
+            .read(cx)
+            .entries()
+            .map(|e| (e.kind, e.text.clone(), e.failed))
+            .collect()
+    });
+    assert_eq!(
+        entries,
+        [(crate::messages::Kind::Alert, expected.to_owned(), true)]
+    );
+    assert_eq!(
+        shell.read(|s, _| s.snackbar_text().map(str::to_owned)),
+        Some(expected.to_owned())
+    );
+    assert_eq!(shell.read(|s, _| s.error.clone()), None);
+}
