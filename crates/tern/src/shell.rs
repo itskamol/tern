@@ -16,7 +16,7 @@ use tern_ssh::HostEntry;
 use crate::chrome::{self, DragGhost, SidebarResize, WidthTween};
 use crate::main_area::{FocusTarget, MainArea, OpenOverlay, Overlay, Route};
 use crate::picker::Picker;
-use crate::saved_connections::SavedConnections;
+use crate::saved_connections::{CatalogChanged, SavedConnections};
 use crate::session::{Launch, Session, Status};
 use crate::settings::{self, SIDEBAR_DEFAULT, Settings};
 use crate::split::{self, PaneId};
@@ -211,7 +211,7 @@ pub(crate) fn open_main_window_in(
                     crate::transfers::Transfers::new(crate::platform::SshRuntime::handle(cx), cx)
                 }),
                 main_area: MainArea::new(),
-                _transfers_subs: Vec::new(),
+                _subs: Vec::new(),
                 error: None,
                 picker: None,
                 history: Default::default(),
@@ -240,13 +240,16 @@ pub(crate) fn open_main_window_in(
                 _clock: None,
                 config_dir,
             };
-            shell.after_hosts_changed(cx);
-            shell._transfers_subs = vec![
+            shell._subs = vec![
                 cx.subscribe(
                     &shell.transfers,
                     |s, _, done: &crate::transfers::Finished, cx| s.on_transfer_finished(done, cx),
                 ),
                 cx.observe(&shell.transfers, |s, _, cx| s.on_transfers_changed(cx)),
+                cx.subscribe(
+                    &SavedConnections::global(cx),
+                    |s, _, _: &CatalogChanged, cx| s.on_catalog_changed(cx),
+                ),
             ];
             shell
         })
@@ -338,7 +341,7 @@ pub struct Shell {
     transfers: Entity<crate::transfers::Transfers>,
     /// Route (`ActiveTab` vs `Settings`), single overlay slot, active rename tab id, and Settings search.
     main_area: MainArea<settings_ui::Section>,
-    _transfers_subs: Vec<Subscription>,
+    _subs: Vec<Subscription>,
     error: Option<String>,
     picker: Option<Picker>,
     history: history_ui::HistoryUi,
@@ -584,8 +587,11 @@ impl Shell {
     }
 
     /// Changes the app-owned catalog through the window; its one write path is unchanged.
-    fn update_saved<R>(cx: &mut App, f: impl FnOnce(&mut SavedConnections) -> R) -> R {
-        SavedConnections::global(cx).update(cx, |saved, _| f(saved))
+    fn update_saved<R>(
+        cx: &mut App,
+        f: impl FnOnce(&mut SavedConnections, &mut Context<SavedConnections>) -> R,
+    ) -> R {
+        SavedConnections::global(cx).update(cx, f)
     }
 
     pub fn picker_query(&self) -> String {

@@ -357,14 +357,15 @@ impl Shell {
             host: connection.host.clone(),
             port: connection.port,
         };
-        match Self::update_saved(cx, |saved| {
-            saved.save(editing, connection, crate::saved_connections::Origin::Local)
+        match Self::update_saved(cx, |saved, cx| {
+            saved.save(
+                editing,
+                connection,
+                crate::saved_connections::Origin::Local,
+                cx,
+            )
         }) {
-            Ok(change) => {
-                if change.hosts_changed {
-                    self.after_hosts_changed(cx);
-                }
-            }
+            Ok(_) => {}
             Err(e) => {
                 if let Some(form) = self.form.as_mut() {
                     form.error = Some(e.to_string());
@@ -456,11 +457,8 @@ impl Shell {
             return cx.notify();
         }
         self.confirm_delete = None;
-        match Self::update_saved(cx, |saved| saved.remove(ix)) {
-            Ok(Some((name, change))) => {
-                if change.hosts_changed {
-                    self.after_hosts_changed(cx);
-                }
+        match Self::update_saved(cx, |saved, cx| saved.remove(ix, cx)) {
+            Ok(Some((name, _))) => {
                 // The same step as ⌘Z, so the Alert and Edit → Undo never disagree.
                 self.alert(
                     Alert::new(format!("Removed {name}"))
@@ -483,13 +481,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let alias = session.read(cx).alias().to_owned();
-        match Self::update_saved(cx, |saved| saved.set_clipboard_always(&alias)) {
-            Ok(Some(change)) => {
-                if change.hosts_changed {
-                    self.after_hosts_changed(cx);
-                }
-            }
-            Ok(None) => {}
+        match Self::update_saved(cx, |saved, cx| saved.set_clipboard_always(&alias, cx)) {
+            Ok(_) => {}
             Err(e) => self.alert_failed(format!("Could not save {alias}: {e}"), cx),
         }
         let others: Vec<Entity<Session>> = self

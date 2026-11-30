@@ -16,11 +16,12 @@ use super::broker::{AgentOutcome, BrokerHandle, BrokerSnapshot, DEFAULT_DECISION
 use super::grants::{Grant, GrantFingerprint, GrantStore};
 use super::socket_path;
 use super::store::{self, AgentConfig, StoreError};
-use crate::connections::{self, Connection};
+use crate::connections::Connection;
 use crate::decision_center::DecisionCenter;
 use crate::decisions::{DecisionPrompt, PendingDecision, QueueFull};
 use crate::keeper::{Keeper, VaultTransition};
 use crate::lock_on_sleep::Cause;
+use crate::saved_connections::{CatalogChanged, SavedConnections};
 
 /// Scope for unified Grant + pending-Decision invalidation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,8 +62,6 @@ pub struct AgentCoordinator {
     config: AgentConfig,
     /// Set when `agents.json` exists but cannot be read; saving is refused so it is not clobbered.
     store_error: Option<String>,
-    /// Current Saved connections mirrored from disk and from `Shell` host edits.
-    connections: Vec<Connection>,
     /// Active in-memory per-Host Grants; never persisted to disk or `tern-sync`.
     grants: GrantStore,
     /// Wall-clock deadline for unanswered Agent Decisions (60 s in production).
@@ -102,17 +101,12 @@ impl AgentCoordinator {
         decisions: Entity<DecisionCenter>,
         cx: &mut App,
     ) -> Entity<Self> {
-        let initial_connections = dir
-            .as_deref()
-            .and_then(|d| connections::load(d).ok())
-            .unwrap_or_default();
         let entity = cx.new(move |cx| {
             let mut this = Self {
                 dir,
                 known_hosts: None,
                 config: AgentConfig::default(),
                 store_error: None,
-                connections: initial_connections,
                 grants: GrantStore::default(),
                 decision_timeout: DEFAULT_DECISION_TIMEOUT,
                 decisions,
@@ -129,6 +123,7 @@ impl AgentCoordinator {
                 async {}
             })
             .detach();
+            this.follow_catalog(cx);
             if let Some(dir_path) = this.dir.clone()
                 && let Err(msg) = this.load_and_start(&dir_path, cx)
             {
@@ -413,17 +408,28 @@ impl AgentCoordinator {
         count
     }
 
-    /// Updates the coordinator's Saved connections list and invalidates every edited, renamed,
-    /// deleted, or transitively changed (`ProxyJump`) host — revoking both Grants AND pending
+    /// Hears the app-global catalog, so a Host that changes in any way (the form, a drag, an
+    /// import, Undo or Redo, a sync), with or without a window, is checked here.
+    fn follow_catalog(&self, cx: &mut Context<Self>) {
+        let catalog = SavedConnections::global(cx);
+        cx.subscribe(&catalog, |this, _, changed: &CatalogChanged, cx| {
+            this.on_connections_changed(&changed.before, cx);
+        })
+        .detach();
+    }
+
+    /// Invalidates every edited, renamed, deleted, or transitively changed (`ProxyJump`) host
+    /// since `before`, comparing with the catalog as it is now: revoking both Grants AND pending
     /// Agent Decisions for each affected host.
-    pub fn on_connections_changed(&mut self, next: &[Connection], cx: &mut Context<Self>) {
+    fn on_connections_changed(&mut self, before: &[Connection], cx: &mut Context<Self>) {
+        let next = SavedConnections::global(cx).read(cx).list().to_vec();
         let mut affected: Vec<String> = Vec::new();
-        for old in &self.connections {
-            let old_fp = GrantFingerprint::for_connection(old, &self.connections);
+        for old in before {
+            let old_fp = GrantFingerprint::for_connection(old, before);
             let unchanged = next
                 .iter()
                 .find(|c| c.name == old.name)
-                .is_some_and(|new| GrantFingerprint::for_connection(new, next) == old_fp);
+                .is_some_and(|new| GrantFingerprint::for_connection(new, &next) == old_fp);
             if !unchanged && !affected.contains(&old.name) {
                 affected.push(old.name.clone());
             }
@@ -433,7 +439,6 @@ impl AgentCoordinator {
                 affected.push(grant.host);
             }
         }
-        self.connections = next.to_vec();
         let mut removed_grants = 0;
         let mut cancelled_decisions = 0;
         for host in &affected {
@@ -441,7 +446,7 @@ impl AgentCoordinator {
             removed_grants += count.grants;
             cancelled_decisions += count.decisions;
         }
-        removed_grants += self.grants.prune_stale(&self.connections);
+        removed_grants += self.grants.prune_stale(&next);
         if removed_grants > 0 || cancelled_decisions > 0 {
             tracing::info!(
                 removed_grants,
@@ -454,12 +459,12 @@ impl AgentCoordinator {
 
     // ---- broker-facing seam (replaces the old `AgentHost` trait) ------------------------
 
-    pub(super) fn broker_snapshot(&self) -> BrokerSnapshot {
+    pub(super) fn broker_snapshot(&self, cx: &App) -> BrokerSnapshot {
         BrokerSnapshot {
             dir: self.dir.clone().unwrap_or_default(),
             known_hosts: self.known_hosts.clone(),
             config: self.config.clone(),
-            connections: self.connections.clone(),
+            connections: SavedConnections::global(cx).read(cx).list().to_vec(),
         }
     }
 
@@ -529,7 +534,6 @@ impl AgentCoordinator {
     pub(crate) fn install_for_test(
         dir: PathBuf,
         known_hosts: Option<PathBuf>,
-        connections: Vec<Connection>,
         decisions: Entity<DecisionCenter>,
         attention: Arc<dyn AgentAttention>,
         start_broker: bool,
@@ -545,7 +549,6 @@ impl AgentCoordinator {
                     paused: false,
                 },
                 store_error: None,
-                connections,
                 grants: GrantStore::default(),
                 decision_timeout: DEFAULT_DECISION_TIMEOUT,
                 decisions,
@@ -557,6 +560,7 @@ impl AgentCoordinator {
                 #[cfg(target_os = "macos")]
                 menu: None,
             };
+            this.follow_catalog(cx);
             if start_broker
                 && let Ok(handle) = BrokerHandle::start(sock, cx.entity().downgrade(), cx)
             {

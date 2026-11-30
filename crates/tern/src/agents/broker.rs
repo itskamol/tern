@@ -244,7 +244,7 @@ fn handle_list_hosts(
 ) -> BrokerResult {
     let trimmed = query.map(str::trim).filter(|q| !q.is_empty());
     let Ok(outcome) = coordinator.update(cx, |c, cx| {
-        let snapshot = c.broker_snapshot();
+        let snapshot = c.broker_snapshot(cx);
         if snapshot.config.paused {
             return Err(AgentError::new(
                 AgentErrorCode::AgentsPaused,
@@ -437,7 +437,7 @@ impl RunCommand<'_> {
             return stop(self.cancelled_before_exec(), None);
         }
         let Ok(recheck) = self.coordinator.update(cx, |c, cx| {
-            let fresh = c.broker_snapshot();
+            let fresh = c.broker_snapshot(cx);
             if fresh.config.paused {
                 return Postcheck::Paused;
             }
@@ -490,7 +490,7 @@ impl RunCommand<'_> {
         }
 
         let Ok(precheck) = self.coordinator.update(cx, |c, cx| {
-            let snapshot = c.broker_snapshot();
+            let snapshot = c.broker_snapshot(cx);
             if snapshot.config.paused {
                 return Precheck::Paused;
             }
@@ -602,7 +602,7 @@ impl RunCommand<'_> {
                 }
                 let Ok(paused) = self
                     .coordinator
-                    .update(cx, |c, _| c.broker_snapshot().config.paused)
+                    .update(cx, |c, cx| c.broker_snapshot(cx).config.paused)
                 else {
                     return self.broker_gone();
                 };
@@ -708,7 +708,7 @@ impl RunCommand<'_> {
                 }
                 let Ok(paused) = self
                     .coordinator
-                    .update(cx, |c, _| c.broker_snapshot().config.paused)
+                    .update(cx, |c, cx| c.broker_snapshot(cx).config.paused)
                 else {
                     return (self.broker_gone(), Some(AgentOutcomeKind::Failed));
                 };
