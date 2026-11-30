@@ -84,7 +84,7 @@ zeron, and checking the code. ✓ marks what is done; each open line names how i
 | ✓ F4 | Window at its 900×600 minimum, fullscreen | Not checked since tabs and settings |
 | ✓ F5 | Many hosts (200+) in sidebar and picker | Scroll and speed not measured |
 | ✓ F6 | Crash reported this morning | It was the forced-panic test (same binary UUID d0ce8089); no panic since |
-| F7 | 153 MB start-up memory peak | Unexplained (docs/perf.md) |
+| ✓ F7 | 153 MB start-up memory peak | Explained: it was the wallpaper decode (removed, W1); start-up peak without vault now measures 78–81 MB (docs/perf.md, "2026-10-06 — 0.1.0 release build, wallpaper on" and "2026-11-12 — memory budget check at release") |
 | ✓ F8 | macOS Reduce motion | Follows the system setting via objc2-app-kit (safe), re-read on activation |
 
 ## 6b. Standard (1×) displays

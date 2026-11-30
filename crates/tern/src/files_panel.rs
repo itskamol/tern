@@ -76,10 +76,10 @@ pub struct FilesPanel {
     pub(crate) width: f32,
     pub(crate) transfers: Entity<Transfers>,
     pub(crate) rt: tokio::runtime::Handle,
-    /// Where F2, ⌘⌫, Enter and Escape go once a row has been clicked.
+    /// Where F2, ⌘⌫, arrows, Enter and Escape go once the panel has the keyboard.
     pub(crate) focus: FocusHandle,
-    /// The name being typed while a row is renamed.
-    pub(crate) rename_input: Option<Entity<TextInput>>,
+    /// The name being typed while a row is renamed or a new folder is named.
+    pub(crate) edit_input: Option<Entity<TextInput>>,
     /// The Send to… menu, while it is open.
     pub(crate) send_menu: Option<SendMenu>,
     /// tern's clipboard: rows taken with ⌘C, for ⌘V in another pane's panel.
@@ -110,7 +110,7 @@ impl FilesPanel {
             transfers,
             rt: crate::platform::SshRuntime::handle(cx),
             focus: cx.focus_handle(),
-            rename_input: None,
+            edit_input: None,
             send_menu: None,
             clip: None,
             _transfer_subs: vec![finished, progress],
@@ -438,6 +438,12 @@ impl FilesPanel {
 
     pub fn click_row(&mut self, ix: usize, command: bool, shift: bool, cx: &mut Context<Self>) {
         self.model.click_row(ix, command, shift);
+        cx.notify();
+    }
+
+    /// Up and down keys: move the pick by `delta` visible rows, extending with Shift.
+    pub fn step(&mut self, delta: isize, extend: bool, cx: &mut Context<Self>) {
+        self.model.step(delta, extend);
         cx.notify();
     }
 

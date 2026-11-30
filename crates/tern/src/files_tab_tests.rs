@@ -200,7 +200,7 @@ fn with_dotfiles_hidden_click_arrows_rename_and_delete_act_on_the_visible_rows()
     assert_eq!(picked, vec!["alpha.txt"]);
 
     // Arrow keys step across visible rows only.
-    app.update(|cx| view.update(cx, |v, cx| v.step(0, 1, cx)));
+    app.update(|cx| view.update(cx, |v, cx| v.step(0, 1, false, cx)));
     let picked = app.read(|cx| {
         view.read(cx)
             .picked(0)
@@ -209,7 +209,7 @@ fn with_dotfiles_hidden_click_arrows_rename_and_delete_act_on_the_visible_rows()
             .collect::<Vec<_>>()
     });
     assert_eq!(picked, vec!["beta.txt"]);
-    app.update(|cx| view.update(cx, |v, cx| v.step(0, -1, cx)));
+    app.update(|cx| view.update(cx, |v, cx| v.step(0, -1, false, cx)));
 
     // Rename acts on the visible picked row (alpha.txt -> renamed.txt).
     app.update(|cx| {
