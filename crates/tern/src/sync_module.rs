@@ -4,9 +4,9 @@
 //! One entity in an app global, beside the Activity log and the catalog, so a sync runs the same
 //! with Settings closed. It reports through the Activity log, reloads what a sync changed that
 //! the app owns (shortcuts, Saved connections) and tells subscribers, so an open window can
-//! re-read what it owns (settings, snippets). The window tells the module what it
-//! needs from the settings it owns ([`SyncModule::configure`]) and starts the automatic sync
-//! ([`SyncModule::start_auto`]).
+//! re-read what it owns (settings, snippets). The window tells the module what it needs from
+//! the settings it owns ([`SyncModule::configure`]); the module keeps the values it was last
+//! told, so automatic sync keeps its schedule when the window closes.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -87,7 +87,6 @@ pub(crate) struct SyncModule {
     dir: Option<PathBuf>,
     remote: RemoteFor,
     config: Config,
-    started: bool,
     watcher: watch::Watcher,
     timing: Timing,
     busy: bool,
@@ -111,7 +110,6 @@ impl SyncModule {
             dir,
             remote,
             config: Config::default(),
-            started: false,
             watcher: watch::Watcher::default(),
             timing: Timing::default(),
             busy: false,
@@ -144,7 +142,8 @@ impl SyncModule {
     }
 
     /// Tells the module the sync settings: automatic sync on or off, and the git remote (none:
-    /// a gist). Called when the window opens and after anything that can change them.
+    /// a gist). Called when the window opens and after anything that can change them. The module
+    /// keeps them until told again, so a closed window leaves the schedule as it was.
     pub(crate) fn configure(
         &mut self,
         auto: bool,
@@ -152,18 +151,6 @@ impl SyncModule {
         cx: &mut Context<Self>,
     ) {
         self.config = Config { auto, remote_url };
-        self.watch(cx);
-    }
-
-    /// Starts automatic sync: the watcher runs while it is on and has somewhere to sync to.
-    pub(crate) fn start_auto(&mut self, cx: &mut Context<Self>) {
-        self.started = true;
-        self.watch(cx);
-    }
-
-    /// Stops automatic sync: no timer runs and no file is read.
-    pub(crate) fn stop_auto(&mut self, cx: &mut Context<Self>) {
-        self.started = false;
         self.watch(cx);
     }
 
@@ -210,12 +197,11 @@ impl SyncModule {
     /// change the answer (the settings, a finished sync).
     fn watch(&mut self, cx: &mut Context<Self>) {
         let dir = self.dir.clone();
-        let wanted = self.started
-            && watch::wanted(self.config.auto, self.config.remote_url.is_some(), || {
-                dir.as_deref()
-                    .and_then(snapshot)
-                    .is_some_and(|snap| snap.last.is_some())
-            });
+        let wanted = watch::wanted(self.config.auto, self.config.remote_url.is_some(), || {
+            dir.as_deref()
+                .and_then(snapshot)
+                .is_some_and(|snap| snap.last.is_some())
+        });
         self.watcher.set(
             wanted,
             move || dir.as_deref().and_then(snapshot),

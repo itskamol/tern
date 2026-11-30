@@ -11,6 +11,10 @@ use gpui::TestApp;
 use tern_sync::RemoteBundle;
 
 use super::*;
+use crate::agents::attention::{AgentAttention, AttentionCue};
+use crate::agents::coordinator::AgentCoordinator;
+use crate::agents::grants::GrantFingerprint;
+use crate::decision_center::DecisionCenter;
 use crate::keymap::{Keymap, ShortcutId};
 use crate::messages::Kind;
 
@@ -59,6 +63,17 @@ impl Remote for Hub {
         });
         Ok(())
     }
+}
+
+/// An Agent coordinator that never needs to get anyone's attention.
+#[derive(Debug)]
+struct Quiet;
+
+impl AgentAttention for Quiet {
+    fn is_app_active(&self) -> bool {
+        true
+    }
+    fn alert_background(&self, _: &AttentionCue) {}
 }
 
 const PASS: &str = "pw";
@@ -126,6 +141,44 @@ impl Mac {
     /// The timer found something due, with nobody to type a passphrase.
     fn background(&mut self) {
         self.with(|m, cx| m.begin(Who::Background, None, Resolutions::new(), cx));
+    }
+
+    /// Time passes: the watcher looks at the files once for each poll.
+    fn polls(&mut self, n: u32) {
+        for _ in 0..n {
+            self.app.advance_clock(watch::POLL);
+            self.app.run_until_parked();
+        }
+    }
+
+    /// Whether the timer that looks at the synced files is running.
+    fn timer(&self) -> bool {
+        self.app.read(|cx| self.module.read(cx).watcher.running())
+    }
+
+    /// An Agent coordinator with a Grant on each Host of the catalog, as an Agent would hold.
+    fn grant_every_host(&mut self) -> Entity<AgentCoordinator> {
+        let dir = self.dir.path().to_path_buf();
+        self.app.update(|cx| {
+            SavedConnections::global(cx).update(cx, |saved, cx| saved.reload(cx));
+            let decisions = DecisionCenter::install(cx);
+            let coordinator = AgentCoordinator::install_for_test(
+                dir,
+                None,
+                decisions,
+                Arc::new(Quiet),
+                false,
+                cx,
+            );
+            let saved = SavedConnections::global(cx).read(cx).list().to_vec();
+            coordinator.update(cx, |c, cx| {
+                for conn in &saved {
+                    let fingerprint = GrantFingerprint::for_connection(conn, &saved);
+                    c.record_grant(&conn.name, fingerprint, cx);
+                }
+            });
+            coordinator
+        })
     }
 
     fn status(&self) -> Option<String> {
@@ -488,4 +541,51 @@ fn a_sync_that_is_running_is_not_started_twice() {
         m.sync_now(PASS, cx);
     });
     assert_eq!(a.log(), [(Kind::Activity, "Uploaded to the remote".into())]);
+}
+
+#[test]
+fn automatic_sync_keeps_its_schedule_with_no_window() {
+    let hub = Hub::default();
+    let (mut a, b) = two_in_step(&hub);
+    a.write("hosts.json", HOSTS);
+    a.sync_now();
+    let coordinator = a.grant_every_host();
+    // Another Mac changes the Host and the snippets meanwhile.
+    assert_eq!(Mac::other_mac(&hub, b.path()), Ok(Outcome::Pulled));
+    let moved = HOSTS.replace("\"port\":22", "\"port\":2222");
+    std::fs::write(b.path().join("hosts.json"), moved).unwrap();
+    std::fs::write(b.path().join("snippets.json"), r#"["top"]"#).unwrap();
+    assert_eq!(Mac::other_mac(&hub, b.path()), Ok(Outcome::Pushed));
+    let granted = |a: &Mac| {
+        a.app
+            .read(|cx| coordinator.read(cx).snapshot().grants.len())
+    };
+    assert_eq!(granted(&a), 1);
+
+    assert!(!a.timer(), "nobody has turned automatic sync on");
+
+    // Nobody opened a window: the module was told the settings, and that is all.
+    a.with(|m, cx| m.configure(true, Some("git@example.test:tern.git".into()), cx));
+    assert!(a.timer());
+    a.polls(1);
+    assert_eq!(
+        a.status().as_deref(),
+        Some("Downloaded the remote's changes"),
+        "the sync ran when it was due"
+    );
+    assert_eq!(a.read("snippets.json"), r#"["top"]"#);
+    assert_eq!(granted(&a), 0, "the Host that changed lost its Grant");
+    assert_eq!(
+        text(&a.log(), Kind::Activity).last(),
+        Some(&"Downloaded from the remote"),
+        "the Activity list holds it for the window that opens later"
+    );
+
+    // Automatic sync off: the timer is gone, and so is every read.
+    a.with(|m, cx| m.configure(false, Some("git@example.test:tern.git".into()), cx));
+    assert!(!a.timer(), "no timer, so no file is read");
+    std::fs::write(b.path().join("snippets.json"), r#"["pwd"]"#).unwrap();
+    assert_eq!(Mac::other_mac(&hub, b.path()), Ok(Outcome::Pushed));
+    a.polls(200);
+    assert_eq!(a.read("snippets.json"), r#"["top"]"#);
 }

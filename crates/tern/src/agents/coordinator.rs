@@ -485,7 +485,7 @@ impl AgentCoordinator {
         valid
     }
 
-    pub(super) fn record_grant(
+    pub(crate) fn record_grant(
         &mut self,
         host: &str,
         fingerprint: GrantFingerprint,
