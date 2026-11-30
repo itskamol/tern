@@ -27,9 +27,9 @@ impl Shell {
         if self.panels.files.take().is_some() {
             return cx.notify();
         }
-        let (transfers, shell, theme) = (self.transfers.clone(), cx.weak_entity(), self.theme);
+        let (transfers, theme) = (self.transfers.clone(), self.theme);
         let width = self.files_panel_width();
-        self.panels.files = Some(cx.new(|cx| FilesPanel::new(transfers, shell, theme, width, cx)));
+        self.panels.files = Some(cx.new(|cx| FilesPanel::new(transfers, theme, width, cx)));
         self.sync_files_panel(cx);
         cx.notify();
     }

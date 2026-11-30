@@ -133,10 +133,8 @@ impl FilesView {
                     // After the refresh, which clears the notice line as listing starts.
                     if let Some(text) = failure {
                         this.panels[side].model.set_notice(text.clone());
-                        let shell = this.shell.clone();
-                        gpui::App::defer(cx, move |cx| {
-                            let _ = shell.update(cx, |s, cx| s.alert_failed(text, cx));
-                        });
+                        crate::activity_log::ActivityLog::global(cx)
+                            .update(cx, |log, cx| log.alert_failed(text, cx));
                     }
                 });
             })
@@ -157,6 +155,7 @@ mod tests {
     use super::*;
     use crate::files_tab::State;
     use crate::files_tab_tests::Tab;
+    use crate::messages::Kind;
 
     #[test]
     fn a_failed_change_stays_in_the_notice_line_after_the_folder_is_listed_again() {
@@ -180,6 +179,11 @@ mod tests {
         assert!(
             notice.is_some_and(|n| n.starts_with("Could not make the folder: ")),
             "the failure is shown"
+        );
+        let raised = tab.raised();
+        assert!(
+            matches!(raised.as_slice(), [(Kind::Alert, text, true)] if text.starts_with("Could not make the folder: ")),
+            "and kept as an Alert in the Activity list: {raised:?}"
         );
     }
 

@@ -21,6 +21,7 @@ impl Tab {
         let mut app = TestApp::new();
         let view = app.update(|cx| {
             SshRuntime::install(cx).unwrap();
+            crate::activity_log::ActivityLog::install(cx);
             let rt = SshRuntime::handle(cx);
             let transfers = cx.new(|cx| Transfers::new(rt, cx));
             cx.new(|cx| {
@@ -43,6 +44,17 @@ impl Tab {
 
     pub fn read<T>(&mut self, f: impl FnOnce(&FilesView) -> T) -> T {
         self.app.read(|cx| f(self.view.read(cx)))
+    }
+
+    /// What the tab raised, as the Activity list keeps it: kind, text, failed.
+    pub fn raised(&mut self) -> Vec<(crate::messages::Kind, String, bool)> {
+        self.app.read(|cx| {
+            crate::activity_log::ActivityLog::global(cx)
+                .read(cx)
+                .entries()
+                .map(|e| (e.kind, e.text.clone(), e.failed))
+                .collect()
+        })
     }
 
     pub fn settle(&mut self, ready: impl Fn(&FilesView) -> bool) {

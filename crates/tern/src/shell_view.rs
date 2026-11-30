@@ -174,7 +174,7 @@ impl Render for Shell {
         let snippet_picker = self.render_snippet_picker(window, cx);
         let snippet_form = self.render_snippet_form(window, cx);
         let panel_bg = self.panel_background();
-        let (line_activity, bar_activity) = self.activity_slots();
+        let (line_activity, bar_activity) = self.activity_slots(cx);
         let status_line = self.render_status_line(panel_bg, line_activity, cx);
         let theme_picker = self.render_theme_picker(window, cx);
         let toast = self.render_top_right(window, cx);
