@@ -12,10 +12,28 @@ use tern_ssh::{ConnectSpec, Prompt, SessionEvent, connect_files};
 /// Stops with the test: the child is killed when this drops.
 struct Server(#[allow(dead_code)] tokio::process::Child);
 
-async fn demo_server(root: &std::path::Path, port: u16) -> Server {
+/// Where cargo put the `password_server` example. With no `build-dir` set it is beside the test
+/// binaries. With one (this workspace's `.cargo/config.toml`), the test binary runs from the build
+/// directory while the example is in the target directory.
+fn password_server() -> std::path::PathBuf {
     let exe = std::env::current_exe().unwrap();
-    let examples = exe.parent().unwrap().parent().unwrap().join("examples");
-    let child = tokio::process::Command::new(examples.join("password_server"))
+    let profile = exe.parent().unwrap().parent().unwrap();
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
+        || std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
+        std::path::PathBuf::from,
+    );
+    [
+        profile.to_path_buf(),
+        target.join(profile.file_name().unwrap()),
+    ]
+    .into_iter()
+    .map(|dir| dir.join("examples").join("password_server"))
+    .find(|path| path.exists())
+    .expect("the password_server example is built for the tests")
+}
+
+async fn demo_server(root: &std::path::Path, port: u16) -> Server {
+    let child = tokio::process::Command::new(password_server())
         .args(["--demo", "--sftp"])
         .arg(root)
         .arg(port.to_string())
@@ -23,7 +41,7 @@ async fn demo_server(root: &std::path::Path, port: u16) -> Server {
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .expect("the password_server example is built for the tests");
+        .expect("the password_server example starts");
     let server = Server(child);
     let until = Instant::now() + Duration::from_secs(10);
     while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
