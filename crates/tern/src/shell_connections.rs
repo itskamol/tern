@@ -6,9 +6,10 @@ use gpui::{
 use tern_ssh::SecretString;
 use tern_vault::{Key, Vault};
 
+use super::vault_ui::VaultUnlockFields;
 use super::{Alert, Shell};
 use crate::connections::{self, Connection, DEFAULT_KEEP_ALIVE, Draft};
-use crate::keeper::{Keeper, Tried, Typed};
+use crate::keeper::{Answer, Keeper, Typed};
 use crate::session::Session;
 use crate::text_input::TextInput;
 
@@ -48,11 +49,19 @@ pub(super) struct ConnectionForm {
     /// One input per port forward, as `-L`/`-R`/`-D` text; blank rows are ignored on save.
     forwards: Vec<Entity<TextInput>>,
     password: Entity<TextInput>,
-    vault_pass: Entity<TextInput>,
+    /// The vault's PIN and passphrase fields; with no vault yet, the passphrase starts one.
+    unlock: VaultUnlockFields,
     vault_repeat: Entity<TextInput>,
     error: Option<String>,
     busy: bool,
     _repaint: Vec<Subscription>,
+}
+
+/// What the form hands to the vault so the typed password can be stored.
+enum VaultInput {
+    Nothing,
+    Unlock(Typed),
+    Create(SecretString),
 }
 
 /// What the vault needs before a typed password can be stored.
@@ -83,7 +92,8 @@ impl ConnectionForm {
             &self.password_command,
             &self.sudo_password_command,
             &self.password,
-            &self.vault_pass,
+            &self.unlock.pin,
+            &self.unlock.passphrase,
             &self.vault_repeat,
         ];
         all.extend(&self.forwards);
@@ -109,6 +119,7 @@ impl Shell {
         }
         let t = self.theme;
         let colors = t.input_colors();
+        let unlock = VaultUnlockFields::new(colors, cx);
         let mut field = |placeholder: &str, masked: bool, value: String| {
             cx.new(|cx| {
                 let mut input = TextInput::new(placeholder.to_owned(), masked, colors, cx);
@@ -182,7 +193,7 @@ impl Shell {
                 .map(|f| field(FORWARD_HINT, false, f.clone()))
                 .collect(),
             password: field(password_hint, true, String::new()),
-            vault_pass: field("Vault passphrase", true, String::new()),
+            unlock,
             vault_repeat: field("Repeat vault passphrase", true, String::new()),
             error: None,
             busy: false,
@@ -258,11 +269,10 @@ impl Shell {
                 &form.sudo_password_command,
             ]);
         }
-        if step != VaultStep::None {
-            fields.push(&form.vault_pass);
-        }
-        if step == VaultStep::Create {
-            fields.push(&form.vault_repeat);
+        match step {
+            VaultStep::None => {}
+            VaultStep::Unlock => fields.push(form.unlock.selected(cx).1),
+            VaultStep::Create => fields.extend([&form.unlock.passphrase, &form.vault_repeat]),
         }
         fields.into_iter().map(|f| f.focus_handle(cx)).collect()
     }
@@ -343,28 +353,42 @@ impl Shell {
             }
         };
         let password = read(&form.password, cx);
-        let vault_pass = read(&form.vault_pass, cx);
-        if step != VaultStep::None && vault_pass.is_empty() {
-            form.error = Some("Enter the vault passphrase to save the password.".into());
-            return cx.notify();
-        }
-        if step == VaultStep::Create && vault_pass != read(&form.vault_repeat, cx) {
-            form.error = Some("The vault passphrases differ.".into());
-            return cx.notify();
-        }
+        let vault = match step {
+            VaultStep::None => VaultInput::Nothing,
+            VaultStep::Unlock => match form.unlock.read(cx) {
+                Ok((typed, _)) => VaultInput::Unlock(typed),
+                Err(message) => {
+                    form.error = Some(message.into());
+                    return cx.notify();
+                }
+            },
+            VaultStep::Create => {
+                let passphrase = read(&form.unlock.passphrase, cx);
+                if passphrase.is_empty() {
+                    form.error = Some("Enter the vault passphrase to save the password.".into());
+                    return cx.notify();
+                }
+                if passphrase != read(&form.vault_repeat, cx) {
+                    form.error = Some("The vault passphrases differ.".into());
+                    return cx.notify();
+                }
+                VaultInput::Create(SecretString::from(passphrase))
+            }
+        };
         let key = Key::Password {
             user: connection.user.clone(),
             host: connection.host.clone(),
             port: connection.port,
         };
-        match Self::update_saved(cx, |saved| {
-            saved.save(editing, connection, crate::saved_connections::Origin::Local)
+        match Self::update_saved(cx, |saved, cx| {
+            saved.save(
+                editing,
+                connection,
+                crate::saved_connections::Origin::Local,
+                cx,
+            )
         }) {
-            Ok(change) => {
-                if change.hosts_changed {
-                    self.after_hosts_changed(cx);
-                }
-            }
+            Ok(_) => {}
             Err(e) => {
                 if let Some(form) = self.form.as_mut() {
                     form.error = Some(e.to_string());
@@ -386,12 +410,7 @@ impl Shell {
                 .position(|c| c.name == read(&form.name, cx).trim());
         }
         cx.notify();
-        self.save_password(
-            key,
-            SecretString::from(password),
-            SecretString::from(vault_pass),
-            cx,
-        );
+        self.save_password(key, SecretString::from(password), vault, cx);
     }
 
     /// Unlocks or creates the vault as needed, stores the password and saves, the scrypt work
@@ -401,37 +420,37 @@ impl Shell {
         &mut self,
         key: Key,
         password: SecretString,
-        vault_pass: SecretString,
+        vault: VaultInput,
         cx: &mut Context<Self>,
     ) {
-        // A locked vault opens with the passphrase typed in the form; with no vault yet, that
-        // passphrase starts one.
-        let unlocking = if Keeper::locked(cx) {
-            Some(Keeper::try_unlock(Typed::Passphrase(vault_pass), cx))
-        } else {
-            if !Keeper::exists(cx) {
-                Keeper::adopt(Vault::new(vault_pass), cx);
+        let unlocking = match vault {
+            VaultInput::Unlock(typed) if Keeper::locked(cx) => {
+                Some(Keeper::attempt(Some(typed), cx))
             }
-            None
+            VaultInput::Create(passphrase) if !Keeper::exists(cx) => {
+                Keeper::adopt(Vault::new(passphrase), cx);
+                None
+            }
+            _ => None,
         };
         cx.spawn(async move |this, cx| {
-            let opened = match unlocking {
-                Some(task) => match task.await {
-                    Tried::Opened => Ok(()),
-                    Tried::Again { message, .. } | Tried::Failed(message) => Err(message),
-                },
-                None => Ok(()),
+            let answer = match unlocking {
+                Some(task) => task.await,
+                None => Answer::Opened,
             };
-            let result = match opened {
-                Ok(()) => match this.update(cx, |_, cx| Keeper::store(key, password, cx)) {
+            let result = if answer == Answer::Opened {
+                match this.update(cx, |_, cx| Keeper::store(key, password, cx)) {
                     Ok(Some(task)) => task.await,
                     Ok(None) => Err("Vault: it was locked before the password was saved.".into()),
                     Err(_) => return,
-                },
-                Err(message) => Err(format!(
-                    "{message} The connection is saved; the password is not."
-                )),
+                }
+            } else {
+                let why = answer.message().unwrap_or_default();
+                Err(format!(
+                    "{why} The connection is saved; the password is not."
+                ))
             };
+            let next = answer.ask();
             let _ = this.update_in(cx, |shell, window, cx| match result {
                 Ok(()) => {
                     shell.activity("Password saved in the vault", cx);
@@ -441,6 +460,7 @@ impl Shell {
                     if let Some(form) = shell.form.as_mut() {
                         form.busy = false;
                         form.error = Some(message);
+                        form.unlock.follow(next);
                     }
                     cx.notify();
                 }
@@ -456,11 +476,8 @@ impl Shell {
             return cx.notify();
         }
         self.confirm_delete = None;
-        match Self::update_saved(cx, |saved| saved.remove(ix)) {
-            Ok(Some((name, change))) => {
-                if change.hosts_changed {
-                    self.after_hosts_changed(cx);
-                }
+        match Self::update_saved(cx, |saved, cx| saved.remove(ix, cx)) {
+            Ok(Some((name, _))) => {
                 // The same step as ⌘Z, so the Alert and Edit → Undo never disagree.
                 self.alert(
                     Alert::new(format!("Removed {name}"))
@@ -483,13 +500,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let alias = session.read(cx).alias().to_owned();
-        match Self::update_saved(cx, |saved| saved.set_clipboard_always(&alias)) {
-            Ok(Some(change)) => {
-                if change.hosts_changed {
-                    self.after_hosts_changed(cx);
-                }
-            }
-            Ok(None) => {}
+        match Self::update_saved(cx, |saved, cx| saved.set_clipboard_always(&alias, cx)) {
+            Ok(_) => {}
             Err(e) => self.alert_failed(format!("Could not save {alias}: {e}"), cx),
         }
         let others: Vec<Entity<Session>> = self

@@ -31,6 +31,7 @@ mod files_pick;
 mod files_tab;
 mod files_tab_copy;
 mod files_tab_edit;
+mod files_tab_login;
 mod files_tab_model;
 mod files_tab_parts;
 #[cfg(test)]
@@ -45,6 +46,7 @@ mod keeper;
 mod keeper_gate;
 mod keeper_recover;
 mod keeper_store;
+mod keeper_unlock;
 mod keymap;
 mod lifecycle;
 mod lock_on_sleep;

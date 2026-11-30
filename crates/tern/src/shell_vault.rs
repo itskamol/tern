@@ -6,13 +6,13 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gpui::{App, AppContext, ClipboardItem, Context, Entity, Subscription};
+use gpui::{App, AppContext, ClipboardItem, Context, Entity, Subscription, Task};
 use tern_ssh::{HostEntry, SecretString};
 use tern_vault::keys::{self, KeyInfo};
 use tern_vault::{ExposeSecret, Key, Vault, VaultError};
 
 use super::{Alert, Shell};
-use crate::keeper::{self, Ask, Keeper, Tried, Typed};
+use crate::keeper::{self, Answer, Ask, Keeper, Tried, Typed, nothing_typed};
 use crate::lock_on_sleep::{self, Cause};
 use crate::text_input::{InputColors, TextInput};
 
@@ -66,8 +66,7 @@ impl VaultUnlockFields {
         let (ask, input) = self.selected(cx);
         let text = input.read(cx).text();
         let typed = match ask {
-            Ask::Pin if text.is_empty() => return Err("Enter the vault PIN."),
-            Ask::Passphrase if text.is_empty() => return Err("Enter the vault passphrase."),
+            _ if text.is_empty() => return Err(nothing_typed(ask)),
             Ask::Pin => Typed::Pin(text.to_owned()),
             Ask::Passphrase => Typed::Passphrase(secret(text)),
         };
@@ -78,14 +77,17 @@ impl VaultUnlockFields {
         self.use_passphrase = !self.use_passphrase;
     }
 
-    pub(super) fn follow(&mut self, result: &Tried) {
-        self.use_passphrase |= matches!(
-            result,
-            Tried::Again {
-                ask: Ask::Passphrase,
-                ..
-            }
-        );
+    /// Moves to the passphrase field when an attempt asks for the passphrase next.
+    pub(super) fn follow(&mut self, next: Option<Ask>) {
+        self.use_passphrase |= next == Some(Ask::Passphrase);
+    }
+
+    /// [`Self::follow`] for the Agent unlock card, which still reads a [`Tried`].
+    pub(super) fn follow_tried(&mut self, result: &Tried) {
+        self.follow(match result {
+            Tried::Again { ask, .. } => Some(*ask),
+            Tried::Opened | Tried::Failed(_) => None,
+        });
     }
 }
 
@@ -189,10 +191,12 @@ impl Shell {
     /// The first need for the vault outside a session (the connection form, the Vault page): the
     /// Keychain's one try this run. The fields show as before when it cannot open the vault.
     pub(super) fn unlock_from_keychain(&mut self, cx: &mut Context<Self>) {
-        let this = cx.weak_entity();
-        let _ = Keeper::need_vault(cx, (), move |_, (), cx| {
+        let first = Keeper::attempt(None, cx);
+        cx.spawn(async move |this, cx| {
+            first.await;
             let _ = this.update(cx, |_, cx| cx.notify());
-        });
+        })
+        .detach();
     }
 
     fn vault_message(&mut self, ok: bool, text: impl Into<String>, cx: &mut Context<Self>) {
@@ -225,22 +229,19 @@ impl Shell {
         };
         ui.busy = true;
         ui.message = None;
-        let work = Keeper::try_unlock(typed, cx);
+        let work = Keeper::attempt(Some(typed), cx);
         cx.spawn(async move |this, cx| {
-            let tried = work.await;
+            let answer = work.await;
             let _ = this.update(cx, |s, cx| {
                 if let Some(ui) = s.vault_ui.as_mut() {
                     ui.busy = false;
-                    ui.unlock.follow(&tried);
+                    ui.unlock.follow(answer.ask());
                 }
-                match tried {
-                    Tried::Opened => {
-                        s.clear_inputs(&[&input], cx);
-                        s.vault_unlock_succeeded(cx);
-                    }
-                    Tried::Again { message, .. } | Tried::Failed(message) => {
-                        s.vault_message(false, message, cx);
-                    }
+                if answer == Answer::Opened {
+                    s.clear_inputs(&[&input], cx);
+                    s.vault_unlock_succeeded(cx);
+                } else if let Some(message) = answer.message() {
+                    s.vault_message(false, message, cx);
                 }
                 cx.notify();
             });
@@ -335,7 +336,6 @@ impl Shell {
                 }
                 match result {
                     Ok(()) => {
-                        Keeper::pin_stored(cx);
                         if let Some(ui) = s.vault_ui.as_mut() {
                             ui.unlock.use_passphrase = false;
                             let (a, b) = (ui.pin_new.clone(), ui.pin_repeat.clone());
@@ -407,11 +407,8 @@ impl Shell {
 
     // ---- entries ------------------------------------------------------------------------
 
-    /// Writes the open vault; a failure is shown, since the change would be lost at quit.
-    fn persist_vault(&mut self, cx: &mut Context<Self>) {
-        let Some(task) = Keeper::persist(cx) else {
-            return;
-        };
+    /// Shows a failed write of the vault, since the change would be lost at quit.
+    fn alert_unsaved(task: Task<Result<(), String>>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             if let Err(e) = task.await {
                 let _ = this.update(cx, |s, cx| {
@@ -426,8 +423,9 @@ impl Shell {
         let Some(value) = Keeper::lookup(key, cx) else {
             return;
         };
-        Keeper::edit(cx, |v| v.remove(key));
-        self.persist_vault(cx);
+        if let Some(task) = Keeper::change(cx, |v| v.remove(key)) {
+            Self::alert_unsaved(task, cx);
+        }
         let (title, _) = describe_entry(key, Self::saved(cx).hosts());
         let undo_key = key.clone();
         self.alert(
@@ -441,13 +439,13 @@ impl Shell {
     }
 
     fn restore_secret(&mut self, key: Key, value: SecretString, cx: &mut Context<Self>) {
-        if Keeper::edit(cx, |v| v.set(key, value)).is_none() {
+        let Some(task) = Keeper::change(cx, |v| v.set(key, value)) else {
             return self.alert_failed(
                 "The vault is locked: unlock it, then save the entry again",
                 cx,
             );
-        }
-        self.persist_vault(cx);
+        };
+        Self::alert_unsaved(task, cx);
         cx.notify();
     }
 
@@ -478,10 +476,10 @@ impl Shell {
                 cx,
             );
         }
-        if Keeper::edit(cx, |v| v.set(key, private)).is_none() {
+        let Some(task) = Keeper::change(cx, |v| v.set(key, private)) else {
             return self.vault_message(false, "Unlock the vault first.", cx);
-        }
-        self.persist_vault(cx);
+        };
+        Self::alert_unsaved(task, cx);
         if let Some(ui) = self.vault_ui.as_mut() {
             ui.shown_key = Some((name.to_owned(), info));
             ui.message = None;
@@ -594,7 +592,7 @@ impl Shell {
         if let Some(problem) = passphrase_problem(&current, &new, &confirm) {
             return self.vault_message(false, problem, cx);
         }
-        let Some(task) = Keeper::rekey(secret(&current), secret(&new), cx) else {
+        let Some(task) = Keeper::change_passphrase(secret(&current), secret(&new), cx) else {
             return self.vault_message(false, "There is no vault yet.", cx);
         };
         if let Some(ui) = self.vault_ui.as_mut() {
@@ -609,20 +607,23 @@ impl Shell {
                     ui.busy = false;
                 }
                 match result {
-                    Ok(vault) => {
-                        let had_pin = Keeper::pin_set(cx);
-                        Keeper::passphrase_changed(cx);
-                        Keeper::put(vault, cx);
+                    Ok(done) => {
                         if let Some(ui) = &s.vault_ui {
                             let all = [ui.current.clone(), ui.new.clone(), ui.confirm.clone()];
                             s.clear_inputs(&[&all[0], &all[1], &all[2]], cx);
                         }
-                        let text = if had_pin {
+                        let text = if done.pin_removed {
                             "Vault passphrase changed. The PIN was removed: set it again"
                         } else {
                             "Vault passphrase changed"
                         };
                         s.activity(text, cx);
+                        for stale in done.stale {
+                            s.alert_failed(
+                                format!("The vault passphrase changed, but {stale}"),
+                                cx,
+                            );
+                        }
                     }
                     Err(VaultError::WrongPassphrase) => {
                         s.vault_message(false, "The current passphrase is wrong.", cx)

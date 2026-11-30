@@ -179,6 +179,30 @@ fn the_chosen_sort_applies_to_every_new_listing() {
 }
 
 #[test]
+fn a_panel_shows_dotfiles_until_toggled_and_keeps_the_choice_across_listings() {
+    let mut m = listing("/a", &["/a/.env", "/a/alpha.txt"]);
+    assert!(m.show_hidden());
+    assert_eq!(shown(&m), vec!["/a/.env", "/a/alpha.txt"]);
+
+    m.click_row(0, false, false);
+    m.toggle_hidden();
+    assert!(!m.show_hidden());
+    assert_eq!(shown(&m), vec!["/a/alpha.txt"]);
+    assert!(
+        m.picked().is_empty(),
+        "a hidden dotfile is no longer picked"
+    );
+
+    let (t, path) = list_ticket(m.open("/b".into()));
+    m.listed(answer(&t, &path, Ok(rows(&["/b/.secret", "/b/beta.txt"]))));
+    assert_eq!(shown(&m), vec!["/b/beta.txt"]);
+
+    m.toggle_hidden();
+    assert!(m.show_hidden());
+    assert_eq!(shown(&m), vec!["/b/.secret", "/b/beta.txt"]);
+}
+
+#[test]
 fn a_host_that_went_away_while_connecting_shows_as_dropped_with_what_it_said() {
     let mut m = PanelModel::new(Target::Host("web".into()));
     m.start();

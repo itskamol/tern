@@ -87,6 +87,12 @@ _Avoid_: shell history (that is the server's own `~/.bash_history`), log
 Typing a saved password into the remote's prompt, once, when the person presses the key for it.
 _Avoid_: autofill, auto-type
 
+## Vault
+
+**Unlock attempt**:
+Opening the locked vault with what the person typed, or with nothing typed yet. It answers with what to do next: the vault is open, ask for the PIN (with the tries left), ask for the passphrase (and why), or the vault cannot be opened. Every place that opens the vault asks it, so the order of questions and the words are the same everywhere.
+_Avoid_: unlock flow, vault prompt
+
 ## Agents
 
 **Agent**:

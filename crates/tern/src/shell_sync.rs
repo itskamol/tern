@@ -409,7 +409,7 @@ impl Shell {
     }
 
     /// After a pull: settings, shortcuts, saved connections, and snippets are re-read and
-    /// applied, and open Files tabs + `AgentCoordinator` get the refreshed host list.
+    /// applied; the catalog tells its subscribers if the hosts changed.
     pub(super) fn reload_synced(&mut self, cx: &mut Context<Self>) {
         let Some(dir) = self.config_dir.clone() else {
             return;
@@ -418,9 +418,8 @@ impl Shell {
         self.reapply(old.reapply(&self.settings), cx);
         cx.set_global(crate::keymap::Keymap::load(&dir));
         crate::keymap::apply(cx);
-        let _ = Self::update_saved(cx, |saved| saved.reload());
+        let _ = Self::update_saved(cx, |saved, cx| saved.reload(cx));
         self.snippets.reload(&dir);
-        self.after_hosts_changed(cx);
     }
 
     pub(super) fn sync_page(&self, cx: &mut Context<Self>) -> gpui::Div {

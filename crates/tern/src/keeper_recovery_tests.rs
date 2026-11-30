@@ -12,6 +12,7 @@ use tern_ssh::SecretString;
 use super::tests::{login, vault_with};
 use super::*;
 use crate::keeper_store::MemoryStore;
+use crate::keeper_unlock::Why;
 use crate::vault_pin::WIPED;
 
 /// A keeper over a saved vault (passphrase `p`, one login) and `store`, locked.
@@ -41,6 +42,19 @@ fn need(app: &mut gpui::TestApp) -> Opening {
     }
 }
 
+/// One unlock attempt to its end: `typed` is what the person typed, or nothing yet.
+fn attempt(app: &mut gpui::TestApp, typed: Option<Typed>) -> Answer {
+    let said = Rc::new(RefCell::new(None));
+    let slot = Rc::clone(&said);
+    app.update(|cx| {
+        let task = Keeper::attempt(typed, cx);
+        cx.spawn(async move |_| *slot.borrow_mut() = Some(task.await))
+            .detach();
+    });
+    app.run_until_parked();
+    said.borrow_mut().take().unwrap()
+}
+
 fn typed(app: &mut gpui::TestApp, typed: Typed) -> Tried {
     let said = Rc::new(RefCell::new(None));
     let slot = Rc::clone(&said);
@@ -66,11 +80,7 @@ fn with_pin_set(app: &mut gpui::TestApp) {
     app.update(|cx| {
         Keeper::put(vault_with("saved"), cx);
         let task = Keeper::set_pin("1234".into(), cx).unwrap();
-        cx.spawn(async move |cx| {
-            task.await.unwrap();
-            cx.update(Keeper::pin_stored);
-        })
-        .detach();
+        cx.spawn(async move |_| task.await.unwrap()).detach();
     });
     app.run_until_parked();
     app.update(Keeper::lock);
@@ -209,6 +219,150 @@ fn nothing_but_a_need_or_a_persons_unlock_reads_the_keychain() {
     app.run_until_parked();
     assert_eq!(store.reads(), 1);
     assert!(has_saved(&mut app));
+}
+
+fn ask_pin(left: u32, wrong: bool) -> Answer {
+    Answer::AskPin { left, wrong }
+}
+
+fn ask_passphrase(why: Option<Why>) -> Answer {
+    Answer::AskPassphrase { why }
+}
+
+#[test]
+fn the_attempt_opens_with_what_is_stored_or_what_is_typed() {
+    let store = Arc::new(MemoryStore::holding("p"));
+    let (mut app, _dir) = locked(true, &store);
+    assert_eq!(attempt(&mut app, None), Answer::Opened);
+    assert!(has_saved(&mut app));
+    // Open already: nothing is asked and the Keychain is not read again.
+    assert_eq!(attempt(&mut app, None), Answer::Opened);
+    assert_eq!(store.reads(), 1);
+
+    let store = Arc::new(MemoryStore::default());
+    let (mut app, _dir) = locked(false, &store);
+    assert_eq!(attempt(&mut app, Some(passphrase("p"))), Answer::Opened);
+    assert!(has_saved(&mut app));
+    let (mut app, _dir) = locked(false, &store);
+    with_pin_set(&mut app);
+    assert_eq!(attempt(&mut app, Some(pin("1234"))), Answer::Opened);
+    assert_eq!(store.reads(), 0, "a typed secret never reads the Keychain");
+}
+
+#[test]
+fn the_pin_is_asked_first_with_the_tries_left_and_whether_the_last_was_wrong() {
+    let store = Arc::new(MemoryStore::default());
+    let (mut app, _dir) = locked(false, &store);
+    assert_eq!(attempt(&mut app, None), ask_passphrase(None));
+    with_pin_set(&mut app);
+    assert_eq!(attempt(&mut app, None), ask_pin(5, false));
+    assert_eq!(attempt(&mut app, Some(pin("0000"))), ask_pin(4, true));
+    assert_eq!(attempt(&mut app, Some(pin("0000"))), ask_pin(3, true));
+    // Asked again later, the count is the one kept beside the vault, not a fresh five.
+    assert_eq!(attempt(&mut app, None), ask_pin(3, false));
+    assert_eq!(attempt(&mut app, Some(pin("1234"))), Answer::Opened);
+}
+
+#[test]
+fn a_used_up_or_gone_pin_asks_for_the_passphrase_with_the_reason() {
+    let store = Arc::new(MemoryStore::default());
+    let (mut app, _dir) = locked(false, &store);
+    with_pin_set(&mut app);
+    for left in [4, 3, 2, 1] {
+        assert_eq!(attempt(&mut app, Some(pin("0000"))), ask_pin(left, true));
+    }
+    let used_up = attempt(&mut app, Some(pin("0000")));
+    assert_eq!(used_up, ask_passphrase(Some(Why::PinUsedUp)));
+    assert_eq!(used_up.message().as_deref(), Some(WIPED));
+    assert_eq!(attempt(&mut app, None), ask_passphrase(None));
+
+    // The sealed copy went missing behind our back: the PIN is off.
+    let store = Arc::new(MemoryStore::default());
+    let (mut app, _dir) = locked(false, &store);
+    with_pin_set(&mut app);
+    store.delete_pin_blob().unwrap();
+    let gone = attempt(&mut app, Some(pin("1234")));
+    assert_eq!(gone, ask_passphrase(Some(Why::PinOff)));
+    assert_eq!(
+        gone.message().as_deref(),
+        Some("PIN unlock is off; use your passphrase.")
+    );
+}
+
+#[test]
+fn a_wrong_passphrase_asks_for_the_passphrase_again() {
+    let store = Arc::new(MemoryStore::default());
+    let (mut app, _dir) = locked(false, &store);
+    let wrong = attempt(&mut app, Some(passphrase("nope")));
+    assert_eq!(wrong, ask_passphrase(Some(Why::WrongPassphrase)));
+    assert_eq!(wrong.message().as_deref(), Some("Wrong vault passphrase."));
+    assert!(!has_saved(&mut app));
+}
+
+#[test]
+fn a_refused_keychain_is_said_and_tern_s_own_question_comes_next() {
+    let store = Arc::new(MemoryStore::holding("p"));
+    store.refuse_reads();
+    let (mut app, _dir) = locked(true, &store);
+    let refused = attempt(&mut app, None);
+    assert_eq!(refused, ask_passphrase(Some(Why::KeychainRefused)));
+    assert!(
+        refused
+            .message()
+            .is_some_and(|m| m.ends_with("access was cancelled or unavailable."))
+    );
+    // With a PIN set, the PIN is what tern asks, as it always did.
+    let store = Arc::new(MemoryStore::default());
+    let (mut app, _dir) = locked(true, &store);
+    with_pin_set(&mut app);
+    store.refuse_reads();
+    assert_eq!(attempt(&mut app, None), ask_pin(5, false));
+}
+
+#[test]
+fn a_vault_that_cannot_be_read_or_was_locked_meanwhile_cannot_be_opened() {
+    let store = Arc::new(MemoryStore::default());
+    let (mut app, dir) = locked(false, &store);
+    let unreadable = std::fs::write(dir.path().join("vault.age"), b"not a vault");
+    unreadable.unwrap();
+    let said = attempt(&mut app, Some(passphrase("p")));
+    assert!(
+        matches!(&said, Answer::CannotOpen(why) if why.starts_with("Vault unavailable")),
+        "{said:?}"
+    );
+
+    let (mut app, _dir) = locked(false, &store);
+    let said = Rc::new(RefCell::new(None));
+    let slot = Rc::clone(&said);
+    app.update(|cx| {
+        let task = Keeper::attempt(Some(passphrase("p")), cx);
+        Keeper::lock(cx);
+        cx.spawn(async move |_| *slot.borrow_mut() = Some(task.await))
+            .detach();
+    });
+    app.run_until_parked();
+    assert_eq!(
+        said.borrow_mut().take(),
+        Some(Answer::CannotOpen(
+            "The vault was locked meanwhile; try again.".into()
+        ))
+    );
+    assert!(!has_saved(&mut app));
+}
+
+#[test]
+fn messages_say_how_many_tries_are_left_and_nothing_when_nothing_went_wrong() {
+    assert_eq!(
+        ask_pin(4, true).message().as_deref(),
+        Some("Wrong PIN, 4 tries left.")
+    );
+    assert_eq!(
+        ask_pin(1, true).message().as_deref(),
+        Some("Wrong PIN, 1 try left.")
+    );
+    assert_eq!(ask_pin(5, false).message(), None);
+    assert_eq!(ask_passphrase(None).message(), None);
+    assert_eq!(Answer::Opened.message(), None);
 }
 
 fn has_saved(app: &mut gpui::TestApp) -> bool {

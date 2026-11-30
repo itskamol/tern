@@ -55,7 +55,6 @@ impl TestShell {
             AgentCoordinator::install_for_test(
                 dir.to_path_buf(),
                 None,
-                Vec::new(),
                 decisions,
                 Arc::new(Silent),
                 false,

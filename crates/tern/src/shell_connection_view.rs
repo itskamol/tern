@@ -4,11 +4,13 @@
 use crate::hover::HoverFade as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, ElementId, Entity, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px,
+    AnyElement, Context, ElementId, Entity, Focusable, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred,
+    div, point, px,
 };
 
-use super::{FORM_MARGIN, Shell, VaultStep};
+use super::{ConnectionForm, FORM_MARGIN, Shell, VaultStep};
+use crate::keeper::{Ask, Keeper};
 use crate::sidebar;
 use crate::text_input::TextInput;
 use crate::theme::Theme;
@@ -76,14 +78,14 @@ impl Shell {
             .child(self.advanced_section(form, cx));
         match step {
             VaultStep::None => {}
-            VaultStep::Unlock => body = body.child(row("Vault passphrase", &form.vault_pass, t)),
+            VaultStep::Unlock => body = body.child(self.unlock_rows(form, cx)),
             VaultStep::Create => {
                 body = body
                     .child(note(
                         "No vault yet: this creates one, locked with this passphrase.",
                         t,
                     ))
-                    .child(row("New vault passphrase", &form.vault_pass, t))
+                    .child(row("New vault passphrase", &form.unlock.passphrase, t))
                     .child(row("Repeat passphrase", &form.vault_repeat, t));
             }
         }
@@ -169,6 +171,48 @@ impl Shell {
             .priority(2)
             .into_any_element(),
         )
+    }
+}
+
+impl Shell {
+    /// The question the vault asks now: the PIN while one is set, else the passphrase, with a
+    /// switch to the other while a PIN is set.
+    fn unlock_rows(&self, form: &ConnectionForm, cx: &mut Context<Self>) -> gpui::Div {
+        let t = &self.theme;
+        let (ask, input) = form.unlock.selected(cx);
+        let by_pin = ask == Ask::Pin;
+        let switch = Keeper::pin_set(cx).then(|| {
+            let label = if by_pin {
+                "Use passphrase instead"
+            } else {
+                "Use PIN instead"
+            };
+            button("form-vault-switch", label, false, t).on_click(cx.listener(
+                |shell, _, window, cx| {
+                    if let Some(form) = shell.form.as_mut() {
+                        form.unlock.toggle();
+                        form.error = None;
+                        let focus = form.unlock.selected(cx).1.focus_handle(cx);
+                        window.focus(&focus, cx);
+                    }
+                    cx.notify();
+                },
+            ))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(row(
+                if by_pin {
+                    "Vault PIN"
+                } else {
+                    "Vault passphrase"
+                },
+                input,
+                t,
+            ))
+            .children(switch)
     }
 }
 
