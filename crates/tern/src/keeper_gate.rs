@@ -30,7 +30,8 @@ pub enum Opening {
     Ask(Ask),
 }
 
-/// A need for the vault, and the work that waits on it.
+/// A need for the vault, and the work that waits on it ([`Keeper::need_vault`]).
+#[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum Pending<T> {
     /// The Keychain is being read; the work is held and handed to `then` when it answers.
@@ -68,6 +69,19 @@ pub(crate) fn open_typed(typed: Typed, path: &Path, store: &dyn CredentialStore)
             Err(e) => Outcome::Failed(format!("Vault unavailable: {e}")),
         },
         Typed::Pin(entered) => PinRecovery { entered }.recover(store, path),
+    }
+}
+
+impl From<Answer> for Opening {
+    /// What the first question of an unlock attempt comes to for a caller that has not moved to
+    /// [`Answer`] yet. Nothing is typed then, so there is nothing to say: a Keychain that
+    /// refused is not mentioned, and the passphrase is asked as it always was.
+    fn from(answer: Answer) -> Self {
+        match answer {
+            Answer::Opened => Self::Open,
+            Answer::AskPin { .. } => Self::Ask(Ask::Pin),
+            Answer::AskPassphrase { .. } | Answer::CannotOpen(_) => Self::Ask(Ask::Passphrase),
+        }
     }
 }
 

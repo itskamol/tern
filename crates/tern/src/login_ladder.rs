@@ -19,7 +19,7 @@ use std::time::Duration;
 use tern_ssh::{ConnectSpec, ExposeSecret, MemoryKey, Prompt, SecretString};
 use tern_vault::Key;
 
-use crate::keeper::{Ask as VaultAsk, Keeper, Opening, Tried};
+use crate::keeper::{Ask as VaultAsk, Keeper, Opening, Tried, declined};
 use crate::password_command::{self as pc, Approvals, Auth, Purpose, Question};
 
 /// Read-only view of the vault. Implementations must never touch macOS Keychain.
@@ -82,10 +82,12 @@ pub enum Step {
     /// Run this approved password command off-thread via [`spawn_command`], then call
     /// [`LoginDriver::on_command_done`].
     RunCommand(String),
-    /// Open the vault (`Keeper::need_vault`), then call [`LoginDriver::on_vault_opening`].
+    /// Ask the vault its first question (`Keeper::ask_first`), then call
+    /// [`LoginDriver::on_vault_opening`] with it as an [`Opening`].
     NeedVault,
-    /// Ask the person for the vault PIN or passphrase. Submit calls `Keeper::try_unlock` and
-    /// feeds [`LoginDriver::on_vault_tried`]; empty/cancel calls [`LoginDriver::on_vault_skipped`].
+    /// Ask the person for the vault PIN or passphrase. Submit calls `Keeper::attempt` and
+    /// feeds [`LoginDriver::on_vault_tried`] its answer as a [`Tried`]; empty/cancel calls
+    /// [`LoginDriver::on_vault_skipped`].
     AskVault { ask: VaultAsk, skippable: bool },
     /// Ask the person the server's own prompt. When answered (or cancelled), call
     /// [`LoginDriver::on_prompt_answered`].
@@ -323,7 +325,7 @@ impl LoginDriver {
         }
     }
 
-    /// Feeds the final result of `Keeper::need_vault` after [`Step::NeedVault`].
+    /// Feeds the first question of the unlock attempt after [`Step::NeedVault`].
     pub fn on_vault_opening(&mut self, opening: Opening, vault: &dyn VaultRead) -> Outcome {
         match opening {
             Opening::Open => self.resume_after_vault(true, false, vault),
@@ -334,7 +336,7 @@ impl LoginDriver {
         }
     }
 
-    /// Feeds the result of `Keeper::try_unlock` after [`Step::AskVault`].
+    /// Feeds what the unlock attempt came to after [`Step::AskVault`].
     pub fn on_vault_tried(&mut self, tried: Tried, vault: &dyn VaultRead) -> Outcome {
         match tried {
             Tried::Opened => self.resume_after_vault(true, false, vault),
@@ -350,12 +352,9 @@ impl LoginDriver {
 
     /// The person pressed Enter on an empty PIN/passphrase field or cancelled [`Step::AskVault`].
     pub fn on_vault_skipped(&mut self, ask: VaultAsk, vault: &dyn VaultRead) -> Outcome {
-        if ask == VaultAsk::Pin {
+        if let Some(ask) = declined(ask) {
             let skippable = self.pending.as_ref().is_none_or(Pending::skippable_vault);
-            return Outcome::step(Step::AskVault {
-                ask: VaultAsk::Passphrase,
-                skippable,
-            });
+            return Outcome::step(Step::AskVault { ask, skippable });
         }
         if matches!(
             self.pending,

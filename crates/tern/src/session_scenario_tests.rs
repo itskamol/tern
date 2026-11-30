@@ -17,6 +17,9 @@ use crate::keeper::Keeper;
 use crate::password_command::Auth as LinkAuth;
 use crate::platform::SshRuntime;
 
+#[path = "session_pin_scenario_tests.rs"]
+mod pin;
+
 struct Host(Entity<Session>);
 
 /// Notes seen so far, taken out as they are checked.

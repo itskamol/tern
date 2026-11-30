@@ -1,8 +1,10 @@
 //! The app's one vault: where it lives and, once unlocked, the open [`Vault`] every tab reads.
 //! Unlocking and saving run scrypt (about a second), so both happen off the UI thread.
 
+#[cfg(test)]
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,11 +13,13 @@ use gpui::{App, AppContext, Global, Task};
 use tern_ssh::{SecretString, oneshot};
 use tern_vault::{Key, Vault};
 
-pub use crate::keeper_gate::{Ask, Opening, Pending, Tried, Typed};
+#[cfg(test)]
+pub(crate) use crate::keeper_gate::Pending;
+pub use crate::keeper_gate::{Ask, Opening, Tried, Typed};
 use crate::keeper_gate::{Gate, Need, Read, Waiter, adopt, open_typed, store_due};
 use crate::keeper_recover::{KeychainRecovery, Recovery};
 pub(crate) use crate::keeper_store::{CredentialStore, OsCredentialStore, keychain};
-pub use crate::keeper_unlock::{Answer, nothing_typed};
+pub use crate::keeper_unlock::{Answer, Asked, declined, nothing_typed};
 use crate::{keeper_unlock, vault_pin};
 
 // The operations that change the vault along with a copy of it kept elsewhere: they reach the
@@ -96,7 +100,7 @@ impl Keeper {
     }
 
     /// Like [`Self::install_at`], allowing a test to turn the Keychain opt-in flag on without
-    /// touching the real macOS Keychain unless code mistakenly invokes `need_vault`.
+    /// touching the real macOS Keychain unless code mistakenly asks the first question of an unlock attempt.
     #[cfg(test)]
     pub(crate) fn install_at_with_keychain(path: PathBuf, keychain: bool, cx: &mut App) {
         Self::install_at_with_store(path, keychain, Arc::new(OsCredentialStore), cx);
@@ -172,6 +176,7 @@ impl Keeper {
         });
     }
 
+    #[cfg(test)]
     fn opening_now(cx: &App) -> Opening {
         if cx.global::<Self>().open.is_some() {
             Opening::Open
@@ -182,12 +187,15 @@ impl Keeper {
         }
     }
 
-    /// The vault is needed for `work`. With the Keychain opt-in on, the first need in this run
+    /// The vault is needed for `work`. Only `keeper_lock_tests.rs` asks this way now: every
+    /// caller in the app asks the first question of the unlock attempt ([`Keeper::ask_first`]).
+    /// With the Keychain opt-in on, the first need in this run
     /// reads the passphrase off the UI thread and opens the vault; `work` is held meanwhile and
     /// handed to `then` with the final [`Opening`] answer (`Open` or `Ask`), so callers never
     /// re-call `need_vault`. A need while that read runs waits for it too. Otherwise `work` comes
     /// straight back with `Open` or `Ask`.
-    pub fn need_vault<T: 'static>(
+    #[cfg(test)]
+    pub(crate) fn need_vault<T: 'static>(
         cx: &mut App,
         work: T,
         then: impl FnOnce(Opening, T, &mut App) + 'static,
@@ -239,7 +247,10 @@ impl Keeper {
     /// asked next.
     pub fn attempt(typed: Option<Typed>, cx: &mut App) -> Task<Answer> {
         let Some(typed) = typed else {
-            return Self::first_question(cx);
+            return match Self::ask_first(cx) {
+                Asked::Now(answer) => Task::ready(answer),
+                Asked::Later(task) => task,
+            };
         };
         let (since, work) =
             Self::open_off_thread(cx, move |store, path| open_typed(typed, path, store));
@@ -255,16 +266,21 @@ impl Keeper {
         cx.spawn(async move |_| Tried::from(answer.await))
     }
 
-    fn first_question(cx: &mut App) -> Task<Answer> {
+    /// The first question of an unlock attempt: the Keychain gets its one try this run, and
+    /// the answer comes back at once when it is not being asked, so a caller keeps its
+    /// synchronous steps.
+    pub fn ask_first(cx: &mut App) -> Asked {
         let (tell, told) = oneshot::channel();
         let waiting = Self::keychain_then(cx, move |cx, _| {
             let _ = tell.send(Self::question(cx));
         });
         if !waiting {
-            return Task::ready(Self::question(cx));
+            return Asked::Now(Self::question(cx));
         }
         // The gate always runs what waits on it; tern's own question is the safe answer if not.
-        cx.spawn(async move |_| told.await.unwrap_or(Answer::AskPassphrase { why: None }))
+        Asked::Later(
+            cx.spawn(async move |_| told.await.unwrap_or(Answer::AskPassphrase { why: None })),
+        )
     }
 
     /// What is asked of a person who has typed nothing yet, without reading the Keychain.

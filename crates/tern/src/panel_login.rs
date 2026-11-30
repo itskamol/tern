@@ -11,7 +11,7 @@ use tern_ssh::{
 };
 use tern_vault::{Key, Vault};
 
-use crate::keeper::{Ask as VaultAsk, Keeper, Opening, Pending, Typed};
+use crate::keeper::{Answer, Ask as VaultAsk, Keeper, Opening, Tried, Typed};
 use crate::login_ladder::{self, KeeperVault, LoginDriver, Note, Outcome, Step as DriverStep};
 use crate::password_command::{self as pc, Approvals, Auth};
 use crate::platform::SshRuntime;
@@ -224,22 +224,22 @@ impl PanelLogin {
     }
 
     fn need_vault(&mut self, cx: &mut Context<Self>) {
-        let this = cx.weak_entity();
-        let need = Keeper::need_vault(cx, (), move |opening, (), cx| {
-            let _ = this.update(cx, |s, cx| s.vault_resolved(opening, cx));
-        });
-        match need {
-            Pending::Waiting => {
-                self.step = self.between();
-                self.note = Some("Asking the Keychain…".into());
-            }
-            Pending::Now(opening, ()) => self.vault_resolved(opening, cx),
-        }
+        Keeper::ask_first(cx).then(
+            self,
+            cx,
+            |s, _| {
+                s.step = s.between();
+                s.note = Some("Asking the Keychain…".into());
+            },
+            Self::vault_resolved,
+        );
     }
 
-    fn vault_resolved(&mut self, opening: Opening, cx: &mut Context<Self>) {
+    fn vault_resolved(&mut self, answer: Answer, cx: &mut Context<Self>) {
         self.note = None;
-        let outcome = self.driver.on_vault_opening(opening, &KeeperVault(cx));
+        let outcome = self
+            .driver
+            .on_vault_opening(Opening::from(answer), &KeeperVault(cx));
         self.drive(outcome, cx);
     }
 
@@ -484,9 +484,9 @@ impl PanelLogin {
                     VaultAsk::Passphrase => Typed::Passphrase(SecretString::from(typed)),
                 };
                 self.note = Some("Unlocking the vault…".into());
-                let work = Keeper::try_unlock(typed, cx);
+                let work = Keeper::attempt(Some(typed), cx);
                 cx.spawn(async move |this, cx| {
-                    let tried = work.await;
+                    let tried = Tried::from(work.await);
                     let _ = this.update(cx, |s, cx| {
                         s.note = None;
                         let outcome = s.driver.on_vault_tried(tried, &KeeperVault(cx));
