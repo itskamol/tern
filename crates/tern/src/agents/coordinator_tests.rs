@@ -15,7 +15,10 @@ use crate::agents::protocol::{
     BoundedLineReader, BrokerMessage, BrokerRequest, BrokerResult, ListHostsResponse,
     MAX_FRAME_BYTES, write_json_line,
 };
+use crate::connections::Spot;
+use crate::decisions::DecisionPrompt;
 use crate::platform::SshRuntime;
+use crate::saved_connections::{Origin, SavedConnections};
 
 #[derive(Debug)]
 struct DummyAttention;
@@ -100,10 +103,10 @@ fn list_hosts_exposes_all_saved_connections_and_reflects_edits_and_deletes() {
     let coordinator = app.update(|cx| {
         SshRuntime::install(cx).unwrap();
         let decisions = DecisionCenter::install(cx);
+        SavedConnections::install_seeded(dir.path(), &[conn("staging"), conn("prod")], cx);
         AgentCoordinator::install_for_test(
             dir.path().to_path_buf(),
             None,
-            vec![conn("staging"), conn("prod")],
             decisions,
             Arc::new(DummyAttention),
             false,
@@ -128,16 +131,18 @@ fn list_hosts_exposes_all_saved_connections_and_reflects_edits_and_deletes() {
     let aliases: Vec<&str> = list.hosts.iter().map(|h| h.alias.as_str()).collect();
     assert_eq!(aliases, vec!["staging", "prod"]);
 
-    // Deleting a Saved connection via on_connections_changed prunes its Grant immediately.
+    // Deleting a Saved connection in the catalog prunes its Grant immediately.
     app.update(|cx| {
+        let saved = vec![conn("staging"), conn("prod")];
         coordinator.update(cx, |c, cx| {
-            let fp = GrantFingerprint::for_connection(&c.connections[0], &c.connections);
+            let fp = GrantFingerprint::for_connection(&saved[0], &saved);
             c.record_grant("staging", fp, cx);
             assert_eq!(c.snapshot().grants.len(), 1);
-            c.on_connections_changed(&[conn("prod")], cx);
-            assert!(c.snapshot().grants.is_empty());
         });
+        SavedConnections::global(cx).update(cx, |saved, cx| saved.remove(0, cx).unwrap());
     });
+    app.run_until_parked();
+    app.read(|cx| assert!(coordinator.read(cx).snapshot().grants.is_empty()));
 
     let after = send_broker_request(
         &sock,
@@ -166,10 +171,10 @@ fn broker_start_failure_returns_error_rolls_back_enabled_and_surfaces_startup_er
     let coordinator = app.update(|cx| {
         SshRuntime::install(cx).unwrap();
         let decisions = DecisionCenter::install(cx);
+        SavedConnections::install_seeded(dir.path(), &[conn("staging")], cx);
         AgentCoordinator::install_for_test(
             dir.path().to_path_buf(),
             None,
-            vec![conn("staging")],
             decisions,
             Arc::new(DummyAttention),
             false,
@@ -214,4 +219,193 @@ fn broker_start_failure_returns_error_rolls_back_enabled_and_surfaces_startup_er
         assert!(c.snapshot().enabled);
         assert!(c.has_broker());
     });
+}
+
+/// A test app with no window: the catalog (seeded in `dir`) and the coordinator, with a Grant on
+/// each of `granted`.
+struct NoWindow {
+    app: TestApp,
+    coordinator: Entity<AgentCoordinator>,
+    decisions: Entity<DecisionCenter>,
+}
+
+impl NoWindow {
+    fn new(dir: &Path, saved: &[Connection], granted: &[&str]) -> Self {
+        let mut app = TestApp::new();
+        let (coordinator, decisions) = app.update(|cx| {
+            SavedConnections::install_seeded(dir, saved, cx);
+            let decisions = DecisionCenter::install(cx);
+            let coordinator = AgentCoordinator::install_for_test(
+                dir.to_path_buf(),
+                None,
+                decisions.clone(),
+                Arc::new(DummyAttention),
+                false,
+                cx,
+            );
+            coordinator.update(cx, |c, cx| {
+                for name in granted {
+                    let conn = saved.iter().find(|c| c.name == *name).unwrap();
+                    c.record_grant(name, GrantFingerprint::for_connection(conn, saved), cx);
+                }
+            });
+            (coordinator, decisions)
+        });
+        Self {
+            app,
+            coordinator,
+            decisions,
+        }
+    }
+
+    /// Changes the catalog the way a caller does, then lets the notification arrive.
+    fn edit<R>(
+        &mut self,
+        f: impl FnOnce(&mut SavedConnections, &mut Context<SavedConnections>) -> R,
+    ) -> R {
+        let out = self
+            .app
+            .update(|cx| SavedConnections::global(cx).update(cx, f));
+        self.app.run_until_parked();
+        out
+    }
+
+    fn granted(&self) -> Vec<String> {
+        self.app.read(|cx| {
+            let grants = self.coordinator.read(cx).snapshot().grants;
+            grants.into_iter().map(|g| g.host).collect()
+        })
+    }
+}
+
+fn jumping_through(name: &str, bastion: &str) -> Connection {
+    Connection {
+        proxy_jump: bastion.into(),
+        ..conn(name)
+    }
+}
+
+#[test]
+fn a_grant_is_revoked_when_its_host_is_edited_in_the_form() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut t = NoWindow::new(
+        dir.path(),
+        &[conn("alpha"), conn("beta")],
+        &["alpha", "beta"],
+    );
+
+    let mut edited = conn("alpha");
+    edited.host = "10.0.0.99".into();
+    t.edit(|s, cx| s.save(Some(0), edited, Origin::Local, cx).unwrap());
+
+    assert_eq!(t.granted(), ["beta"]);
+}
+
+#[test]
+fn a_grant_follows_the_fingerprint_when_its_host_is_dragged_to_another_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut t = NoWindow::new(
+        dir.path(),
+        &[conn("alpha"), conn("beta")],
+        &["alpha", "beta"],
+    );
+
+    let moved = t.edit(|s, cx| s.move_to(0, &Spot::EndOf(Some("prod".into())), cx).unwrap());
+
+    assert!(moved.is_some_and(|c| c.hosts_changed));
+    // The fingerprint (#63) has no group in it: where a Host is listed does not revoke.
+    assert_eq!(t.granted(), ["alpha", "beta"]);
+}
+
+#[test]
+fn a_grant_is_revoked_when_an_import_changes_the_host_it_jumps_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = [jumping_through("alpha", "bastion"), conn("beta")];
+    let mut t = NoWindow::new(dir.path(), &saved, &["alpha", "beta"]);
+
+    t.edit(|s, cx| s.import(vec![conn("bastion")], Origin::Local, cx).unwrap());
+
+    assert_eq!(t.granted(), ["beta"]);
+}
+
+#[test]
+fn a_grant_is_revoked_when_undo_or_redo_changes_its_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut t = NoWindow::new(dir.path(), &[conn("alpha"), conn("beta")], &[]);
+    let mut edited = conn("alpha");
+    edited.host = "10.0.0.99".into();
+    t.edit(|s, cx| s.save(Some(0), edited, Origin::Local, cx).unwrap());
+    let grant = |t: &mut NoWindow, name: &str| {
+        let saved = t
+            .app
+            .read(|cx| SavedConnections::global(cx).read(cx).list().to_vec());
+        let conn = saved.iter().find(|c| c.name == name).unwrap().clone();
+        t.app.update(|cx| {
+            t.coordinator.update(cx, |c, cx| {
+                c.record_grant(name, GrantFingerprint::for_connection(&conn, &saved), cx);
+            });
+        });
+    };
+
+    grant(&mut t, "alpha");
+    grant(&mut t, "beta");
+    t.edit(|s, cx| s.undo(cx).unwrap().unwrap());
+    assert_eq!(t.granted(), ["beta"], "undo of the edit");
+
+    grant(&mut t, "alpha");
+    t.edit(|s, cx| s.redo(cx).unwrap().unwrap());
+    assert_eq!(t.granted(), ["beta"], "redo of the edit");
+}
+
+#[test]
+fn a_grant_is_revoked_when_a_reload_after_a_sync_changes_its_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut t = NoWindow::new(
+        dir.path(),
+        &[conn("alpha"), conn("beta")],
+        &["alpha", "beta"],
+    );
+
+    let mut synced = conn("alpha");
+    synced.port = 2222;
+    crate::connections::save(dir.path(), &[synced, conn("beta")]).unwrap();
+    t.edit(|s, cx| s.reload(cx));
+
+    assert_eq!(t.granted(), ["beta"]);
+}
+
+#[test]
+fn deleting_a_host_cancels_its_pending_decision_and_its_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut t = NoWindow::new(dir.path(), &[conn("alpha"), conn("beta")], &["alpha"]);
+    t.app.update(|cx| {
+        t.decisions.update(cx, |d, cx| {
+            let _ = d.enqueue_agent_approval(
+                "alpha".into(),
+                DecisionPrompt::new("Run uptime?", Vec::new()),
+                Some(Duration::from_secs(60)),
+                cx,
+            );
+        });
+    });
+    assert!(t.app.read(|cx| !t.decisions.read(cx).is_empty()));
+
+    t.edit(|s, cx| s.remove(0, cx).unwrap().unwrap());
+
+    assert!(t.granted().is_empty());
+    assert!(t.app.read(|cx| t.decisions.read(cx).is_empty()));
+}
+
+#[test]
+fn list_hosts_shows_the_catalog_as_it_is_now_with_no_window_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut t = NoWindow::new(dir.path(), &[conn("alpha")], &[]);
+    t.edit(|s, cx| s.save(None, conn("late"), Origin::Local, cx).unwrap());
+
+    let hosts = t
+        .app
+        .read(|cx| t.coordinator.read(cx).broker_snapshot(cx).connections);
+
+    let names: Vec<&str> = hosts.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["alpha", "late"]);
 }

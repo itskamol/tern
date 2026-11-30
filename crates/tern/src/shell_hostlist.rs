@@ -176,28 +176,25 @@ impl Shell {
 }
 
 impl Shell {
-    /// Propagates Saved connection changes to `AgentCoordinator` (revoking stale Grants & pending
-    /// Decisions) and to every open Files tab's source switcher.
-    pub(super) fn after_hosts_changed(&mut self, cx: &mut Context<Self>) {
-        if let Some(coordinator) = crate::agents::coordinator::AgentCoordinator::try_global(cx) {
-            let next = Self::saved(cx).list().to_vec();
-            coordinator.update(cx, |c, cx| c.on_connections_changed(&next, cx));
-        }
+    /// The catalog changed: the host list redraws and every open Files tab's source switcher
+    /// gets the new hosts. (The Agent coordinator hears the catalog itself.)
+    pub(super) fn on_catalog_changed(&mut self, cx: &mut Context<Self>) {
         let hosts = Self::saved(cx).hosts().to_vec();
         for pane in self.tabs.iter().flat_map(|t| t.panes()) {
             if let Content::Files(view) = &pane.content {
                 view.update(cx, |v, cx| v.set_hosts(hosts.clone(), cx));
             }
         }
+        cx.notify();
     }
 
     pub(super) fn undo_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let res = Self::update_saved(cx, |saved| saved.undo());
+        let res = Self::update_saved(cx, |saved, cx| saved.undo(cx));
         self.apply_history_result(res, "Undo", window, cx);
     }
 
     pub(super) fn redo_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let res = Self::update_saved(cx, |saved| saved.redo());
+        let res = Self::update_saved(cx, |saved, cx| saved.redo(cx));
         self.apply_history_result(res, "Redo", window, cx);
     }
 
@@ -215,9 +212,6 @@ impl Shell {
     ) {
         match result {
             Ok(Some(change)) => {
-                if change.hosts_changed {
-                    self.after_hosts_changed(cx);
-                }
                 self.activity(format!("{verb} {}", change.what), cx);
                 cx.notify();
             }
@@ -239,13 +233,8 @@ impl Shell {
         to: &connections::Spot,
         cx: &mut Context<Self>,
     ) {
-        match Self::update_saved(cx, |saved| saved.move_to(from, to)) {
-            Ok(Some(change)) => {
-                if change.hosts_changed {
-                    self.after_hosts_changed(cx);
-                }
-                cx.notify();
-            }
+        match Self::update_saved(cx, |saved, cx| saved.move_to(from, to, cx)) {
+            Ok(Some(_)) => cx.notify(),
             Ok(None) => {}
             Err(e) => {
                 tracing::warn!(error = %e, "hosts_move_save_failed");

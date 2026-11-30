@@ -48,6 +48,18 @@ impl Shell {
             .collect()
     }
 
+    /// Heading and detail shown when no tab is open.
+    pub(super) fn empty_window_message(&self, cx: &App) -> (SharedString, Option<SharedString>) {
+        match &self.error {
+            Some(e) => (Self::COULD_NOT_OPEN.into(), Some(e.clone().into())),
+            None if Self::saved(cx).hosts().is_empty() => (
+                "No hosts yet".into(),
+                Some("Add a connection, or copy your hosts over from ~/.ssh/config".into()),
+            ),
+            None => ("No session open".into(), None),
+        }
+    }
+
     /// The main panel's content: the active tab's panes, or the empty view.
     fn panel_content(&self, cx: &mut Context<Self>) -> AnyElement {
         if let Some(tab) = self.tabs.active_tab() {
@@ -71,14 +83,7 @@ impl Shell {
                 )
                 .child(div().text_sm().text_color(t.muted).child(label))
         };
-        let (title, detail): (SharedString, Option<SharedString>) = match &self.error {
-            Some(e) => ("Could not open that".into(), Some(e.clone().into())),
-            None if Self::saved(cx).hosts().is_empty() => (
-                "No hosts yet".into(),
-                Some("Add a connection, or copy your hosts over from ~/.ssh/config".into()),
-            ),
-            None => ("No session open".into(), None),
-        };
+        let (title, detail) = self.empty_window_message(cx);
         div()
             .size_full()
             .relative()
