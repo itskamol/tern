@@ -2,16 +2,23 @@
 //! count how often a download or an install is asked for.
 #![allow(clippy::unwrap_used)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::{Installable, Steps};
 use crate::update_outcome::{Found, Trouble};
+use std::time::Duration;
+
+/// Some day in 2027.
+const CLOCK_START: u64 = 1_800_000_000;
 
 #[derive(Debug)]
 pub(crate) struct Fake {
     release: Mutex<Result<Option<Found>, Trouble>>,
     installable: bool,
+    daily: Option<bool>,
+    clock: AtomicU64,
+    looks: AtomicUsize,
     checks: AtomicUsize,
     stages: AtomicUsize,
     installs: Arc<AtomicUsize>,
@@ -23,6 +30,9 @@ impl Fake {
         Arc::new(Self {
             release: Mutex::new(Ok(None)),
             installable: true,
+            daily: Some(false),
+            clock: AtomicU64::new(CLOCK_START),
+            looks: AtomicUsize::new(0),
             checks: AtomicUsize::new(0),
             stages: AtomicUsize::new(0),
             installs: Arc::default(),
@@ -37,6 +47,20 @@ impl Fake {
         })
     }
 
+    /// Like [`Self::new`], on a build whose daily check never runs (a debug build, or one with
+    /// no feed).
+    pub fn without_daily_check() -> Arc<Self> {
+        Arc::new(Self {
+            daily: None,
+            ..Arc::into_inner(Self::new()).unwrap()
+        })
+    }
+
+    /// Moves the made-up clock on.
+    pub fn pass(&self, by: Duration) {
+        self.clock.fetch_add(by.as_secs(), Ordering::SeqCst);
+    }
+
     pub fn offer(&self, version: &str) {
         self.say(Ok(Some(Found {
             version: version.to_owned(),
@@ -46,6 +70,11 @@ impl Fake {
 
     pub fn say(&self, answer: Result<Option<Found>, Trouble>) {
         *self.release.lock().unwrap() = answer;
+    }
+
+    /// How often the module looked at the clock: it does so when a timer wakes it.
+    pub fn clock_looks(&self) -> usize {
+        self.looks.load(Ordering::SeqCst)
     }
 
     pub fn checks(&self) -> usize {
@@ -81,6 +110,15 @@ impl Installable for Downloaded {
 impl Steps for Fake {
     fn has_feed(&self) -> bool {
         true
+    }
+
+    fn now(&self) -> u64 {
+        self.looks.fetch_add(1, Ordering::SeqCst);
+        self.clock.load(Ordering::SeqCst)
+    }
+
+    fn daily(&self) -> Option<bool> {
+        self.daily
     }
 
     fn check(&self) -> Result<Option<Found>, Trouble> {

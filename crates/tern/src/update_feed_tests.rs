@@ -63,3 +63,34 @@ fn a_feed_that_answers_badly_fails_with_the_reason() {
         Err(Trouble::Malformed)
     );
 }
+
+#[test]
+fn a_check_is_due_in_what_is_left_of_the_day_since_the_last() {
+    let day = 24 * 60 * 60;
+    assert_eq!(check_in(None, 1000), Duration::ZERO);
+    assert_eq!(check_in(Some(1000), 1000), DAY);
+    assert_eq!(
+        check_in(Some(1000), 1000 + 3600),
+        DAY - Duration::from_secs(3600)
+    );
+    assert_eq!(check_in(Some(1000), 1000 + day), Duration::ZERO);
+    assert_eq!(check_in(Some(1000), 1000 + 5 * day), Duration::ZERO);
+    assert_eq!(
+        check_in(Some(1000), 10),
+        Duration::ZERO,
+        "a clock gone backwards"
+    );
+}
+
+#[test]
+fn only_a_test_feed_is_checked_on_every_launch_and_a_debug_build_calls_github_never() {
+    let github = Live {
+        feed: Feed::github("https://github.com/x/tern"),
+    };
+    assert_eq!(github.daily(), (!cfg!(debug_assertions)).then_some(false));
+    let test_feed = Live {
+        feed: Some(Feed::custom("http://127.0.0.1:1")),
+    };
+    assert_eq!(test_feed.daily(), Some(true));
+    assert_eq!(Live { feed: None }.daily(), None);
+}
