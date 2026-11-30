@@ -23,29 +23,6 @@ pub use crate::commands::ShortcutId;
 
 const FILE_NAME: &str = "keymap.json";
 
-/// Chords tern keeps for itself outside the keymap: the menu's (quit, hide, minimise),
-/// clipboard, and tab slots.
-const RESERVED_MAC: [&str; 10] = [
-    "cmd-q",
-    "cmd-h",
-    "alt-cmd-h",
-    "cmd-m",
-    "cmd-c",
-    "cmd-v",
-    "cmd-a",
-    "ctrl-cmd-f",
-    "cmd-z",
-    "shift-cmd-z",
-];
-
-/// Quit, and the terminal's copy / paste / find (see `tern-term`'s `view`).
-const RESERVED_OTHER: [&str; 4] = [
-    "ctrl-shift-q",
-    "ctrl-shift-c",
-    "ctrl-shift-v",
-    "ctrl-shift-f",
-];
-
 /// ⌥⌘ and a digit on macOS, Ctrl+Shift and a digit elsewhere: focus pane `n` (1–9).
 pub fn pane_slot(n: usize) -> String {
     pane_slot_on(n, cfg!(target_os = "macos"))
@@ -68,10 +45,9 @@ fn tab_slot_on(n: usize, mac: bool) -> String {
     format!("{held}-{n}")
 }
 
-/// A chord tern keeps for itself: the menu's, the clipboard's, and the pane and tab slots.
+/// A chord tern keeps for itself: the command table's fixed ones, and the pane and tab slots.
 fn reserved_on(combo: &str, mac: bool) -> bool {
-    let table: &[&str] = if mac { &RESERVED_MAC } else { &RESERVED_OTHER };
-    table.contains(&combo)
+    crate::commands::is_fixed_chord(combo, mac)
         || (1..=9).any(|n| pane_slot_on(n, mac) == combo || tab_slot_on(n, mac) == combo)
 }
 
@@ -120,7 +96,11 @@ impl Keymap {
             Err(_) => Self::default(),
         };
         // A file from before a chord became fixed may give it to a shortcut; the fixed one wins.
-        keymap.0.retain(|_, combo| !reserved_on(combo, mac));
+        // Only a rebindable command keeps a binding.
+        keymap.0.retain(|id, combo| {
+            crate::commands::by_id(*id).is_some_and(|cmd| cmd.is_rebindable())
+                && !reserved_on(combo, mac)
+        });
         keymap
     }
 
@@ -160,17 +140,17 @@ impl Keymap {
     pub fn bindings(&self) -> Vec<KeyBinding> {
         crate::commands::rebindable()
             .filter(|cmd| !self.combo(cmd.id).is_empty())
-            .map(|cmd| {
+            .filter_map(|cmd| {
                 KeyBinding::load(
                     self.combo(cmd.id),
-                    (cmd.action)(),
+                    (cmd.action?)(),
                     None,
                     false,
                     None,
                     &gpui::DummyKeyboardMapper,
                 )
+                .ok()
             })
-            .filter_map(Result::ok)
             .collect()
     }
 }
@@ -179,7 +159,7 @@ impl Keymap {
 pub fn apply(cx: &mut App) {
     let keymap = cx.global::<Keymap>().clone();
     cx.clear_key_bindings();
-    cx.bind_keys(crate::chrome::menu_bindings());
+    cx.bind_keys(crate::commands::fixed_bindings());
     cx.bind_keys(crate::tabs::bindings());
     cx.bind_keys(crate::text_input::bindings());
     cx.bind_keys(keymap.bindings());
@@ -468,7 +448,7 @@ mod tests {
     #[test]
     fn no_two_defaults_share_a_chord_or_take_a_reserved_one() {
         let mut seen = std::collections::BTreeSet::new();
-        for cmd in crate::commands::COMMANDS {
+        for cmd in crate::commands::rebindable() {
             let combo = cmd.default_combo();
             assert!(seen.insert(combo), "{:?} repeats a chord", cmd.id);
             assert!(
@@ -490,7 +470,7 @@ mod tests {
     fn each_platform_table_has_distinct_chords() {
         for mac in [true, false] {
             let mut seen = std::collections::BTreeSet::new();
-            for cmd in crate::commands::COMMANDS {
+            for cmd in crate::commands::rebindable() {
                 let combo = cmd.default_combo_on(mac);
                 assert!(seen.insert(combo), "{combo} is bound twice");
                 assert!(!reserved_on(combo, mac), "{combo} is reserved");
@@ -500,7 +480,7 @@ mod tests {
 
     #[test]
     fn windows_and_linux_defaults_leave_the_shells_control_keys_alone() {
-        for cmd in crate::commands::COMMANDS {
+        for cmd in crate::commands::rebindable() {
             let combo = cmd.other_combo;
             assert!(
                 !combo.contains("cmd"),
@@ -515,7 +495,7 @@ mod tests {
                 !plain_ctrl_letter,
                 "{combo} would steal a control character"
             );
-            assert!(!RESERVED_OTHER.contains(&combo), "{combo} is reserved");
+            assert!(!reserved_on(combo, false), "{combo} is reserved");
         }
     }
 
@@ -527,12 +507,82 @@ mod tests {
         assert_eq!(bindings.len(), expected_count);
         let bound_actions: Vec<&str> = bindings.iter().map(|b| b.action().name()).collect();
         let table_actions: Vec<&str> = crate::commands::rebindable()
-            .map(|cmd| (cmd.action)().name())
+            .filter_map(|cmd| Some((cmd.action?)().name()))
             .collect();
         assert_eq!(bound_actions, table_actions);
         let mut k2 = Keymap::default();
         k2.set(ShortcutId::CloseTab, "");
         assert_eq!(k2.bindings().len(), expected_count - 1);
+    }
+
+    /// The fixed chords of each platform as they were before the command table listed them:
+    /// the menu's, the clipboard's and the terminal's.
+    const FIXED_BEFORE_TABLE_MAC: [&str; 10] = [
+        "cmd-q",
+        "cmd-h",
+        "alt-cmd-h",
+        "cmd-m",
+        "cmd-c",
+        "cmd-v",
+        "cmd-a",
+        "ctrl-cmd-f",
+        "cmd-z",
+        "shift-cmd-z",
+    ];
+    const FIXED_BEFORE_TABLE_OTHER: [&str; 4] = [
+        "ctrl-shift-q",
+        "ctrl-shift-c",
+        "ctrl-shift-v",
+        "ctrl-shift-f",
+    ];
+
+    #[test]
+    fn the_fixed_chords_are_what_they_were_before_the_command_table() {
+        for (mac, fixed, free) in [
+            (
+                true,
+                FIXED_BEFORE_TABLE_MAC.as_slice(),
+                ["", "cmd-x", "cmd-f", "ctrl-tab", "ctrl-shift-tab", "cmd-0"].as_slice(),
+            ),
+            (
+                false,
+                FIXED_BEFORE_TABLE_OTHER.as_slice(),
+                [
+                    "",
+                    "ctrl-c",
+                    "ctrl-v",
+                    "ctrl-a",
+                    "ctrl-x",
+                    "alt-0",
+                    "ctrl-shift-x",
+                ]
+                .as_slice(),
+            ),
+        ] {
+            for chord in fixed {
+                assert!(reserved_on(chord, mac), "{chord} (mac: {mac})");
+            }
+            for chord in free {
+                assert!(!reserved_on(chord, mac), "{chord:?} (mac: {mac})");
+            }
+            for n in 1..=9 {
+                assert!(reserved_on(&pane_slot_on(n, mac), mac));
+                assert!(reserved_on(&tab_slot_on(n, mac), mac));
+            }
+        }
+    }
+
+    #[test]
+    fn a_keymap_file_that_binds_a_fixed_command_loads_without_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut old = Keymap::default();
+        old.0.insert(ShortcutId::Quit, "cmd-j".into());
+        old.0.insert(ShortcutId::Copy, "cmd-j".into());
+        old.0.insert(ShortcutId::HostPicker, "cmd-alt-p".into());
+        old.save(dir.path()).unwrap();
+        let loaded = Keymap::load(dir.path());
+        assert_eq!(loaded.0.len(), 1);
+        assert_eq!(loaded.combo(ShortcutId::HostPicker), "cmd-alt-p");
     }
 
     #[test]

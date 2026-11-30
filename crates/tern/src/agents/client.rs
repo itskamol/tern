@@ -1,15 +1,17 @@
 //! The Agent client: how `tern mcp` and `tern exec` reach tern's local `agent.sock` and what a
 //! failed connection means.
 //!
-//! [`send`] takes one request and says whether it is read-only. It gives back an [`AgentStream`]
-//! of frames that ends in a result, or a [`Failure`] that already carries the meaning: a break
-//! after a command was sent is [`Failure::OutcomeUnknown`], the same break on a read-only request
-//! is [`Failure::TernNotRunning`]. The fronts only turn a [`Failure`] into their own words.
+//! [`send`] takes one request, says whether it is read-only and whether to wait for tern to open.
+//! It gives back an [`AgentStream`] of frames that ends in a result, or a [`Failure`] that already
+//! carries the meaning: a break after a command was sent is [`Failure::OutcomeUnknown`], the same
+//! break on a read-only request is [`Failure::TernNotRunning`]. A caller that agreed to wait is
+//! told "Open Tern to continue." as the stream's first frame and gets the reply when tern listens.
+//! The fronts only turn a [`Failure`] into their own words.
 //! Underneath: bounded newline-delimited JSON framing, cancellation during connect, write and
 //! read, and a `BrokerRequest::Cancel` notification under a short write timeout.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -22,6 +24,10 @@ use super::protocol::{
 use super::store;
 
 const CANCEL_WRITE_TIMEOUT: Duration = Duration::from_millis(500);
+const OPEN_TERN_WAIT: Duration = Duration::from_secs(60);
+const OPEN_TERN_POLL: Duration = Duration::from_millis(250);
+/// What a caller that agreed to wait is told while tern is closed.
+const OPEN_TERN_NOTICE: &str = "Open Tern to continue.";
 
 /// Frame received from the local `agent.sock` broker.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +47,23 @@ pub enum Effect {
     MayChange,
 }
 
+/// Whether a request waits for tern to open when nothing listens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// Fail at once with [`Failure::TernNotRunning`].
+    Never,
+    /// Tell the caller to open tern, then try every `poll` until `limit` has passed.
+    UpTo { limit: Duration, poll: Duration },
+}
+
+impl Wait {
+    /// What an Agent that can show progress gets: a minute, looking four times a second.
+    pub const FOR_TERN_TO_OPEN: Self = Self::UpTo {
+        limit: OPEN_TERN_WAIT,
+        poll: OPEN_TERN_POLL,
+    };
+}
+
 /// One request to send to tern.
 #[derive(Debug, Clone, Copy)]
 pub struct Call<'a> {
@@ -51,6 +74,7 @@ pub struct Call<'a> {
     pub settings_dir: Option<&'a Path>,
     pub request: &'a BrokerRequest,
     pub effect: Effect,
+    pub wait: Wait,
 }
 
 /// Where a connection broke after the request was sent, with the cause.
@@ -125,10 +149,7 @@ fn classify(err: ClientError, effect: Effect) -> Failure {
             tracing::debug!(error = %e, "mcp_broker_unavailable");
             Failure::TernNotRunning {
                 detail: e.to_string(),
-                waitable: matches!(
-                    e.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                ),
+                waitable: is_closed_tern(&e),
             }
         }
         ClientError::WriteFailed(e) => {
@@ -169,17 +190,37 @@ fn classify(err: ClientError, effect: Effect) -> Failure {
 /// # Errors
 /// Returns the [`Failure`] that connecting or writing meant. When nothing listens and
 /// `call.settings_dir` is given, `agents.json` is read: [`Failure::McpDisabled`] if local MCP access
-/// is off, and a not-waitable [`Failure::TernNotRunning`] if the file cannot be read.
+/// is off, and a not-waitable [`Failure::TernNotRunning`] if the file cannot be read. When
+/// nothing listens, the settings allow it and `call.wait` says to wait, the stream comes back
+/// waiting instead of failing: see [`AgentStream::next_frame`].
 pub async fn send(
     call: &Call<'_>,
     cancel_rx: watch::Receiver<bool>,
 ) -> Result<AgentStream, Failure> {
     let session = match ClientSession::connect(call.socket, call.request, cancel_rx.clone()).await {
         Ok(session) => session,
-        Err(err) => return Err(after_connect_failure(call, err, &cancel_rx).await),
+        Err(err) => {
+            let failure = after_connect_failure(call, err, &cancel_rx).await;
+            return match (failure, call.wait) {
+                (Failure::TernNotRunning { waitable: true, .. }, Wait::UpTo { limit, poll }) => {
+                    Ok(AgentStream {
+                        phase: Phase::Waiting(Waiting {
+                            socket: call.socket.to_path_buf(),
+                            request: call.request.clone(),
+                            poll,
+                            deadline: tokio::time::Instant::now() + limit,
+                            told: false,
+                            cancel_rx,
+                        }),
+                        effect: call.effect,
+                    })
+                }
+                (failure, _) => Err(failure),
+            };
+        }
     };
     Ok(AgentStream {
-        session,
+        phase: Phase::Connected(session),
         effect: call.effect,
     })
 }
@@ -217,21 +258,84 @@ async fn after_connect_failure(
 
 /// The frames of one exchange, ending in [`ClientFrame::Result`].
 pub struct AgentStream {
-    session: ClientSession,
+    phase: Phase,
     effect: Effect,
+}
+
+enum Phase {
+    Waiting(Waiting),
+    Connected(ClientSession),
+}
+
+/// A request that has not reached tern yet because nothing listens.
+struct Waiting {
+    socket: PathBuf,
+    request: BrokerRequest,
+    poll: Duration,
+    deadline: tokio::time::Instant,
+    /// The caller has been told to open tern.
+    told: bool,
+    cancel_rx: watch::Receiver<bool>,
+}
+
+impl Waiting {
+    /// Tries every `poll` until tern listens or the deadline has passed. The settings are not read
+    /// again: they were looked at once, and a person who enables MCP access while this waits
+    /// is served by the next request.
+    async fn until_listening(&mut self, effect: Effect) -> Result<ClientSession, Failure> {
+        loop {
+            tokio::select! {
+                biased;
+                _ = self.cancel_rx.wait_for(|&cancelled| cancelled) => return Err(Failure::Cancelled),
+                () = tokio::time::sleep(self.poll) => {}
+            }
+            match ClientSession::connect(&self.socket, &self.request, self.cancel_rx.clone()).await
+            {
+                Ok(session) => return Ok(session),
+                Err(ClientError::Unavailable(e))
+                    if is_closed_tern(&e) && tokio::time::Instant::now() < self.deadline => {}
+                Err(err) => return Err(classify(err, effect)),
+            }
+        }
+    }
 }
 
 impl AgentStream {
     /// Reads the next frame, sending `BrokerRequest::Cancel` if the caller cancels.
     ///
+    /// A stream that is waiting for tern first gives [`ClientFrame::Progress`] "Open Tern to
+    /// continue.", then reads on once tern listens. Cancelling ends the wait at once. When the
+    /// limit passes it fails with a waitable [`Failure::TernNotRunning`].
+    ///
     /// # Errors
     /// Returns the [`Failure`] that a cancel, a break or a bad frame meant.
     pub async fn next_frame(&mut self) -> Result<ClientFrame, Failure> {
-        self.session
-            .next_frame()
-            .await
-            .map_err(|err| classify(err, self.effect))
+        loop {
+            let waiting = match &mut self.phase {
+                Phase::Connected(session) => {
+                    return session
+                        .next_frame()
+                        .await
+                        .map_err(|err| classify(err, self.effect));
+                }
+                Phase::Waiting(waiting) => waiting,
+            };
+            if !waiting.told {
+                waiting.told = true;
+                return Ok(ClientFrame::Progress(OPEN_TERN_NOTICE.to_owned()));
+            }
+            let session = waiting.until_listening(self.effect).await?;
+            self.phase = Phase::Connected(session);
+        }
     }
+}
+
+/// Nothing is listening on the socket, so opening tern would make the request work.
+fn is_closed_tern(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+    )
 }
 
 #[cfg(unix)]

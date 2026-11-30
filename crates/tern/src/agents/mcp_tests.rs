@@ -1,18 +1,87 @@
 #![allow(clippy::unwrap_used)]
 
+use std::time::Duration;
+
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 
 use super::*;
-use crate::agents::protocol::{BrokerMessage, read_line_bounded};
+use crate::agents::protocol::{AgentError, AgentErrorCode, BrokerMessage};
+
+/// The one fake broker of these tests. It listens on `sock`, takes a connection per step, reads
+/// the request and does what the step says. `finish` gives the requests it was sent, in order.
+#[cfg(unix)]
+struct FakeBroker {
+    seen: std::sync::Arc<std::sync::Mutex<Vec<BrokerRequest>>>,
+    task: tokio::task::JoinHandle<()>,
+}
 
 #[cfg(unix)]
-async fn accept_within(listener: &tokio::net::UnixListener) -> tokio::net::UnixStream {
-    let accepted = tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept()).await;
-    assert!(
-        accepted.is_ok(),
-        "timed out waiting for tern mcp to connect to fake broker (check Unix socket permissions)"
-    );
-    accepted.unwrap().unwrap().0
+enum Step {
+    /// Answer with these frames.
+    Frames(Vec<BrokerMessage>),
+    /// Hang up without answering.
+    HangUp,
+    /// Answer with bytes that are not UTF-8.
+    Garbage,
+    /// Say `ready`, then wait for what the front sends next (a cancel) and answer late, as a
+    /// broker that is slow to notice would.
+    Stall(tokio::sync::oneshot::Sender<()>),
+}
+
+#[cfg(unix)]
+impl FakeBroker {
+    fn start(sock: &std::path::Path, steps: Vec<Step>) -> Self {
+        let listener = tokio::net::UnixListener::bind(sock).unwrap();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = seen.clone();
+        let task = tokio::spawn(async move {
+            for step in steps {
+                let (stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let (r, mut w) = stream.into_split();
+                let mut r = BufReader::new(r);
+                let mut line = String::new();
+                r.read_line(&mut line).await.unwrap();
+                record
+                    .lock()
+                    .unwrap()
+                    .push(serde_json::from_str(&line).unwrap());
+                match step {
+                    Step::Frames(frames) => {
+                        for frame in frames {
+                            write_json_line(&mut w, &frame).await.unwrap();
+                        }
+                    }
+                    Step::HangUp => {}
+                    Step::Garbage => {
+                        w.write_all(b"\xff\xfe\n").await.unwrap();
+                        w.flush().await.unwrap();
+                    }
+                    Step::Stall(ready) => {
+                        let _ = ready.send(());
+                        line.clear();
+                        if r.read_line(&mut line).await.is_ok_and(|n| n > 0) {
+                            record
+                                .lock()
+                                .unwrap()
+                                .push(serde_json::from_str(&line).unwrap());
+                            let late = AgentError::new(AgentErrorCode::Denied, "cancelled");
+                            let late = BrokerMessage::Result(BrokerResult::Error(late));
+                            let _ = write_json_line(&mut w, &late).await;
+                        }
+                    }
+                }
+            }
+        });
+        Self { seen, task }
+    }
+
+    async fn finish(self) -> Vec<BrokerRequest> {
+        self.task.await.unwrap();
+        self.seen.lock().unwrap().clone()
+    }
 }
 
 #[cfg(unix)]
@@ -53,10 +122,11 @@ async fn initialize_ping_tools_list_and_closed_tern_recovery_work_without_restar
     let (server_tx, client_rx) = tokio::io::duplex(64 * 1024);
     let mut client_rx = BufReader::new(client_rx);
 
-    let server = tokio::spawn(serve_stdio(
+    let server = tokio::spawn(serve_stdio_in(
         BufReader::new(server_rx),
         server_tx,
         sock.clone(),
+        Some(dir.path().to_path_buf()),
     ));
 
     // 1. initialize works while tern is closed and records clientInfo.name.
@@ -109,17 +179,22 @@ async fn initialize_ping_tools_list_and_closed_tern_recovery_work_without_restar
     );
 
     // 4. tools/call while closed returns tern_not_running and keeps tern mcp alive.
-    let closed = exchange(
-        &mut client_tx,
-        &mut client_rx,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 4,
-            "method": "tools/call",
-            "params": { "name": "list_hosts", "arguments": {} }
-        }),
+    // Without a progress token the answer is at once: a front that waited would take a minute.
+    let closed = tokio::time::timeout(
+        Duration::from_secs(5),
+        exchange(
+            &mut client_tx,
+            &mut client_rx,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": { "name": "list_hosts", "arguments": {} }
+            }),
+        ),
     )
-    .await;
+    .await
+    .unwrap();
     assert_eq!(closed["result"]["isError"], true);
     assert_eq!(
         closed["result"]["structuredContent"]["error"],
@@ -155,43 +230,20 @@ async fn initialize_ping_tools_list_and_closed_tern_recovery_work_without_restar
             json!({"progressToken": "opening", "progress": 1, "message": "Open Tern to continue."})
         );
 
-        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
-        let fake_broker = tokio::spawn(async move {
-            let stream = accept_within(&listener).await;
-            let (r, mut w) = stream.into_split();
-            let mut r = BufReader::new(r);
-            let line = read_line_bounded(&mut r, MAX_FRAME_BYTES)
-                .await
-                .unwrap()
-                .unwrap();
-            let req: BrokerRequest = serde_json::from_str(&line).unwrap();
-            assert_eq!(
-                req,
-                BrokerRequest::ListHosts {
-                    caller: Some("Cursor".into()),
-                    query: None,
-                }
-            );
-            write_json_line(
-                &mut w,
-                &BrokerMessage::Progress {
+        let broker = FakeBroker::start(
+            &sock,
+            vec![Step::Frames(vec![
+                BrokerMessage::Progress {
                     message: "checking...".into(),
                 },
-            )
-            .await
-            .unwrap();
-            write_json_line(
-                &mut w,
-                &BrokerMessage::Result(BrokerResult::Ok {
+                BrokerMessage::Result(BrokerResult::Ok {
                     data: json!({
                         "hosts": [{ "alias": "staging", "host": "10.0.0.10", "user": "deploy", "port": 22, "grant_active": false }],
                         "usage": "call run_command"
                     }),
                 }),
-            )
-            .await
-            .unwrap();
-        });
+            ])],
+        );
 
         let recovered: Value = tokio::time::timeout(Duration::from_secs(5), async {
             let mut line = String::new();
@@ -207,7 +259,13 @@ async fn initialize_ping_tools_list_and_closed_tern_recovery_work_without_restar
         })
         .await
         .unwrap();
-        fake_broker.await.unwrap();
+        assert_eq!(
+            broker.finish().await,
+            vec![BrokerRequest::ListHosts {
+                caller: Some("Cursor".into()),
+                query: None,
+            }]
+        );
         assert_eq!(recovered["id"], 5);
         assert_eq!(recovered["result"]["isError"], false);
         assert_eq!(
@@ -245,46 +303,8 @@ async fn initialize_ping_tools_list_and_closed_tern_recovery_work_without_restar
 async fn notifications_cancelled_with_string_id_sends_broker_cancel_and_suppresses_response() {
     let dir = tempfile::tempdir().unwrap();
     let sock = dir.path().join("agent.sock");
-    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
-
     let (broker_ready_tx, broker_ready_rx) = tokio::sync::oneshot::channel::<()>();
-    let (cancel_seen_tx, cancel_seen_rx) = tokio::sync::oneshot::channel::<BrokerRequest>();
-
-    let fake_broker = tokio::spawn(async move {
-        let stream = accept_within(&listener).await;
-        let (r, mut w) = stream.into_split();
-        let mut r = BufReader::new(r);
-        let first = read_line_bounded(&mut r, MAX_FRAME_BYTES)
-            .await
-            .unwrap()
-            .unwrap();
-        let req: BrokerRequest = serde_json::from_str(&first).unwrap();
-        assert!(matches!(
-            req,
-            BrokerRequest::RunCommand {
-                wants_progress: true,
-                ..
-            }
-        ));
-        let _ = broker_ready_tx.send(());
-
-        let second = read_line_bounded(&mut r, MAX_FRAME_BYTES)
-            .await
-            .unwrap()
-            .unwrap();
-        let cancel_req: BrokerRequest = serde_json::from_str(&second).unwrap();
-        let _ = cancel_seen_tx.send(cancel_req);
-
-        // Even if the broker still writes a late result, tern mcp must suppress it.
-        let _ = write_json_line(
-            &mut w,
-            &BrokerMessage::Result(BrokerResult::Error(AgentError::new(
-                AgentErrorCode::Denied,
-                "cancelled",
-            ))),
-        )
-        .await;
-    });
+    let broker = FakeBroker::start(&sock, vec![Step::Stall(broker_ready_tx)]);
 
     let (mut client_tx, server_rx) = tokio::io::duplex(64 * 1024);
     let (server_tx, client_rx) = tokio::io::duplex(64 * 1024);
@@ -318,9 +338,17 @@ async fn notifications_cancelled_with_string_id_sends_broker_cancel_and_suppress
     client_tx.write_all(&cbytes).await.unwrap();
     client_tx.flush().await.unwrap();
 
-    let cancel_frame = recv_within(cancel_seen_rx, "broker cancel frame").await;
-    assert_eq!(cancel_frame, BrokerRequest::Cancel);
-    fake_broker.await.unwrap();
+    let seen = broker.finish().await;
+    assert!(matches!(
+        seen.as_slice(),
+        [
+            BrokerRequest::RunCommand {
+                wants_progress: true,
+                ..
+            },
+            BrokerRequest::Cancel
+        ]
+    ));
 
     // Next ping responds immediately with its own id (no suppressed response for req-str-1).
     let pong = exchange(
@@ -530,7 +558,6 @@ async fn output_schema_matches_ok_nonzero_exit_and_preserves_vault_locked_reason
 
     let dir = tempfile::tempdir().unwrap();
     let sock = dir.path().join("agent.sock");
-    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
 
     let scripted_results = vec![
         BrokerResult::Ok {
@@ -591,20 +618,13 @@ async fn output_schema_matches_ok_nonzero_exit_and_preserves_vault_locked_reason
         )),
     ];
 
-    let fake_broker = tokio::spawn(async move {
-        for result in scripted_results {
-            let stream = accept_within(&listener).await;
-            let (r, mut w) = stream.into_split();
-            let mut r = BufReader::new(r);
-            let _ = read_line_bounded(&mut r, MAX_FRAME_BYTES)
-                .await
-                .unwrap()
-                .unwrap();
-            write_json_line(&mut w, &BrokerMessage::Result(result))
-                .await
-                .unwrap();
-        }
-    });
+    let broker = FakeBroker::start(
+        &sock,
+        scripted_results
+            .into_iter()
+            .map(|result| Step::Frames(vec![BrokerMessage::Result(result)]))
+            .collect(),
+    );
 
     let (mut client_tx, server_rx) = tokio::io::duplex(64 * 1024);
     let (server_tx, client_rx) = tokio::io::duplex(64 * 1024);
@@ -710,7 +730,7 @@ async fn output_schema_matches_ok_nonzero_exit_and_preserves_vault_locked_reason
         serde_json::from_str(locked_res["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(text_json["reason"], "vault_locked");
 
-    fake_broker.await.unwrap();
+    assert_eq!(broker.finish().await.len(), 4);
     drop(client_tx);
     server.await.unwrap().unwrap();
 }
@@ -720,36 +740,17 @@ async fn output_schema_matches_ok_nonzero_exit_and_preserves_vault_locked_reason
 async fn list_hosts_forwards_query_and_rejects_non_string_query() {
     let dir = tempfile::tempdir().unwrap();
     let sock = dir.path().join("agent.sock");
-    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
-
-    let fake_broker = tokio::spawn(async move {
-        let stream = accept_within(&listener).await;
-        let (r, mut w) = stream.into_split();
-        let mut r = BufReader::new(r);
-        let line = read_line_bounded(&mut r, MAX_FRAME_BYTES)
-            .await
-            .unwrap()
-            .unwrap();
-        let req: BrokerRequest = serde_json::from_str(&line).unwrap();
-        assert_eq!(
-            req,
-            BrokerRequest::ListHosts {
-                caller: None,
-                query: Some("alpha".into()),
-            }
-        );
-        write_json_line(
-            &mut w,
-            &BrokerMessage::Result(BrokerResult::Ok {
+    let broker = FakeBroker::start(
+        &sock,
+        vec![Step::Frames(vec![BrokerMessage::Result(
+            BrokerResult::Ok {
                 data: json!({
                     "hosts": [{ "alias": "alpha", "host": "10.0.0.5", "user": "deploy", "port": 22, "grant_active": true }],
                     "usage": "call run_command"
                 }),
-            }),
-        )
-        .await
-        .unwrap();
-    });
+            },
+        )])],
+    );
 
     let (mut client_tx, server_rx) = tokio::io::duplex(64 * 1024);
     let (server_tx, client_rx) = tokio::io::duplex(64 * 1024);
@@ -767,7 +768,13 @@ async fn list_hosts_forwards_query_and_rejects_non_string_query() {
         }),
     )
     .await;
-    fake_broker.await.unwrap();
+    assert_eq!(
+        broker.finish().await,
+        vec![BrokerRequest::ListHosts {
+            caller: None,
+            query: Some("alpha".into()),
+        }]
+    );
     assert_eq!(res["result"]["isError"], false);
     assert_eq!(
         res["result"]["structuredContent"]["hosts"][0]["grant_active"],
@@ -786,6 +793,59 @@ async fn list_hosts_forwards_query_and_rejects_non_string_query() {
     )
     .await;
     assert_eq!(bad["error"]["code"], ERR_INVALID_PARAMS);
+
+    drop(client_tx);
+    server.await.unwrap().unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn closed_tern_with_local_mcp_access_off_asks_to_enable_it_and_does_not_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::agents::store::save(
+        dir.path(),
+        &crate::agents::store::AgentConfig {
+            enabled: false,
+            paused: false,
+        },
+    )
+    .unwrap();
+    let (mut client_tx, server_rx) = tokio::io::duplex(64 * 1024);
+    let (server_tx, client_rx) = tokio::io::duplex(64 * 1024);
+    let mut client_rx = BufReader::new(client_rx);
+    let server = tokio::spawn(serve_stdio_in(
+        BufReader::new(server_rx),
+        server_tx,
+        dir.path().join("agent.sock"),
+        Some(dir.path().to_path_buf()),
+    ));
+
+    // A progress token would make a closed tern worth waiting for; a disabled one is not.
+    let res = tokio::time::timeout(
+        Duration::from_secs(5),
+        exchange(
+            &mut client_tx,
+            &mut client_rx,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "list_hosts", "_meta": {"progressToken": "p"}}
+            }),
+        ),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(res["result"]["isError"], true);
+    assert_eq!(
+        res["result"]["structuredContent"]["error"],
+        "tern_not_running"
+    );
+    assert_eq!(
+        res["result"]["structuredContent"]["message"],
+        "Ask the user to open Tern and enable local MCP access, then retry."
+    );
 
     drop(client_tx);
     server.await.unwrap().unwrap();
@@ -878,31 +938,11 @@ async fn post_connect_broker_drop_returns_unknown_outcome_for_run_command_and_te
 
     // 2. Post-connect drops (EOF and read error) map to unknown_outcome for run_command
     //    and tern_not_running for read-only list_hosts.
-    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
-    let fake_broker = tokio::spawn(async move {
-        // Call 1 (run_command) & Call 2 (list_hosts): read request then drop without replying.
-        for _ in 0..2 {
-            let stream = accept_within(&listener).await;
-            let (r, _w) = stream.into_split();
-            let mut r = BufReader::new(r);
-            let _ = read_line_bounded(&mut r, MAX_FRAME_BYTES)
-                .await
-                .unwrap()
-                .unwrap();
-        }
-        // Call 3 (run_command) & Call 4 (list_hosts): send invalid UTF-8 to trigger ReadFailed.
-        for _ in 0..2 {
-            let stream = accept_within(&listener).await;
-            let (r, mut w) = stream.into_split();
-            let mut r = BufReader::new(r);
-            let _ = read_line_bounded(&mut r, MAX_FRAME_BYTES)
-                .await
-                .unwrap()
-                .unwrap();
-            w.write_all(b"\xff\xfe\n").await.unwrap();
-            w.flush().await.unwrap();
-        }
-    });
+    // Calls 1 (run_command) and 2 (list_hosts) are hung up on; 3 and 4 get bytes that are not UTF-8.
+    let broker = FakeBroker::start(
+        &sock,
+        vec![Step::HangUp, Step::HangUp, Step::Garbage, Step::Garbage],
+    );
 
     let (mut client_tx, server_rx) = tokio::io::duplex(64 * 1024);
     let (server_tx, client_rx) = tokio::io::duplex(64 * 1024);
@@ -1004,7 +1044,7 @@ async fn post_connect_broker_drop_returns_unknown_outcome_for_run_command_and_te
         "tern_not_running"
     );
 
-    fake_broker.await.unwrap();
+    assert_eq!(broker.finish().await.len(), 4);
     drop(client_tx);
     server.await.unwrap().unwrap();
 }
@@ -1045,51 +1085,19 @@ async fn mcp_stdio_logs_start_finish_cancel_and_eof_with_in_flight_calls() {
 
     let dir = tempfile::tempdir().unwrap();
     let sock = dir.path().join("agent.sock");
-    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
 
     let (cancel_ready_tx, cancel_ready_rx) = tokio::sync::oneshot::channel::<()>();
     let (eof_ready_tx, eof_ready_rx) = tokio::sync::oneshot::channel::<()>();
-
-    let fake_broker = tokio::spawn(async move {
-        // 1. Completed call.
-        let stream = accept_within(&listener).await;
-        let (r, mut w) = stream.into_split();
-        let mut r = BufReader::new(r);
-        let _ = read_line_bounded(&mut r, MAX_FRAME_BYTES)
-            .await
-            .unwrap()
-            .unwrap();
-        write_json_line(
-            &mut w,
-            &BrokerMessage::Result(BrokerResult::Ok {
+    let fake_broker = FakeBroker::start(
+        &sock,
+        vec![
+            Step::Frames(vec![BrokerMessage::Result(BrokerResult::Ok {
                 data: json!({ "hosts": [], "usage": "call run_command" }),
-            }),
-        )
-        .await
-        .unwrap();
-
-        // 2. Call cancelled via notifications/cancelled.
-        let stream = accept_within(&listener).await;
-        let (r, _w) = stream.into_split();
-        let mut r = BufReader::new(r);
-        let _ = read_line_bounded(&mut r, MAX_FRAME_BYTES)
-            .await
-            .unwrap()
-            .unwrap();
-        let _ = cancel_ready_tx.send(());
-        let _ = read_line_bounded(&mut r, MAX_FRAME_BYTES).await;
-
-        // 3. Call still in flight when client closes stdin (EOF).
-        let stream = accept_within(&listener).await;
-        let (r, _w) = stream.into_split();
-        let mut r = BufReader::new(r);
-        let _ = read_line_bounded(&mut r, MAX_FRAME_BYTES)
-            .await
-            .unwrap()
-            .unwrap();
-        let _ = eof_ready_tx.send(());
-        let _ = read_line_bounded(&mut r, MAX_FRAME_BYTES).await;
-    });
+            })]),
+            Step::Stall(cancel_ready_tx),
+            Step::Stall(eof_ready_tx),
+        ],
+    );
 
     let (mut client_tx, server_rx) = tokio::io::duplex(64 * 1024);
     let (server_tx, client_rx) = tokio::io::duplex(64 * 1024);
@@ -1155,7 +1163,7 @@ async fn mcp_stdio_logs_start_finish_cancel_and_eof_with_in_flight_calls() {
 
     drop(client_tx);
     server.await.unwrap().unwrap();
-    fake_broker.await.unwrap();
+    fake_broker.finish().await;
 
     let raw = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
     let events: Vec<Value> = raw
@@ -1256,33 +1264,15 @@ fn output_schema_allows_additive_broker_fields_for_forward_compatibility() {
 #[cfg(unix)]
 #[tokio::test]
 async fn undecodable_chunk_returns_malformed_response_error_in_mcp() {
-    use crate::agents::protocol::{BrokerMessage, write_json_line};
-
     let dir = tempfile::tempdir().unwrap();
     let sock = dir.path().join("agent.sock");
-    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
-
-    let broker = tokio::spawn(async move {
-        let (stream, _) =
-            tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
-                .await
-                .unwrap()
-                .unwrap();
-        let (read_half, mut write_half) = stream.into_split();
-        let mut lines = BufReader::new(read_half).lines();
-        let _req = lines.next_line().await.unwrap().unwrap();
-
-        write_json_line(
-            &mut write_half,
-            &BrokerMessage::StdoutChunk {
+    let broker = FakeBroker::start(
+        &sock,
+        vec![Step::Frames(vec![
+            BrokerMessage::StdoutChunk {
                 data_b64: "!!!not-base64!!!".into(),
             },
-        )
-        .await
-        .unwrap();
-        write_json_line(
-            &mut write_half,
-            &BrokerMessage::Result(BrokerResult::Ok {
+            BrokerMessage::Result(BrokerResult::Ok {
                 data: json!({
                     "host": "alpha",
                     "exit_code": 0,
@@ -1293,10 +1283,8 @@ async fn undecodable_chunk_returns_malformed_response_error_in_mcp() {
                     "duration_ms": 5
                 }),
             }),
-        )
-        .await
-        .unwrap();
-    });
+        ])],
+    );
 
     let (mut client_tx, server_rx) = tokio::io::duplex(64 * 1024);
     let (server_tx, client_rx) = tokio::io::duplex(64 * 1024);
@@ -1323,6 +1311,6 @@ async fn undecodable_chunk_returns_malformed_response_error_in_mcp() {
     );
 
     drop(client_tx);
-    broker.await.unwrap();
+    broker.finish().await;
     server.await.unwrap().unwrap();
 }

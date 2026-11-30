@@ -259,7 +259,7 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.main_area.overlay() != Some(crate::main_area::Overlay::QuitAsk) {
+        if !self.is_overlay_open(crate::main_area::Overlay::QuitAsk) {
             return None;
         }
         let t = self.theme;
