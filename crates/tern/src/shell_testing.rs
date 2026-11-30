@@ -109,6 +109,18 @@ impl TestShell {
         self.app.run_until_parked();
     }
 
+    /// Draws one frame so the window's rendered dispatch tree reflects its action handlers.
+    pub fn draw(&mut self) {
+        let handle: gpui::AnyWindowHandle = self.window.into();
+        self.app.update(|cx| {
+            cx.update_window(handle, |_, window, cx| {
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        });
+        self.app.run_until_parked();
+    }
+
     pub fn update<R>(
         &mut self,
         f: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) -> R,

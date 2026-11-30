@@ -529,3 +529,105 @@ fn the_fixed_bindings_are_the_fixed_rows_with_a_chord_on_each_platform() {
         vec![("ctrl-shift-q".to_owned(), "tern::Quit", false)]
     );
 }
+
+/// Command rows that the main window is intentionally not responsible for handling, with the
+/// reason each lives elsewhere. Every other row in `COMMANDS` must have a handler on the main
+/// window so a new command cannot be added without wiring one.
+const NOT_HANDLED_BY_MAIN_WINDOW: &[(ShortcutId, &str)] = &[
+    // App-wide menu and window-management commands, wired in `chrome::init_menus`.
+    (ShortcutId::Quit, "handled app-wide in chrome::init_menus"),
+    (ShortcutId::Hide, "handled app-wide in chrome::init_menus"),
+    (
+        ShortcutId::HideOthers,
+        "handled app-wide in chrome::init_menus",
+    ),
+    (
+        ShortcutId::ShowAll,
+        "handled app-wide in chrome::init_menus",
+    ),
+    (
+        ShortcutId::Minimize,
+        "handled app-wide in chrome::init_menus",
+    ),
+    (
+        ShortcutId::ZoomWindow,
+        "handled app-wide in chrome::init_menus",
+    ),
+    (
+        ShortcutId::FullScreen,
+        "handled app-wide in chrome::init_menus",
+    ),
+    (
+        ShortcutId::BringAllToFront,
+        "handled app-wide in chrome::init_menus",
+    ),
+    (ShortcutId::Help, "handled app-wide in chrome::init_menus"),
+    // Held chords, handled by focused child views rather than the main window.
+    (
+        ShortcutId::Cut,
+        "held chord handled by TextInput when a text field is focused",
+    ),
+    (
+        ShortcutId::Copy,
+        "held chord handled by TextInput or the terminal when focused",
+    ),
+    (
+        ShortcutId::Paste,
+        "held chord handled by TextInput or the terminal when focused",
+    ),
+    (
+        ShortcutId::SelectAll,
+        "held chord handled by TextInput when a text field is focused",
+    ),
+    (
+        ShortcutId::TerminalFind,
+        "held chord with no GPUI action, handled directly by the terminal view",
+    ),
+];
+
+#[test]
+fn every_command_row_has_a_handler_in_the_main_window_or_a_named_exception() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = crate::shell::testing::TestShell::open(dir.path());
+    shell.draw();
+
+    let mut exceptions = std::collections::BTreeMap::new();
+    for &(id, reason) in NOT_HANDLED_BY_MAIN_WINDOW {
+        assert!(!reason.is_empty(), "{id:?} exception has an empty reason");
+        assert!(
+            exceptions.insert(id, reason).is_none(),
+            "{id:?} appears twice in NOT_HANDLED_BY_MAIN_WINDOW"
+        );
+        assert!(
+            by_id(id).is_some(),
+            "{id:?} is listed in NOT_HANDLED_BY_MAIN_WINDOW but is not in COMMANDS"
+        );
+    }
+
+    let (missing, unexpected) = shell.update(|_, window, cx| {
+        let mut missing = Vec::new();
+        let mut unexpected = Vec::new();
+        for cmd in COMMANDS {
+            let handled = cmd
+                .action
+                .is_some_and(|make| window.is_action_available(&*make(), cx));
+            if let Some(&reason) = exceptions.get(&cmd.id) {
+                if handled {
+                    unexpected.push((cmd.id, reason));
+                }
+            } else if !handled {
+                missing.push(cmd.id);
+            }
+        }
+        (missing, unexpected)
+    });
+
+    assert!(
+        missing.is_empty(),
+        "commands without a handler in the main window: {missing:?}"
+    );
+    assert!(
+        unexpected.is_empty(),
+        "exceptions that are actually handled by the main window (remove from NOT_HANDLED_BY_MAIN_WINDOW): {unexpected:?}"
+    );
+}
