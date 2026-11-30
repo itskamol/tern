@@ -10,6 +10,7 @@ mod chrome;
 mod clipboard;
 mod command_history;
 mod command_history_window;
+mod commands;
 mod connections;
 mod decision_center;
 mod decisions;
