@@ -119,11 +119,7 @@ impl FilesPanel {
 
     fn path_bar(&self, hidden: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
-        let cwd = self
-            .listing
-            .as_ref()
-            .map(|l| l.dir.cwd.clone())
-            .unwrap_or_default();
+        let cwd = self.model.dir().map(|d| d.cwd.clone()).unwrap_or_default();
         let parts = if cwd.is_empty() {
             Vec::new()
         } else {
@@ -293,10 +289,8 @@ impl FilesPanel {
 
     fn body(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
-        let (load, count) = match &self.listing {
-            Some(l) => (l.load.clone(), l.dir.visible_len()),
-            None => (Load::Loading, 0),
-        };
+        let load = self.load();
+        let count = self.model.dir().map_or(0, |d| d.visible_len());
         match load {
             Load::Failed(why) => div()
                 .p(px(12.))
@@ -342,7 +336,7 @@ impl FilesPanel {
         let t = self.theme;
         let now = SystemTime::now();
         let with_modified = self.width >= MODIFIED_MIN_PANEL;
-        let Some(listing) = self.listing.as_ref() else {
+        let Some(dir) = self.model.dir() else {
             return Vec::new();
         };
         let edit = self.model.edit().cloned();
@@ -351,10 +345,10 @@ impl FilesPanel {
             _ => Vec::new(),
         };
         // The question goes in the first row it is about, in the order shown.
-        let asks_on = (0..listing.dir.visible_len())
-            .find(|ix| listing.row(*ix).is_some_and(|e| deleting.contains(&e.path)));
+        let asks_on = (0..dir.visible_len())
+            .find(|ix| dir.row(*ix).is_some_and(|e| deleting.contains(&e.path)));
         range
-            .filter_map(|ix| listing.row(ix).map(|e| (ix, e)))
+            .filter_map(|ix| dir.row(ix).map(|e| (ix, e)))
             .map(|(ix, e)| {
                 let selected = self.model.is_picked(&e.path);
                 let renaming = matches!(&edit, Some(Edit::Rename(p)) if *p == e.path)
