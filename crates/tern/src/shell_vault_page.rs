@@ -182,7 +182,7 @@ impl Shell {
             ));
         }
         for (ix, key) in list.iter().enumerate() {
-            let (title, sub) = describe_entry(key, self.saved.hosts());
+            let (title, sub) = describe_entry(key, Self::saved(cx).hosts());
             let group: SharedString = format!("vault-entry-{ix}").into();
             let (menu_key, trash_key, copy_key) = (key.clone(), key.clone(), key.clone());
             let is_key = matches!(key, Key::SshKey { .. });

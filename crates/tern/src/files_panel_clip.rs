@@ -83,7 +83,7 @@ impl FilesPanel {
             self.picked_entries()
         } else {
             let listing = self.listing.as_ref()?;
-            let one = listing.dir.entries.iter().find(|e| e.path == rows.path)?;
+            let one = listing.dir.rows().find(|e| e.path == rows.path)?;
             vec![one.clone()]
         };
         self.carry(entries)

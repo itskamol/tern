@@ -150,7 +150,7 @@ impl Shell {
         if !self.settings.reopen_tabs {
             return;
         }
-        let Some(saved) = crate::settings::dir().and_then(|d| SavedTabs::load(&d)) else {
+        let Some(saved) = self.config_dir.as_deref().and_then(SavedTabs::load) else {
             return;
         };
         let mut reopened = Vec::new();
@@ -158,7 +158,7 @@ impl Shell {
             let SavedKind::Ssh { alias } = &saved_tab.kind else {
                 continue;
             };
-            let spec = match self.saved.hosts().iter().find(|h| &h.alias == alias) {
+            let spec = match Self::saved(cx).hosts().iter().find(|h| &h.alias == alias) {
                 Some(host) => ConnectSpec::from_host_entry(host),
                 None => ConnectSpec::parse(alias),
             };

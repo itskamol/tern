@@ -14,13 +14,13 @@ use std::sync::Arc;
 use gpui::{ClipboardItem, Context, Entity, FocusHandle, Subscription, WeakEntity};
 use tern_ssh::{FileEntry, FileError, FileSource, SftpFiles};
 
-use crate::directory_pane::{DirectoryPane, Ticket, list_dir};
+use crate::activity_log::ActivityLog;
+use crate::directory_pane::{Answer, DirectoryPane, Outcome};
 use crate::files_model::SortKey;
 use crate::files_panel_clip::Carried;
 use crate::files_panel_model::{FilesPanelModel, Link, Place, SNIPPET, Shown};
 use crate::files_panel_send::{SendMenu, SendTo};
 use crate::session::Session;
-use crate::shell::Shell;
 use crate::split::PaneId;
 use crate::text_input::TextInput;
 use crate::theme::Theme;
@@ -95,7 +95,6 @@ pub struct FilesPanel {
     /// The panel's width, which decides how many columns fit.
     pub(crate) width: f32,
     pub(crate) transfers: Entity<Transfers>,
-    shell: WeakEntity<Shell>,
     pub(crate) rt: tokio::runtime::Handle,
     /// Where F2, ⌘⌫, Enter and Escape go once a row has been clicked.
     pub(crate) focus: FocusHandle,
@@ -112,7 +111,6 @@ pub struct FilesPanel {
 impl FilesPanel {
     pub fn new(
         transfers: Entity<Transfers>,
-        shell: WeakEntity<Shell>,
         theme: Theme,
         width: f32,
         cx: &mut Context<Self>,
@@ -130,7 +128,6 @@ impl FilesPanel {
             theme,
             width,
             transfers,
-            shell,
             rt: crate::platform::SshRuntime::handle(cx),
             focus: cx.focus_handle(),
             rename_input: None,
@@ -312,61 +309,40 @@ impl FilesPanel {
         let Some(l) = self.listing.as_mut() else {
             return;
         };
-        let ticket = l.dir.begin_request();
-        l.asked = Some((epoch, place.clone()));
-        if l.dir.entries.is_empty() {
+        let ask = l.dir.ask(place.clone());
+        l.asked = Some((epoch, place));
+        if !l.dir.has_entries() {
             l.load = Load::Loading;
         }
         cx.notify();
-        let target = match place {
-            Place::Path(path) => Some(path),
-            Place::Home => None,
-        };
         let rt = self.rt.clone();
         cx.spawn(async move |this, cx| {
-            let found = rt.spawn(list_dir(source, target)).await;
-            let _ = this.update(cx, |this, cx| this.listed(pane, ticket, found, cx));
+            let answer = ask.run(&rt, source).await;
+            let _ = this.update(cx, |this, cx| this.listed(pane, answer, cx));
         })
         .detach();
     }
 
-    fn listed(
-        &mut self,
-        pane: PaneId,
-        ticket: Ticket,
-        found: Result<Result<(String, Vec<FileEntry>), FileError>, tokio::task::JoinError>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(l) = self.listing.as_mut() else {
+    fn listed(&mut self, pane: PaneId, answer: Answer, cx: &mut Context<Self>) {
+        let Some(l) = self.listing.as_mut().filter(|l| l.pane == pane) else {
             return;
         };
-        if l.pane != pane || !l.dir.is_wanted(ticket) {
-            return;
-        }
-        match found {
-            Ok(Ok((path, entries))) => {
-                tracing::info!(count = entries.len(), "files_panel_list");
-                let same_folder = l.dir.cwd == path;
-                l.dir.accept_list(ticket, &path, entries);
+        match l.dir.accept(answer) {
+            Outcome::Stale => return,
+            Outcome::Listed { moved } => {
                 l.load = Load::Ready;
-                if same_folder {
+                if moved {
+                    self.model.clear_picked();
+                } else {
                     let valid = l.paths();
                     self.model.keep_picked(&valid);
-                } else {
-                    self.model.clear_picked();
                 }
             }
-            Ok(Err(e)) => {
-                tracing::warn!(error = %e, "files_panel_list_failed");
-                l.dir.finish_pending(ticket);
+            Outcome::Failed(e) => {
                 l.load = Load::Failed(match e {
                     FileError::Closed => "The host stopped answering.".to_owned(),
                     other => other.to_string(),
                 });
-            }
-            Err(_) => {
-                l.dir.finish_pending(ticket);
-                l.load = Load::Failed("The host stopped answering.".into());
             }
         }
         cx.notify();
@@ -509,23 +485,13 @@ impl FilesPanel {
             .map(|(_, s)| s.clone())
     }
 
-    /// A quiet message (ADR 0002) in the shell's status line.
-    ///
-    /// Deferred so calling back into `Shell` while `Shell` is updating this panel (for example
-    /// during `Shell::drop_rows`) never double-leases `Shell`.
+    /// A quiet message (ADR 0002), raised through the app-owned Activity log.
     pub(crate) fn activity(&self, text: String, cx: &mut Context<Self>) {
-        let shell = self.shell.clone();
-        gpui::App::defer(cx, move |cx| {
-            let _ = shell.update(cx, |s, cx| s.activity(text, cx));
-        });
+        ActivityLog::global(cx).update(cx, |log, cx| log.activity(text, cx));
     }
 
     pub(crate) fn alert(&self, text: &str, cx: &mut Context<Self>) {
-        let shell = self.shell.clone();
-        let text = text.to_owned();
-        gpui::App::defer(cx, move |cx| {
-            let _ = shell.update(cx, |s, cx| s.alert_failed(text, cx));
-        });
+        ActivityLog::global(cx).update(cx, |log, cx| log.alert_failed(text, cx));
     }
 }
 
@@ -572,15 +538,7 @@ mod tests {
             crate::platform::SshRuntime::install(cx).unwrap();
             let rt = crate::platform::SshRuntime::handle(cx);
             let transfers = cx.new(|cx| Transfers::new(rt, cx));
-            cx.new(|cx| {
-                FilesPanel::new(
-                    transfers,
-                    WeakEntity::new_invalid(),
-                    Theme::zeron_dark(),
-                    300.0,
-                    cx,
-                )
-            })
+            cx.new(|cx| FilesPanel::new(transfers, Theme::zeron_dark(), 300.0, cx))
         });
 
         let folder_a = ShellFolder {

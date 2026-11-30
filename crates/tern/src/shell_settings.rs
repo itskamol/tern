@@ -113,8 +113,8 @@ impl Shell {
     }
 
     pub(super) fn save_settings(&self) {
-        if let Some(dir) = settings::dir()
-            && let Err(e) = self.settings.save(&dir)
+        if let Some(dir) = &self.config_dir
+            && let Err(e) = self.settings.save(dir)
         {
             tracing::warn!(error = %e, "settings_save_failed");
         }
@@ -542,10 +542,10 @@ impl Shell {
     }
 
     /// Saves `keymap.json` and re-installs every binding.
-    fn set_shortcut(&mut self, id: ShortcutId, combo: &str, cx: &mut Context<Self>) {
+    pub(super) fn set_shortcut(&mut self, id: ShortcutId, combo: &str, cx: &mut Context<Self>) {
         cx.global_mut::<Keymap>().set(id, combo);
-        if let Some(dir) = crate::settings::dir()
-            && let Err(e) = cx.global::<Keymap>().save(&dir)
+        if let Some(dir) = &self.config_dir
+            && let Err(e) = cx.global::<Keymap>().save(dir)
         {
             self.record_notice = Some(format!("Could not save keymap.json: {e}"));
         }
@@ -556,7 +556,7 @@ impl Shell {
     fn connections_page(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = self.theme;
         let mut list = w::card(&t);
-        if self.saved.list().is_empty() {
+        if Self::saved(cx).list().is_empty() {
             list = list.child(w::row(
                 &t,
                 true,
@@ -565,7 +565,7 @@ impl Shell {
                 div(),
             ));
         }
-        for (ix, c) in self.saved.list().iter().enumerate() {
+        for (ix, c) in Self::saved(cx).list().iter().enumerate() {
             let address = if c.port == 22 {
                 format!("{}@{}", c.user, c.host)
             } else {
@@ -578,7 +578,7 @@ impl Shell {
                 .child(
                     w::button(&t, ("settings-edit", ix), "Edit").on_click(cx.listener(
                         move |s, _, window, cx| {
-                            let draft = s.connection(ix);
+                            let draft = s.connection(ix, cx);
                             s.open_form(Some(ix), draft, window, cx);
                         },
                     )),
@@ -627,10 +627,10 @@ impl Shell {
                 format!(
                     "{} saved in tern. Import copies hosts out of ~/.ssh/config once; \
                      it is never read or written afterwards.",
-                    self.saved.list().len()
+                    Self::saved(cx).list().len()
                 ),
             ))
-            .when_some(self.saved.store_error().map(str::to_owned), |el, e| {
+            .when_some(Self::saved(cx).store_error().map(str::to_owned), |el, e| {
                 el.child(w::page_subtitle(&t, e).text_color(t.danger))
             })
             .child(w::section(&t, "Saved in tern", list))

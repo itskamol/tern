@@ -187,7 +187,7 @@ impl Shell {
         auto: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(dir) = crate::settings::dir() else {
+        let Some(dir) = self.config_dir.clone() else {
             return;
         };
         if auto {
@@ -351,18 +351,19 @@ impl Shell {
         if !self.auto_sync.started {
             return;
         }
+        let dir = self.config_dir.clone();
         let wanted = watch::wanted(
             self.settings.sync_auto,
             self.settings.sync_remote.is_some(),
             || {
-                crate::settings::dir()
-                    .and_then(|dir| snapshot(&dir))
+                dir.as_deref()
+                    .and_then(snapshot)
                     .is_some_and(|snap| snap.last.is_some())
             },
         );
         self.auto_sync.watcher.set(
             wanted,
-            || crate::settings::dir().and_then(|dir| snapshot(&dir)),
+            move || dir.as_deref().and_then(snapshot),
             |s: &mut Self, snap, cx| s.auto_tick(snap, cx),
             cx,
         );
@@ -409,15 +410,15 @@ impl Shell {
 
     /// After a pull: settings, shortcuts, saved connections, and snippets are re-read and
     /// applied, and open Files tabs + `AgentCoordinator` get the refreshed host list.
-    fn reload_synced(&mut self, cx: &mut Context<Self>) {
-        let Some(dir) = crate::settings::dir() else {
+    pub(super) fn reload_synced(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.config_dir.clone() else {
             return;
         };
         let old = std::mem::replace(&mut self.settings, crate::settings::Settings::load(&dir));
         self.reapply(old.reapply(&self.settings), cx);
         cx.set_global(crate::keymap::Keymap::load(&dir));
         crate::keymap::apply(cx);
-        let _ = self.saved.reload();
+        let _ = Self::update_saved(cx, |saved| saved.reload());
         self.snippets.reload(&dir);
         self.after_hosts_changed(cx);
     }

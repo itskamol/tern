@@ -404,7 +404,7 @@ impl FilesView {
         let t = self.theme;
         let (state, empty, count) = {
             let p = &self.panels[side];
-            (p.state.clone(), p.entries.is_empty(), p.entries.len())
+            (p.state.clone(), p.visible_len() == 0, p.visible_len())
         };
         let note = |text: SharedString, color: gpui::Hsla| {
             div()
@@ -620,7 +620,7 @@ impl FilesView {
         let picked = self.picked(side);
         let p: &Panel = &self.panels[side];
         range
-            .filter_map(|ix| p.entries.get(ix).map(|e| (ix, e.clone())))
+            .filter_map(|ix| p.row(ix).map(|e| (ix, e.clone())))
             .map(|(ix, e)| {
                 let selected = p.selection.contains(&e.path);
                 let modified = e

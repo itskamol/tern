@@ -1,0 +1,81 @@
+//! The main window in a test window: `Shell` opened on a configuration folder the test passes
+//! in, with the app-wide pieces it expects installed over that same folder. Tests for the
+//! window's behaviour start here instead of rebuilding `Shell` by hand.
+#![allow(clippy::unwrap_used)]
+
+use std::path::Path;
+use std::sync::Arc;
+
+use gpui::{App, Context, TestApp, Window, WindowHandle};
+
+use super::{Shell, open_main_window_in};
+use crate::activity_log::ActivityLog;
+use crate::agents::attention::{AgentAttention, AttentionCue};
+use crate::agents::coordinator::AgentCoordinator;
+use crate::decision_center::DecisionCenter;
+use crate::keeper::Keeper;
+use crate::keymap::Keymap;
+use crate::platform::SshRuntime;
+use crate::saved_connections::SavedConnections;
+use crate::tabs_store::DiskTabs;
+
+#[derive(Debug)]
+struct Silent;
+
+impl AgentAttention for Silent {
+    fn is_app_active(&self) -> bool {
+        true
+    }
+    fn alert_background(&self, _: &AttentionCue) {}
+}
+
+/// An open main window on `dir`, and the test app that runs it.
+pub(crate) struct TestShell {
+    app: TestApp,
+    window: WindowHandle<Shell>,
+}
+
+impl TestShell {
+    /// Opens the main window with `dir` as its configuration folder, tabs kept in `dir` too.
+    pub fn open(dir: &Path) -> Self {
+        let mut app = TestApp::new();
+        let window = app.update(|cx| {
+            SshRuntime::install(cx).unwrap();
+            cx.set_global(Keymap::load(dir));
+            Keeper::install_at(dir.join("vault.age"), cx);
+            ActivityLog::install(cx);
+            SavedConnections::install(Some(dir.to_path_buf()), cx);
+            let decisions = DecisionCenter::install(cx);
+            AgentCoordinator::install_for_test(
+                dir.to_path_buf(),
+                None,
+                Vec::new(),
+                decisions,
+                Arc::new(Silent),
+                false,
+                cx,
+            );
+            open_main_window_in(
+                cx,
+                Some(dir.to_path_buf()),
+                Box::new(DiskTabs::new(Some(dir.to_path_buf()))),
+            )
+            .unwrap()
+        });
+        app.run_until_parked();
+        Self { app, window }
+    }
+
+    pub fn update<R>(
+        &mut self,
+        f: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) -> R,
+    ) -> R {
+        let out = self.app.update(|cx| self.window.update(cx, f).unwrap());
+        self.app.run_until_parked();
+        out
+    }
+
+    pub fn read<R>(&self, f: impl FnOnce(&Shell, &App) -> R) -> R {
+        self.app.read(|cx| f(self.window.read(cx).unwrap(), cx))
+    }
+}

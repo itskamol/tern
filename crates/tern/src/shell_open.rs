@@ -39,8 +39,7 @@ impl Shell {
     pub fn connect_target(&mut self, target: &str, window: &mut Window, cx: &mut Context<Self>) {
         // A saved connection's name wins, so `tern web-01` and the picker's typed name open the
         // same host (with its password command, jump host and group) as clicking it does.
-        if let Some(host) = self
-            .saved
+        if let Some(host) = Self::saved(cx)
             .hosts()
             .iter()
             .find(|h| h.alias == target)
@@ -83,7 +82,7 @@ impl Shell {
             Launch::SshIdle(spec) => Launch::SshIdle(with_dev_known_hosts(spec)),
         };
         let theme = self.terminal_theme(alias);
-        let auth = self.auth_for(alias);
+        let auth = self.auth_for(alias, cx);
         let session = Session::open(
             launch,
             auth,
@@ -93,8 +92,7 @@ impl Shell {
             window,
             cx,
         );
-        let always = self
-            .saved
+        let always = Self::saved(cx)
             .list()
             .iter()
             .any(|c| c.name == alias && c.clipboard_always);

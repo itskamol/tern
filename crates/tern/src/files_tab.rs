@@ -304,35 +304,16 @@ impl FilesView {
             return;
         };
         let rt = self.rt.clone();
-        cx.spawn(async move |this, cx| match ask {
-            Ask::Home(ticket) => {
-                let home = rt.spawn(async move { source.home().await }).await;
-                let _ = this.update(cx, |this, cx| {
-                    let next = this.panels[side].model.home(ticket, answer(home));
-                    if let Some(next) = next {
-                        this.run(side, next, cx);
-                    }
-                    cx.notify();
-                });
-            }
-            Ask::List(ticket, path) => {
-                let asked = path.clone();
-                let listed = rt.spawn(async move { source.list(&asked).await }).await;
-                let _ = this.update(cx, |this, cx| {
-                    let listed = answer(listed);
-                    match &listed {
-                        Ok(entries) => {
-                            tracing::info!(path = %path, count = entries.len(), "files_list");
-                        }
-                        Err(why) => tracing::warn!(reason = %why.text(), "files_list_failed"),
-                    }
-                    let p = &mut this.panels[side];
-                    if p.model.listed(ticket, &path, listed) {
-                        p.path.update(cx, |i, cx| i.set_text(path, cx));
-                    }
-                    cx.notify();
-                });
-            }
+        cx.spawn(async move |this, cx| {
+            let answer = ask.run(&rt, source).await;
+            let _ = this.update(cx, |this, cx| {
+                let p = &mut this.panels[side];
+                if p.model.listed(answer) {
+                    let shown = p.cwd.clone();
+                    p.path.update(cx, |i, cx| i.set_text(shown, cx));
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -383,7 +364,7 @@ impl FilesView {
 
     /// Double click or Enter: a folder is entered; a file is left alone (copy it instead).
     pub fn open_row(&mut self, side: usize, ix: usize, cx: &mut Context<Self>) {
-        if let Some(e) = self.panels[side].entries.get(ix).cloned()
+        if let Some(e) = self.panels[side].row(ix).cloned()
             && e.is_dir
         {
             self.go(side, e.path, cx);
@@ -426,7 +407,7 @@ impl FilesView {
             Some(side)
         };
         if self.menu.is_some()
-            && let Ok(hosts) = self.shell.read_with(cx, |s, _| s.hosts().to_vec())
+            && let Ok(hosts) = self.shell.read_with(cx, |s, cx| s.hosts(cx).to_vec())
         {
             self.hosts = hosts;
         }
@@ -443,13 +424,4 @@ fn dev_spec(spec: ConnectSpec) -> ConnectSpec {
 #[cfg(not(debug_assertions))]
 fn dev_spec(spec: ConnectSpec) -> ConnectSpec {
     spec
-}
-
-/// What a source answered, or why the call never came back.
-fn answer<T>(
-    joined: Result<Result<T, tern_ssh::FileError>, tokio::task::JoinError>,
-) -> Result<T, Reason> {
-    joined
-        .map_err(|_| Reason::Gone)?
-        .map_err(|e| Reason::from(&e))
 }

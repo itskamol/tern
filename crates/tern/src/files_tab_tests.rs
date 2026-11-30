@@ -21,6 +21,7 @@ impl Tab {
         let mut app = TestApp::new();
         let view = app.update(|cx| {
             SshRuntime::install(cx).unwrap();
+            crate::activity_log::ActivityLog::install(cx);
             let rt = SshRuntime::handle(cx);
             let transfers = cx.new(|cx| Transfers::new(rt, cx));
             cx.new(|cx| {
@@ -43,6 +44,17 @@ impl Tab {
 
     pub fn read<T>(&mut self, f: impl FnOnce(&FilesView) -> T) -> T {
         self.app.read(|cx| f(self.view.read(cx)))
+    }
+
+    /// What the tab raised, as the Activity list keeps it: kind, text, failed.
+    pub fn raised(&mut self) -> Vec<(crate::messages::Kind, String, bool)> {
+        self.app.read(|cx| {
+            crate::activity_log::ActivityLog::global(cx)
+                .read(cx)
+                .entries()
+                .map(|e| (e.kind, e.text.clone(), e.failed))
+                .collect()
+        })
     }
 
     pub fn settle(&mut self, ready: impl Fn(&FilesView) -> bool) {
@@ -70,13 +82,29 @@ fn a_panel_opens_in_the_home_folder_and_lists_a_folder_the_person_opens() {
     tab.settle(|v| v.panels[0].cwd == cwd);
     let names = tab.read(|v| {
         v.panels[0]
-            .entries
-            .iter()
+            .rows()
             .map(|e| e.name.clone())
             .collect::<Vec<_>>()
     });
     assert_eq!(names, vec!["a.txt".to_owned()]);
     assert_eq!(tab.read(|v| v.panels[0].state.clone()), State::Ready);
+}
+
+#[test]
+fn opening_a_row_opens_the_folder_the_person_sees_when_a_dotfile_is_hidden_above_it() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join(".hidden")).unwrap();
+    std::fs::create_dir(dir.path().join("shown")).unwrap();
+    let cwd = dir.path().to_string_lossy().into_owned();
+    let mut tab = Tab::new();
+    tab.update(|v, cx| v.go(0, cwd.clone(), cx));
+    tab.settle(|v| v.panels[0].cwd == cwd);
+    tab.update(|v, cx| {
+        v.panels[0].model.pane.set_show_hidden(false);
+        v.open_row(0, 0, cx);
+    });
+    let shown = format!("{cwd}/shown");
+    tab.settle(|v| v.panels[0].cwd == shown);
 }
 
 #[test]
