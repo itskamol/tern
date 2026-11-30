@@ -181,6 +181,13 @@ pub(super) struct Snackbars {
     showing: Option<(Alert, Clock)>,
 }
 
+#[cfg(test)]
+impl Snackbars {
+    pub(super) fn showing_text(&self) -> Option<&str> {
+        self.showing.as_ref().map(|(a, _)| a.text())
+    }
+}
+
 impl std::fmt::Debug for Snackbars {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Snackbars")
