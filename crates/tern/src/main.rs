@@ -40,6 +40,7 @@ mod icons;
 mod indicator;
 mod keeper;
 mod keeper_gate;
+mod keeper_recover;
 mod keeper_store;
 mod keymap;
 mod lifecycle;
