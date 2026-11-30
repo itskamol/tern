@@ -247,11 +247,6 @@ impl DirectoryPane {
         self.rebuild_visible();
     }
 
-    #[must_use]
-    pub fn show_hidden(&self) -> bool {
-        self.show_hidden
-    }
-
     /// Shows or hides dotfiles and trims any newly hidden rows out of the current selection.
     pub fn set_show_hidden(&mut self, on: bool) {
         if self.show_hidden == on {
