@@ -17,6 +17,7 @@ use crate::keeper::Keeper;
 use crate::keymap::Keymap;
 use crate::platform::SshRuntime;
 use crate::saved_connections::SavedConnections;
+use crate::sync_module::SyncModule;
 use crate::tabs_store::DiskTabs;
 
 #[derive(Debug)]
@@ -45,6 +46,7 @@ impl TestShell {
             Keeper::install_at(dir.join("vault.age"), cx);
             ActivityLog::install(cx);
             SavedConnections::install(Some(dir.to_path_buf()), cx);
+            SyncModule::install(Some(dir.to_path_buf()), cx);
             let decisions = DecisionCenter::install(cx);
             AgentCoordinator::install_for_test(
                 dir.to_path_buf(),

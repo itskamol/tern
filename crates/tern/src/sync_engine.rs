@@ -5,8 +5,8 @@ use std::path::Path;
 
 use tern_ssh::SecretString;
 use tern_sync::Plan;
-use tern_sync::bundle::{self, OpenError, SyncVault};
-pub(super) use tern_sync::bundle::{Outcome, Resolutions, Side, Snapshot, snapshot};
+use tern_sync::bundle::{self, OpenError, Remote, SyncVault};
+pub(super) use tern_sync::bundle::{Outcome, Resolutions, Snapshot, snapshot};
 use tern_vault::{Vault, VaultError, Zeroizing};
 
 const VAULT_FILE: &str = "vault.age";
@@ -52,11 +52,15 @@ impl SyncVault for Synced {
     }
 }
 
+/// Makes the remote a sync talks to, off the UI thread: the person's git repository or their
+/// gist (`bundle::remote_for`); a test hands in an in-memory one.
+pub(super) type MakeRemote<'a> = dyn Fn() -> Result<Box<dyn Remote>, String> + 'a;
+
 /// The whole sync, off the UI thread. Returns the vault to hand back to the keeper (the
 /// downloaded one after a pull) and what happened.
 pub(super) fn run(
     dir: &Path,
-    remote_url: Option<&str>,
+    remote: &MakeRemote<'_>,
     open: Option<Vault>,
     passphrase: Option<&str>,
     force: Option<Plan>,
@@ -77,7 +81,7 @@ pub(super) fn run(
         (None, Some(p)) => Vault::new(SecretString::from(p.to_owned())),
         (None, None) => return (None, Err("The vault is locked.".into())),
     });
-    let result = bundle::remote_for(dir, remote_url)
+    let result = remote()
         .and_then(|remote| bundle::sync(dir, remote.as_ref(), &vault, passphrase, force, resolve));
     match result {
         Ok((outcome, Some(pulled))) => (Some(pulled.0), Ok(outcome)),
@@ -87,5 +91,5 @@ pub(super) fn run(
 }
 
 #[cfg(test)]
-#[path = "shell_sync_tests.rs"]
+#[path = "sync_engine_tests.rs"]
 mod tests;

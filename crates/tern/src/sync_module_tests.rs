@@ -1,0 +1,462 @@
+#![allow(clippy::unwrap_used, clippy::disallowed_methods)]
+//! The sync module with an in-memory remote in a test app that has no window: what an outcome
+//! says, one Alert for a failure that keeps repeating, and a conflict asked, answered and run
+//! again. No window and no git remote; the vault is the real one.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Mutex;
+
+use gpui::TestApp;
+use tern_sync::RemoteBundle;
+
+use super::*;
+use crate::keymap::{Keymap, ShortcutId};
+use crate::messages::Kind;
+
+/// A remote held in memory, as a gist or a repository would hold the bundle. Every Mac that is
+/// handed a clone of it syncs with the same one; `fail` makes it unreachable with that text.
+#[derive(Clone, Default)]
+struct Hub {
+    bundle: Arc<Mutex<Option<RemoteBundle>>>,
+    fail: Arc<Mutex<Option<String>>>,
+}
+
+impl Hub {
+    fn down(&self, why: Option<&str>) {
+        *self.fail.lock().unwrap() = why.map(str::to_owned);
+    }
+
+    fn remote_for(&self) -> RemoteFor {
+        let hub = self.clone();
+        Arc::new(move |_, _| Ok(Box::new(hub.clone())))
+    }
+}
+
+impl Remote for Hub {
+    fn fetch(&self) -> Result<Option<RemoteBundle>, String> {
+        match self.fail.lock().unwrap().clone() {
+            Some(why) => Err(why),
+            None => Ok(self.bundle.lock().unwrap().clone()),
+        }
+    }
+
+    fn push(
+        &self,
+        hash: &str,
+        seq: u64,
+        device: &str,
+        vault: &[u8],
+        sealed: &[u8],
+    ) -> Result<(), String> {
+        *self.bundle.lock().unwrap() = Some(RemoteBundle {
+            hash: hash.to_owned(),
+            updated_at: 0,
+            device: device.to_owned(),
+            seq,
+            vault: vault.to_vec(),
+            sealed: sealed.to_vec(),
+        });
+        Ok(())
+    }
+}
+
+const PASS: &str = "pw";
+const HOSTS: &str =
+    r#"{"version":1,"connections":[{"name":"web","host":"10.0.0.1","port":22,"user":"u"}]}"#;
+
+/// One Mac: a settings folder, the app-wide pieces a sync touches, and no window.
+struct Mac {
+    app: TestApp,
+    dir: tempfile::TempDir,
+    module: Entity<SyncModule>,
+    told: Rc<RefCell<Vec<SyncEvent>>>,
+}
+
+impl Mac {
+    fn new(hub: &Hub) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = TestApp::new();
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let module = app.update(|cx| {
+            cx.set_global(Keymap::load(dir.path()));
+            Keeper::install_at(dir.path().join("vault.age"), cx);
+            ActivityLog::install(cx);
+            SavedConnections::install(Some(dir.path().to_path_buf()), cx);
+            let module =
+                SyncModule::install_with(Some(dir.path().to_path_buf()), hub.remote_for(), cx);
+            let told = Rc::clone(&told);
+            cx.subscribe(&module, move |_, event: &SyncEvent, _| {
+                told.borrow_mut().push(*event);
+            })
+            .detach();
+            module
+        });
+        Self {
+            app,
+            dir,
+            module,
+            told,
+        }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.path(name), text).unwrap();
+    }
+
+    fn read(&self, name: &str) -> String {
+        std::fs::read_to_string(self.path(name)).unwrap()
+    }
+
+    fn with(&mut self, f: impl FnOnce(&mut SyncModule, &mut Context<SyncModule>)) {
+        let module = self.module.clone();
+        self.app.update(|cx| module.update(cx, f));
+        self.app.run_until_parked();
+    }
+
+    /// The person presses Sync now with the passphrase typed.
+    fn sync_now(&mut self) {
+        self.with(|m, cx| m.sync_now(PASS, cx));
+    }
+
+    /// The timer found something due, with nobody to type a passphrase.
+    fn background(&mut self) {
+        self.with(|m, cx| m.begin(Who::Background, None, Resolutions::new(), cx));
+    }
+
+    fn status(&self) -> Option<String> {
+        self.app
+            .read(|cx| self.module.read(cx).status().map(str::to_owned))
+    }
+
+    fn ask(&self) -> Option<Ask> {
+        self.app.read(|cx| self.module.read(cx).ask().cloned())
+    }
+
+    /// Everything the Activity log holds, oldest first.
+    fn log(&self) -> Vec<(Kind, String)> {
+        self.app.read(|cx| {
+            ActivityLog::global(cx)
+                .read(cx)
+                .entries()
+                .map(|e| (e.kind, e.text.clone()))
+                .collect()
+        })
+    }
+
+    fn alerts(&self) -> Vec<String> {
+        self.log()
+            .into_iter()
+            .filter(|(kind, _)| *kind == Kind::Alert)
+            .map(|(_, text)| text)
+            .collect()
+    }
+
+    fn hosts(&self) -> Vec<String> {
+        self.app.read(|cx| {
+            SavedConnections::global(cx)
+                .read(cx)
+                .list()
+                .iter()
+                .map(|c| c.name.clone())
+                .collect()
+        })
+    }
+
+    fn shortcut(&self, id: ShortcutId) -> String {
+        self.app
+            .read(|cx| cx.global::<Keymap>().combo(id).to_owned())
+    }
+
+    fn take_told(&self) -> Vec<SyncEvent> {
+        std::mem::take(&mut *self.told.borrow_mut())
+    }
+
+    /// Whether a sync is running.
+    fn busy(&self) -> bool {
+        self.app.read(|cx| self.module.read(cx).busy())
+    }
+
+    /// `dir` synced as another Mac would: no window, its own vault, the same passphrase.
+    fn other_mac(hub: &Hub, dir: &Path) -> Result<Outcome, String> {
+        let hub = hub.clone();
+        let remote = move || -> Result<Box<dyn Remote>, String> { Ok(Box::new(hub.clone())) };
+        run(dir, &remote, None, Some(PASS), None, &Resolutions::new()).1
+    }
+}
+
+fn text(entries: &[(Kind, String)], kind: Kind) -> Vec<&str> {
+    entries
+        .iter()
+        .filter(|(k, _)| *k == kind)
+        .map(|(_, t)| t.as_str())
+        .collect()
+}
+
+/// Two Macs that have synced once, the second one a plain folder.
+fn two_in_step(hub: &Hub) -> (Mac, tempfile::TempDir) {
+    let mut a = Mac::new(hub);
+    a.write("settings.json", r#"{"appearance":"dark"}"#);
+    a.write("snippets.json", r#"["ls"]"#);
+    a.sync_now();
+    assert_eq!(a.status().as_deref(), Some("Uploaded this Mac's changes"));
+    let b = tempfile::tempdir().unwrap();
+    let out = Mac::other_mac(hub, b.path());
+    assert_eq!(out, Ok(Outcome::Pulled));
+    (a, b)
+}
+
+#[test]
+fn an_outcome_becomes_the_status_and_the_activity_a_person_reads() {
+    let hub = Hub::default();
+    let mut a = Mac::new(&hub);
+    a.write("hosts.json", HOSTS);
+
+    a.sync_now();
+    assert_eq!(a.status().as_deref(), Some("Uploaded this Mac's changes"));
+    assert_eq!(a.log(), [(Kind::Activity, "Uploaded to the remote".into())]);
+
+    a.sync_now();
+    assert_eq!(a.status().as_deref(), Some("Up to date"));
+    assert_eq!(text(&a.log(), Kind::Activity)[1], "Already up to date");
+
+    // Another Mac changes something; this one takes it.
+    let b = tempfile::tempdir().unwrap();
+    assert_eq!(Mac::other_mac(&hub, b.path()), Ok(Outcome::Pulled));
+    std::fs::write(b.path().join("snippets.json"), r#"["ls"]"#).unwrap();
+    assert_eq!(Mac::other_mac(&hub, b.path()), Ok(Outcome::Pushed));
+    a.sync_now();
+    assert_eq!(
+        a.status().as_deref(),
+        Some("Downloaded the remote's changes")
+    );
+    assert_eq!(
+        text(&a.log(), Kind::Activity)[2],
+        "Downloaded from the remote"
+    );
+    assert_eq!(a.read("snippets.json"), r#"["ls"]"#);
+    assert_eq!(a.alerts(), Vec::<String>::new());
+}
+
+#[test]
+fn a_sync_that_changed_files_reloads_the_catalog_and_the_shortcuts_and_tells_subscribers() {
+    let hub = Hub::default();
+    let mut a = Mac::new(&hub);
+    a.sync_now();
+    assert_eq!(a.hosts(), Vec::<String>::new());
+    assert_eq!(a.take_told(), [SyncEvent::Ended { ok: true }]);
+
+    let b = tempfile::tempdir().unwrap();
+    assert_eq!(Mac::other_mac(&hub, b.path()), Ok(Outcome::Pulled));
+    std::fs::write(b.path().join("hosts.json"), HOSTS).unwrap();
+    let mut keys = Keymap::default();
+    keys.set(ShortcutId::Snippets, "cmd-shift-9");
+    keys.save(b.path()).unwrap();
+    assert_eq!(Mac::other_mac(&hub, b.path()), Ok(Outcome::Pushed));
+
+    assert_ne!(a.shortcut(ShortcutId::Snippets), "cmd-shift-9");
+    a.sync_now();
+    assert_eq!(a.hosts(), ["web"], "the catalog");
+    assert_eq!(a.shortcut(ShortcutId::Snippets), "cmd-shift-9", "shortcuts");
+    assert_eq!(
+        a.take_told(),
+        [SyncEvent::Changed, SyncEvent::Ended { ok: true }],
+        "the window is told to read its own"
+    );
+}
+
+#[test]
+fn a_background_sync_that_changed_nothing_here_is_quiet_and_one_that_did_says_so() {
+    let hub = Hub::default();
+    let mut a = Mac::new(&hub);
+    a.sync_now();
+    a.take_told();
+    let before = a.log().len();
+
+    a.background();
+    assert_eq!(a.status().as_deref(), Some("Up to date"));
+    assert_eq!(a.log().len(), before, "an up to date run says nothing");
+    assert!(
+        a.take_told().is_empty(),
+        "nobody typed it, nobody is told it ended"
+    );
+}
+
+#[test]
+fn a_failure_the_person_started_alerts_every_time() {
+    let hub = Hub::default();
+    let mut a = Mac::new(&hub);
+    a.sync_now();
+    hub.down(Some("unreachable"));
+
+    a.sync_now();
+    a.sync_now();
+    assert_eq!(a.alerts(), ["unreachable", "unreachable"]);
+    assert_eq!(a.status().as_deref(), Some("Last sync failed: unreachable"));
+    assert_eq!(a.take_told().last(), Some(&SyncEvent::Ended { ok: false }));
+}
+
+#[test]
+fn a_failure_that_keeps_repeating_in_the_background_alerts_once() {
+    let hub = Hub::default();
+    let mut a = Mac::new(&hub);
+    a.sync_now();
+    hub.down(Some("unreachable"));
+
+    a.background();
+    a.background();
+    a.background();
+    assert_eq!(a.alerts(), ["unreachable"], "the same failure, one Alert");
+    assert_eq!(a.status().as_deref(), Some("Last sync failed: unreachable"));
+
+    hub.down(Some("rate limited"));
+    a.background();
+    assert_eq!(a.alerts(), ["unreachable", "rate limited"], "another text");
+
+    // Working again clears what was alerted: the next failure is news.
+    hub.down(None);
+    a.background();
+    hub.down(Some("rate limited"));
+    a.background();
+    assert_eq!(
+        a.alerts(),
+        ["unreachable", "rate limited", "rate limited"],
+        "after it worked"
+    );
+}
+
+#[test]
+fn a_background_sync_with_the_vault_locked_never_asks_for_the_passphrase() {
+    let hub = Hub::default();
+    let mut a = Mac::new(&hub);
+    a.background();
+    assert_eq!(a.status(), None, "it did not even start");
+    assert!(a.log().is_empty(), "and said nothing");
+    assert!(hub.bundle.lock().unwrap().is_none());
+
+    // A person who typed nothing is told what is missing.
+    a.with(|m, cx| m.sync_now("", cx));
+    assert_eq!(
+        a.alerts(),
+        ["Enter the vault passphrase first: it encrypts what goes to GitHub"]
+    );
+}
+
+/// A conflict over two items, one answer each; returns the Mac in conflict and the other one.
+fn in_conflict(hub: &Hub) -> (Mac, tempfile::TempDir) {
+    let (mut a, b) = two_in_step(hub);
+    a.write("settings.json", r#"{"appearance":"light"}"#);
+    a.write("snippets.json", r#"["pwd"]"#);
+    std::fs::write(b.path().join("settings.json"), r#"{"appearance":"auto"}"#).unwrap();
+    std::fs::write(b.path().join("snippets.json"), r#"["top"]"#).unwrap();
+    let out = Mac::other_mac(hub, b.path());
+    assert_eq!(out, Ok(Outcome::Pushed));
+    a.take_told();
+    a.background();
+    (a, b)
+}
+
+#[test]
+fn a_conflict_met_in_the_background_waits_for_the_person_and_alerts_once() {
+    let hub = Hub::default();
+    let (mut a, _b) = in_conflict(&hub);
+
+    let ask = a.ask().unwrap();
+    assert!(!ask.whole);
+    assert_eq!(ask.items, ["settings.json", "snippets.json"]);
+    assert_eq!(a.status().as_deref(), Some("Waiting for your choice"));
+    assert_eq!(
+        a.alerts(),
+        ["Sync needs your decision: open Settings, Sync"]
+    );
+
+    a.background();
+    assert_eq!(a.alerts().len(), 1, "still waiting is not a second Alert");
+    assert!(a.ask().is_some());
+    assert!(a.take_told().is_empty(), "the person did not start it");
+}
+
+#[test]
+fn a_conflict_is_asked_answered_item_by_item_and_run_again() {
+    let hub = Hub::default();
+    let (mut a, b) = in_conflict(&hub);
+    let before = a.log().len();
+
+    a.with(|m, cx| m.choose("settings.json", Side::Mac, "", cx));
+    let ask = a.ask().unwrap();
+    assert_eq!(ask.choices.len(), 1, "an answer is kept");
+    assert!(!a.busy(), "and nothing runs yet");
+    assert_eq!(a.log().len(), before, "nothing was said");
+
+    a.with(|m, cx| m.choose("snippets.json", Side::Remote, "", cx));
+    assert!(a.ask().is_none(), "answered");
+    assert_eq!(
+        a.status().as_deref(),
+        Some("Merged this Mac with the remote")
+    );
+    assert_eq!(a.read("settings.json"), r#"{"appearance":"light"}"#, "kept");
+    assert_eq!(a.read("snippets.json"), r#"["top"]"#, "taken");
+    assert_eq!(
+        text(&a.log(), Kind::Activity).last(),
+        Some(&"Merged with the remote")
+    );
+    assert_eq!(
+        a.take_told(),
+        [SyncEvent::Changed, SyncEvent::Ended { ok: true }]
+    );
+
+    // What this Mac kept is what the other one gets.
+    assert_eq!(Mac::other_mac(&hub, b.path()), Ok(Outcome::Pulled));
+    assert_eq!(
+        std::fs::read_to_string(b.path().join("settings.json")).unwrap(),
+        r#"{"appearance":"light"}"#
+    );
+}
+
+#[test]
+fn a_whole_bundle_conflict_is_settled_with_this_mac_or_the_remote() {
+    let hub = Hub::default();
+    let b = tempfile::tempdir().unwrap();
+    std::fs::write(b.path().join("hosts.json"), HOSTS).unwrap();
+    assert_eq!(Mac::other_mac(&hub, b.path()), Ok(Outcome::Pushed));
+
+    // A Mac that never synced and has connections of its own: nothing to compare with.
+    let mut a = Mac::new(&hub);
+    a.write("hosts.json", r#"{"version":1,"connections":[]}"#);
+    a.sync_now();
+    assert!(a.ask().unwrap().whole);
+    assert_eq!(a.status().as_deref(), Some("Waiting for your choice"));
+    assert_eq!(a.alerts(), Vec::<String>::new(), "a person is looking");
+
+    a.with(|m, cx| m.use_side(Plan::Pull, PASS, cx));
+    assert!(a.ask().is_none());
+    assert_eq!(
+        a.status().as_deref(),
+        Some("Downloaded the remote's changes")
+    );
+    assert_eq!(a.hosts(), ["web"], "the remote's copy is the catalog now");
+
+    // The other way: keeping this Mac replaces the remote's copy.
+    let mut c = Mac::new(&hub);
+    c.write("hosts.json", r#"{"version":1,"connections":[]}"#);
+    c.sync_now();
+    assert!(c.ask().unwrap().whole);
+    c.with(|m, cx| m.use_side(Plan::Push, PASS, cx));
+    assert_eq!(c.status().as_deref(), Some("Uploaded this Mac's changes"));
+}
+
+#[test]
+fn a_sync_that_is_running_is_not_started_twice() {
+    let hub = Hub::default();
+    let mut a = Mac::new(&hub);
+    a.with(|m, cx| {
+        m.sync_now(PASS, cx);
+        assert!(m.busy());
+        m.sync_now(PASS, cx);
+    });
+    assert_eq!(a.log(), [(Kind::Activity, "Uploaded to the remote".into())]);
+}

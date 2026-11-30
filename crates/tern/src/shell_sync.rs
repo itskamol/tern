@@ -1,62 +1,42 @@
 //! Settings → Sync: keep tern's connections, settings, shortcuts and vault the same on every
 //! Mac through a private GitHub gist (see `tern-sync`). The vault file travels as it is; the
 //! rest is sealed with the vault passphrase first, so GitHub only ever holds ciphertext.
+//!
+//! This is the page: its text fields, drawing what the app-owned [`SyncModule`] holds (running,
+//! the open question, the status), and the window's side of a sync (what it owns of what a sync
+//! changed). The sync itself is the module's.
 
 use crate::hover::Accessible as _;
-use std::time::Instant;
 
 use gpui::InteractiveElement as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext, Context, Entity, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, div, px,
+    StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 use tern_sync::{Plan, TokenSource};
 
 use super::Shell;
 use crate::keeper::Keeper;
 use crate::settings_widgets as w;
+use crate::sync_module::{Side, SyncEvent, SyncModule};
 use crate::text_input::TextInput;
-
-#[path = "shell_sync_engine.rs"]
-mod engine;
-#[path = "shell_sync_timing.rs"]
-mod timing;
-#[path = "shell_sync_watch.rs"]
-mod watch;
-use engine::{Outcome, Resolutions, Side, Snapshot, run, snapshot};
-use timing::{End, Facts, Next, Timing};
-
-/// What the user still has to decide after a conflict.
-struct Ask {
-    /// Nothing is known about the last sync: one choice for the whole bundle.
-    whole: bool,
-    items: Vec<String>,
-    choices: Resolutions,
-}
 
 pub(super) struct SyncUi {
     repo_input: Entity<TextInput>,
     token_input: Entity<TextInput>,
     pass_input: Entity<TextInput>,
     token_source: Option<TokenSource>,
-    busy: bool,
-    /// The last outcome: ok?, text.
-    message: Option<(bool, String)>,
-    ask: Option<Ask>,
     _repaint: Vec<Subscription>,
 }
 
-/// Automatic sync's bookkeeping; lives on the shell so it runs before Settings is opened.
-#[derive(Default)]
-pub(super) struct AutoSync {
-    started: bool,
-    watcher: watch::Watcher,
-    timing: Timing,
-    /// The text of the last automatic failure already shown as an Alert.
-    alerted: Option<String>,
-    /// The line shown in Settings → Sync.
-    status: Option<String>,
+/// What a conflict asks, above the page.
+fn conflict_text(ask: &crate::sync_module::Ask) -> &'static str {
+    if ask.whole {
+        "This Mac and the remote both changed since the last sync. Choose which one to keep."
+    } else {
+        "Both sides changed these items. Choose which copy to keep for each."
+    }
 }
 
 fn item_label(name: &str) -> &'static str {
@@ -97,9 +77,6 @@ impl Shell {
             token_input,
             pass_input,
             token_source: None,
-            busy: false,
-            message: None,
-            ask: None,
             _repaint: repaint,
         });
         self.refresh_token_source(cx);
@@ -177,256 +154,104 @@ impl Shell {
         self.refresh_token_source(cx);
     }
 
-    /// Syncs. `force` settles a whole-bundle conflict (Push keeps this Mac, Pull takes the
-    /// remote's copy); `resolve` answers a per-item conflict. `auto` is the background run:
-    /// it never asks for a passphrase and keeps its errors to the status line and one Alert.
-    fn sync_now(
-        &mut self,
-        force: Option<Plan>,
-        resolve: Resolutions,
-        auto: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(dir) = self.config_dir.clone() else {
-            return;
-        };
-        if auto {
-            self.ensure_sync_ui(cx);
-        }
-        let Some(ui) = self.sync_ui.as_mut() else {
-            return;
-        };
-        if ui.busy {
-            return;
-        }
-        let passphrase = if auto {
-            None
-        } else {
-            Some(ui.pass_input.read(cx).text().to_owned()).filter(|p| !p.is_empty())
-        };
-        let remote_url = self.settings.sync_remote.clone();
-        // A copy: the open vault stays in the keeper, so tabs keep reading it while the network
-        // is slow, and writes made meanwhile are not lost (see `Keeper::sync_done`).
-        let open = Keeper::snapshot(cx);
-        let (opening, since) = (open.is_none(), Keeper::writes(cx));
-        if open.is_none() && passphrase.is_none() {
-            if !auto {
-                self.alert_failed(
-                    "Enter the vault passphrase first: it encrypts what goes to GitHub",
-                    cx,
-                );
-            }
-            return;
-        }
-        ui.busy = true;
-        ui.message = None;
-        ui.ask = None;
-        cx.notify();
-        let work = cx.background_spawn(async move {
-            run(
-                &dir,
-                remote_url.as_deref(),
-                open,
-                passphrase.as_deref(),
-                force,
-                &resolve,
-            )
-        });
-        cx.spawn(async move |this, cx| {
-            let (vault, result) = work.await;
-            let _ = this.update_in(cx, |s, window, cx| {
-                if let Some(v) = vault {
-                    let downloaded = matches!(result, Ok(Outcome::Pulled | Outcome::Merged));
-                    Keeper::sync_done(v, opening, downloaded, since, cx);
-                }
-                // The passphrase field may now be hidden; a hidden field must not keep focus,
-                // or Escape and every shortcut go nowhere. A background run leaves focus be.
-                if !auto {
-                    window.focus(&s.focus, cx);
-                }
-                let reload = matches!(result, Ok(Outcome::Pulled | Outcome::Merged));
-                if let Some(ui) = s.sync_ui.as_mut() {
-                    ui.busy = false;
-                    // A conflict needs a choice, so it stays on the page; the rest is feedback.
-                    ui.ask = None;
-                    ui.message = None;
-                    if let Ok(Outcome::Conflict { whole, items }) = &result {
-                        ui.message = Some((
-                            false,
-                            if *whole {
-                                "This Mac and the remote both changed since the last sync. \
-                                 Choose which one to keep."
-                                    .into()
-                            } else {
-                                "Both sides changed these items. Choose which copy to keep \
-                                 for each."
-                                    .into()
-                            },
-                        ));
-                        ui.ask = Some(Ask {
-                            whole: *whole,
-                            items: items.clone(),
-                            choices: Resolutions::new(),
-                        });
-                    }
-                    if result.is_ok() && !auto {
-                        ui.pass_input.update(cx, |i, cx| i.set_text("", cx));
-                    }
-                }
-                let end = match &result {
-                    Ok(Outcome::Conflict { .. }) => End::Other,
-                    Ok(_) => End::Worked,
-                    Err(_) if auto => End::Failed,
-                    Err(_) => End::Other,
-                };
-                s.auto_sync.timing.finished(end, Instant::now());
-                s.auto_sync.status = Some(match &result {
-                    Ok(Outcome::UpToDate) => "Up to date".into(),
-                    Ok(Outcome::Pushed) => "Uploaded this Mac's changes".into(),
-                    Ok(Outcome::Pulled) => "Downloaded the remote's changes".into(),
-                    Ok(Outcome::Merged) => "Merged this Mac with the remote".into(),
-                    Ok(Outcome::Conflict { .. }) => "Waiting for your choice".into(),
-                    Err(e) => format!("Last sync failed: {e}"),
-                });
-                match &result {
-                    Ok(Outcome::Conflict { .. }) => {
-                        if auto && s.auto_sync.alerted.is_none() {
-                            s.auto_sync.alerted = Some("conflict".into());
-                            s.alert_failed("Sync needs your decision: open Settings, Sync", cx);
-                        }
-                    }
-                    Ok(outcome) => {
-                        s.auto_sync.alerted = None;
-                        // A quiet background run only speaks when something changed here.
-                        let text = match outcome {
-                            Outcome::UpToDate => "Already up to date",
-                            Outcome::Pushed => "Uploaded to the remote",
-                            Outcome::Pulled => "Downloaded from the remote",
-                            _ => "Merged with the remote",
-                        };
-                        if !auto || reload {
-                            s.activity(text, cx);
-                        }
-                    }
-                    Err(e) if auto => {
-                        // Offline retries must not repeat the same Alert.
-                        if s.auto_sync.alerted.as_deref() != Some(e.as_str()) {
-                            s.auto_sync.alerted = Some(e.clone());
-                            s.alert_failed(e.clone(), cx);
-                        }
-                    }
-                    Err(e) => s.alert_failed(e.clone(), cx),
-                }
-                if reload {
-                    s.reload_synced(cx);
-                }
-                // A first sync is an earlier sync: the watcher may be due now.
-                s.sync_watch(cx);
-                cx.notify();
-            });
-        })
-        .detach();
+    /// The passphrase typed on the page; empty when none, or when the page was never opened.
+    fn typed_passphrase(&self, cx: &Context<Self>) -> String {
+        self.sync_ui
+            .as_ref()
+            .map(|ui| ui.pass_input.read(cx).text().to_owned())
+            .unwrap_or_default()
     }
 
-    /// Starts watching the synced files; called once, when the window opens.
-    pub(super) fn start_auto_sync(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        if self.auto_sync.started {
-            return;
-        }
-        self.auto_sync.started = true;
-        // Coming back to tern after working on another Mac: look at the remote.
-        cx.observe_window_activation(window, |s, window, cx| {
-            if window.is_window_active() && s.auto_sync.timing.window_came_forward(Instant::now()) {
-                cx.notify();
-            }
-        })
-        .detach();
-        self.sync_watch(cx);
+    /// Syncs at the person's asking.
+    fn sync_now(&mut self, cx: &mut Context<Self>) {
+        let passphrase = self.typed_passphrase(cx);
+        SyncModule::global(cx).update(cx, |m, cx| m.sync_now(&passphrase, cx));
     }
 
-    /// Starts or stops the file watcher to match the settings: it runs only while automatic
-    /// sync is on and there is a remote or an earlier sync. Called when the window opens and
-    /// after anything that can change the answer (a settings change, a finished sync).
-    pub(super) fn sync_watch(&mut self, cx: &mut Context<Self>) {
-        if !self.auto_sync.started {
-            return;
-        }
-        let dir = self.config_dir.clone();
-        let wanted = watch::wanted(
-            self.settings.sync_auto,
-            self.settings.sync_remote.is_some(),
-            || {
-                dir.as_deref()
-                    .and_then(snapshot)
-                    .is_some_and(|snap| snap.last.is_some())
-            },
-        );
-        self.auto_sync.watcher.set(
-            wanted,
-            move || dir.as_deref().and_then(snapshot),
-            |s: &mut Self, snap, cx| s.auto_tick(snap, cx),
-            cx,
-        );
+    /// Answers a whole-bundle conflict: Push keeps this Mac, Pull takes the remote's copy.
+    fn use_side(&mut self, plan: Plan, cx: &mut Context<Self>) {
+        let passphrase = self.typed_passphrase(cx);
+        SyncModule::global(cx).update(cx, |m, cx| m.use_side(plan, &passphrase, cx));
     }
 
-    /// One look at the files; [`Timing`] says whether a sync is due.
-    fn auto_tick(&mut self, snap: &Snapshot, cx: &mut Context<Self>) {
-        let facts = Facts {
-            now: Instant::now(),
-            enabled: self.settings.sync_auto
-                && (self.settings.sync_remote.is_some() || snap.last.is_some()),
-            local: &snap.local,
-            last: snap.last.as_deref(),
-            busy: self
-                .sync_ui
-                .as_ref()
-                .is_some_and(|u| u.busy || u.ask.is_some()),
-            vault_open: Keeper::len(cx).is_some(),
-        };
-        match self.auto_sync.timing.look(&facts) {
-            Next::Run => self.sync_now(None, Resolutions::new(), true, cx),
-            Next::Wait => {}
-            Next::WaitSaying(text) => {
-                if self.auto_sync.status.as_deref() != Some(text) {
-                    self.auto_sync.status = Some(text.into());
-                    cx.notify();
-                }
-            }
-        }
-    }
-
-    /// Records the answer for one conflicted item; the sync runs once every item has one.
+    /// Answers one conflicted item; the module runs the sync again once every item has one.
     fn choose(&mut self, item: &str, side: Side, cx: &mut Context<Self>) {
-        let Some(ask) = self.sync_ui.as_mut().and_then(|u| u.ask.as_mut()) else {
-            return;
-        };
-        ask.choices.insert(item.to_owned(), side);
-        cx.notify();
-        if ask.choices.len() == ask.items.len() {
-            let choices = ask.choices.clone();
-            self.sync_now(None, choices, false, cx);
+        let passphrase = self.typed_passphrase(cx);
+        SyncModule::global(cx).update(cx, |m, cx| m.choose(item, side, &passphrase, cx));
+    }
+
+    /// Joins the app-owned sync module: repaints with it, hears what a sync changed, tells it
+    /// the settings it needs and starts automatic sync. Called once, when the window opens;
+    /// closing the window stops automatic sync again (it has no schedule of its own yet).
+    pub(super) fn start_auto_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let module = SyncModule::global(cx);
+        cx.observe(&module, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(
+            &module,
+            window,
+            |s, _, event: &SyncEvent, window, cx| match event {
+                SyncEvent::Changed => s.reload_synced(cx),
+                SyncEvent::Ended { ok } => s.sync_ended(*ok, window, cx),
+            },
+        )
+        .detach();
+        cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                SyncModule::global(cx).update(cx, |m, cx| m.window_came_forward(cx));
+            }
+        })
+        .detach();
+        let weak = module.downgrade();
+        cx.on_release(move |_, cx| {
+            let _ = weak.update(cx, |m, cx| m.stop_auto(cx));
+        })
+        .detach();
+        self.tell_sync(cx);
+        module.update(cx, |m, cx| m.start_auto(cx));
+    }
+
+    /// Tells the module the sync settings this window owns.
+    pub(super) fn tell_sync(&self, cx: &mut Context<Self>) {
+        let (auto, remote) = (self.settings.sync_auto, self.settings.sync_remote.clone());
+        SyncModule::global(cx).update(cx, |m, cx| m.configure(auto, remote, cx));
+    }
+
+    /// A sync the person started has ended.
+    fn sync_ended(&mut self, ok: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // The passphrase field may now be hidden; a hidden field must not keep focus, or Escape
+        // and every shortcut go nowhere.
+        window.focus(&self.focus, cx);
+        if ok && let Some(ui) = &self.sync_ui {
+            ui.pass_input.update(cx, |i, cx| i.set_text("", cx));
         }
     }
 
-    /// After a pull: settings, shortcuts, saved connections, and snippets are re-read and
-    /// applied, and open Files tabs + `AgentCoordinator` get the refreshed host list.
+    /// After a pull: what the window owns of it, the settings and the snippets, is re-read and
+    /// applied, and open Files tabs + `AgentCoordinator` get the refreshed host list. The module
+    /// has already reloaded the shortcuts and the catalog.
     pub(super) fn reload_synced(&mut self, cx: &mut Context<Self>) {
         let Some(dir) = self.config_dir.clone() else {
             return;
         };
         let old = std::mem::replace(&mut self.settings, crate::settings::Settings::load(&dir));
         self.reapply(old.reapply(&self.settings), cx);
-        cx.set_global(crate::keymap::Keymap::load(&dir));
-        crate::keymap::apply(cx);
-        let _ = Self::update_saved(cx, |saved| saved.reload());
         self.snippets.reload(&dir);
         self.after_hosts_changed(cx);
+        self.tell_sync(cx);
     }
 
     pub(super) fn sync_page(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = self.theme;
         let Some(ui) = &self.sync_ui else {
             return w::page_column().child(w::page_header(&t, "Sync"));
+        };
+        let (busy, status, ask) = {
+            let sync = SyncModule::global(cx).read(cx);
+            (
+                sync.busy(),
+                sync.status().map(str::to_owned),
+                sync.ask().cloned(),
+            )
         };
         let account = match ui.token_source {
             Some(TokenSource::GhCli) => "Using the GitHub CLI's sign-in (gh)",
@@ -477,7 +302,7 @@ impl Shell {
                 field(&ui.pass_input, &t),
             ));
         }
-        let label = if ui.busy { "Syncing…" } else { "Sync now" };
+        let label = if busy { "Syncing…" } else { "Sync now" };
         sync = sync.child(w::row(
             &t,
             !needs_pass,
@@ -486,9 +311,7 @@ impl Shell {
                 "Connections, settings, shortcuts and the vault, encrypted before they leave"
                     .into(),
             ),
-            w::button(&t, "sync-now", label).on_click(
-                cx.listener(|s, _, _, cx| s.sync_now(None, Resolutions::new(), false, cx)),
-            ),
+            w::button(&t, "sync-now", label).on_click(cx.listener(|s, _, _, cx| s.sync_now(cx))),
         ));
         sync = sync
             .child(w::row(
@@ -509,10 +332,10 @@ impl Shell {
                     }))
                     .child(w::toggle(&t, self.settings.sync_auto, "sync-auto")),
             ))
-            .when_some(self.auto_sync.status.clone(), |c, status| {
+            .when_some(status, |c, status| {
                 c.child(w::row(&t, false, "Status", Some(status.into()), div()))
             });
-        if let Some(ask) = &ui.ask {
+        if let Some(ask) = &ask {
             if ask.whole {
                 sync = sync.child(w::row(
                     &t,
@@ -527,16 +350,12 @@ impl Shell {
                         .gap(px(6.))
                         .child(
                             w::button(&t, "sync-keep-mac", "Keep this Mac").on_click(
-                                cx.listener(|s, _, _, cx| {
-                                    s.sync_now(Some(Plan::Push), Resolutions::new(), false, cx)
-                                }),
+                                cx.listener(|s, _, _, cx| s.use_side(Plan::Push, cx)),
                             ),
                         )
                         .child(
                             w::button(&t, "sync-use-github", "Use remote").on_click(
-                                cx.listener(|s, _, _, cx| {
-                                    s.sync_now(Some(Plan::Pull), Resolutions::new(), false, cx)
-                                }),
+                                cx.listener(|s, _, _, cx| s.use_side(Plan::Pull, cx)),
                             ),
                         ),
                 ));
@@ -588,14 +407,8 @@ impl Shell {
                     "One private gist on your GitHub account. GitHub stores only encrypted data."
                 },
             ))
-            .when_some(ui.message.clone(), |el, (ok, text)| {
-                el.child(
-                    w::page_subtitle(&t, SharedString::from(text)).text_color(if ok {
-                        t.muted
-                    } else {
-                        t.danger
-                    }),
-                )
+            .when_some(ask.as_ref().map(conflict_text), |el, text| {
+                el.child(w::page_subtitle(&t, SharedString::from(text)).text_color(t.danger))
             })
             .child(w::section(
                 &t,
