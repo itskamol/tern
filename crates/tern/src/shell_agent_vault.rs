@@ -40,7 +40,7 @@ impl AgentVaultPromptUi {
             return false;
         }
         self.busy = false;
-        self.fields.follow(&tried);
+        self.fields.follow_tried(&tried);
         match tried {
             Tried::Opened => true,
             Tried::Again { message, .. } | Tried::Failed(message) => {

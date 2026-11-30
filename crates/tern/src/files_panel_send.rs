@@ -13,7 +13,7 @@ use gpui::{
 };
 use tern_ssh::{CopyJob, FileEntry, FileSource, LocalFs, SftpFiles};
 
-use crate::files_panel::FilesPanel;
+use crate::files_panel::{FilesPanel, Load};
 use crate::files_panel_model::{Place, downloads_in};
 use crate::files_tab_copy::copy_label;
 use crate::files_tab_parts::tick_box;
@@ -47,9 +47,9 @@ impl FilesPanel {
     /// already among the picked ones, as in Finder.
     pub fn open_send_menu(&mut self, ix: usize, position: Point<Pixels>, cx: &mut Context<Self>) {
         let row = self
-            .listing
-            .as_ref()
-            .and_then(|l| l.row(ix))
+            .model
+            .dir()
+            .and_then(|d| d.row(ix))
             .map(|e| e.path.clone());
         let Some(row) = row else { return };
         if !self.model.is_picked(&row) {
@@ -122,7 +122,8 @@ impl FilesPanel {
 
     /// The folder listed for the pane in view, once it is listed.
     pub(crate) fn folder_shown(&self) -> Option<String> {
-        self.listing.as_ref()?.folder().map(str::to_owned)
+        let dir = self.model.dir()?;
+        (self.load() == Load::Ready && !dir.cwd.is_empty()).then(|| dir.cwd.clone())
     }
 
     fn send_to_mac(
@@ -167,7 +168,7 @@ impl FilesPanel {
         moving: bool,
         cx: &mut Context<Self>,
     ) {
-        let here = self.listing.as_ref().map(|l| l.dir.cwd.as_str());
+        let here = self.model.dir().map(|d| d.cwd.as_str());
         let Some(place) = self.model.target_for(pane, here) else {
             // Dropped where the rows already are: nothing to do.
             if !self.model.connected(pane) {
@@ -245,7 +246,7 @@ impl FilesPanel {
             [one] => format!("\u{201c}{}\u{201d}", one.name),
             many => format!("{} items", many.len()),
         };
-        let here = self.listing.as_ref().map(|l| l.dir.cwd.as_str());
+        let here = self.model.dir().map(|d| d.cwd.as_str());
         let targets = self.model.send_targets(here);
         let item =
             |id: (&'static str, usize), glyph: &'static str, host: String, folder: String| {

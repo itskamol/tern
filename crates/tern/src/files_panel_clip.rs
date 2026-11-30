@@ -60,7 +60,7 @@ impl FilesPanel {
     /// Finder), else the row alone.
     pub(crate) fn dragged_rows(&self, ix: usize) -> Option<DraggedRows> {
         let pane = self.model.focused()?;
-        let row = self.listing.as_ref()?.row(ix)?;
+        let row = self.model.dir()?.row(ix)?;
         let picked = self.model.picked();
         let label = if self.model.is_picked(&row.path) && picked.len() > 1 {
             format!("{} items", picked.len())
@@ -82,8 +82,7 @@ impl FilesPanel {
         let entries = if self.model.is_picked(&rows.path) {
             self.picked_entries()
         } else {
-            let listing = self.listing.as_ref()?;
-            let one = listing.dir.rows().find(|e| e.path == rows.path)?;
+            let one = self.model.dir()?.rows().find(|e| e.path == rows.path)?;
             vec![one.clone()]
         };
         self.carry(entries)
