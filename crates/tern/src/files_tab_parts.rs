@@ -82,6 +82,28 @@ pub(crate) fn icon_button(id: String, glyph: &'static str, t: &Theme) -> gpui::S
         .child(icon(glyph).size(px(15.)).text_color(t.muted))
 }
 
+/// The Dotfiles toggle pill, matching the Files panel's control.
+pub(crate) fn dotfiles_toggle(
+    id: impl Into<gpui::ElementId>,
+    shown: bool,
+    t: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .h(px(22.))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .rounded(px(5.))
+        .cursor_pointer()
+        .text_size(px(11.))
+        .text_color(if shown { t.accent } else { t.muted })
+        .when(shown, |el| el.bg(t.row_active))
+        .hover(|s| s.bg(t.row_hover))
+        .child("Dotfiles")
+}
+
 impl FilesView {
     pub(crate) fn dialog_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.theme;

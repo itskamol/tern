@@ -11,7 +11,8 @@ use gpui::App;
 
 use crate::keeper_recover::{PinRecovery, Recovery};
 use crate::keeper_store::CredentialStore;
-use crate::vault_pin::{self, Outcome};
+use crate::keeper_unlock::{Answer, Why};
+use crate::vault_pin::Outcome;
 
 /// Which secret the person is asked for to open the vault.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,38 +64,28 @@ pub(crate) fn open_typed(typed: Typed, path: &Path, store: &dyn CredentialStore)
     match typed {
         Typed::Passphrase(passphrase) => match Vault::unlock(path, passphrase) {
             Ok(vault) => Outcome::Opened(vault),
-            Err(VaultError::WrongPassphrase) => Outcome::Failed("Wrong vault passphrase.".into()),
+            Err(VaultError::WrongPassphrase) => Outcome::WrongPassphrase,
             Err(e) => Outcome::Failed(format!("Vault unavailable: {e}")),
         },
         Typed::Pin(entered) => PinRecovery { entered }.recover(store, path),
     }
 }
 
-/// What the person sees after `outcome`, and the vault to keep, if any. `stale` is true when the
-/// vault was locked after the attempt began: the vault opened is dropped, which wipes it.
-pub(crate) fn tried(outcome: Outcome, stale: bool) -> (Tried, Option<Vault>) {
-    let message = vault_pin::message(&outcome).unwrap_or_default();
-    match outcome {
-        Outcome::Opened(_) if stale => (
-            Tried::Failed("The vault was locked meanwhile; try again.".into()),
-            None,
-        ),
-        Outcome::Opened(vault) => (Tried::Opened, Some(vault)),
-        Outcome::Wrong { .. } => (
-            Tried::Again {
-                ask: Ask::Pin,
+impl From<Answer> for Tried {
+    /// What a caller that has not moved to the unlock attempt yet sees of an answer.
+    fn from(answer: Answer) -> Self {
+        let message = answer.message().unwrap_or_default();
+        match answer {
+            Answer::Opened => Self::Opened,
+            Answer::AskPin { .. }
+            | Answer::AskPassphrase {
+                why: Some(Why::PinUsedUp | Why::PinOff),
+            } => Self::Again {
+                ask: answer.ask().unwrap_or(Ask::Passphrase),
                 message,
             },
-            None,
-        ),
-        Outcome::Wiped | Outcome::Gone => (
-            Tried::Again {
-                ask: Ask::Passphrase,
-                message,
-            },
-            None,
-        ),
-        Outcome::Failed(_) | Outcome::Refused => (Tried::Failed(message), None),
+            Answer::AskPassphrase { .. } | Answer::CannotOpen(_) => Self::Failed(message),
+        }
     }
 }
 
@@ -407,77 +398,5 @@ mod tests {
     fn nothing_is_stored_while_a_read_is_in_flight() {
         assert!(!store_due(true, false, false, true));
         assert!(store_due(true, false, false, false));
-    }
-
-    fn typed(pass: &str) -> Typed {
-        Typed::Passphrase(SecretString::from(pass.to_owned()))
-    }
-
-    #[test]
-    fn a_typed_passphrase_opens_the_vault_or_says_why_not() {
-        let (dir, path) = vault_file("right");
-        let opened = open_typed(typed("right"), &path, &MemoryStore::default());
-        assert!(matches!(tried(opened, false), (Tried::Opened, Some(_))));
-        let wrong = open_typed(typed("wrong"), &path, &MemoryStore::default());
-        assert_eq!(
-            tried(wrong, false).0,
-            Tried::Failed("Wrong vault passphrase.".into())
-        );
-        let gone = dir.path().join("none.age");
-        let (missing, vault) = tried(
-            open_typed(typed("right"), &gone, &MemoryStore::default()),
-            false,
-        );
-        assert!(vault.is_none());
-        assert!(matches!(missing, Tried::Failed(m) if m.starts_with("Vault unavailable: ")));
-    }
-
-    #[test]
-    fn a_pin_with_nothing_sealed_moves_on_to_the_passphrase() {
-        let (_dir, path) = vault_file("right");
-        let outcome = open_typed(Typed::Pin("1234".into()), &path, &MemoryStore::default());
-        assert_eq!(
-            tried(outcome, false).0,
-            Tried::Again {
-                ask: Ask::Passphrase,
-                message: "PIN unlock is off; use your passphrase.".into()
-            }
-        );
-    }
-
-    #[test]
-    fn a_wrong_pin_asks_for_the_pin_again_and_a_wiped_one_for_the_passphrase() {
-        let (wrong, vault) = tried(Outcome::Wrong { left: 1 }, false);
-        assert!(vault.is_none());
-        assert_eq!(
-            wrong,
-            Tried::Again {
-                ask: Ask::Pin,
-                message: "Wrong PIN, 1 try left.".into()
-            }
-        );
-        assert_eq!(
-            tried(Outcome::Wiped, false).0,
-            Tried::Again {
-                ask: Ask::Passphrase,
-                message: vault_pin::WIPED.into()
-            }
-        );
-        assert_eq!(
-            tried(Outcome::Failed("keychain broke".into()), false).0,
-            Tried::Failed("keychain broke".into())
-        );
-        assert!(matches!(
-            tried(Outcome::Refused, false),
-            (Tried::Failed(m), None) if m.ends_with("access was cancelled or unavailable.")
-        ));
-    }
-
-    #[test]
-    fn a_vault_opened_after_a_lock_is_not_kept() {
-        let open = Outcome::Opened(Vault::new(SecretString::from("p".to_owned())));
-        let (said, kept) = tried(open, true);
-        assert!(kept.is_none());
-        assert!(matches!(said, Tried::Failed(_)));
     }
 }
