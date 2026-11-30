@@ -3,7 +3,7 @@
 //! rest is sealed with the vault passphrase first, so GitHub only ever holds ciphertext.
 
 use crate::hover::Accessible as _;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::InteractiveElement as _;
 use gpui::prelude::FluentBuilder;
@@ -22,11 +22,10 @@ use crate::text_input::TextInput;
 mod engine;
 #[path = "shell_sync_timing.rs"]
 mod timing;
+#[path = "shell_sync_watch.rs"]
+mod watch;
 use engine::{Outcome, Resolutions, Side, Snapshot, run, snapshot};
 use timing::{End, Facts, Next, Timing};
-
-/// How often the synced files are looked at for changes.
-const POLL: Duration = Duration::from_secs(2);
 
 /// What the user still has to decide after a conflict.
 struct Ask {
@@ -52,6 +51,7 @@ pub(super) struct SyncUi {
 #[derive(Default)]
 pub(super) struct AutoSync {
     started: bool,
+    watcher: watch::Watcher,
     timing: Timing,
     /// The text of the last automatic failure already shown as an Alert.
     alerted: Option<String>,
@@ -320,6 +320,8 @@ impl Shell {
                 if reload {
                     s.reload_synced(cx);
                 }
+                // A first sync is an earlier sync: the watcher may be due now.
+                s.sync_watch(cx);
                 cx.notify();
             });
         })
@@ -339,24 +341,31 @@ impl Shell {
             }
         })
         .detach();
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(POLL).await;
-                let Some(dir) = crate::settings::dir() else {
-                    break;
-                };
-                let snap = cx
-                    .background_executor()
-                    .spawn(async move { snapshot(&dir) })
-                    .await;
-                if let Some(snap) = snap
-                    && this.update(cx, |s, cx| s.auto_tick(&snap, cx)).is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
+        self.sync_watch(cx);
+    }
+
+    /// Starts or stops the file watcher to match the settings: it runs only while automatic
+    /// sync is on and there is a remote or an earlier sync. Called when the window opens and
+    /// after anything that can change the answer (a settings change, a finished sync).
+    pub(super) fn sync_watch(&mut self, cx: &mut Context<Self>) {
+        if !self.auto_sync.started {
+            return;
+        }
+        let wanted = watch::wanted(
+            self.settings.sync_auto,
+            self.settings.sync_remote.is_some(),
+            || {
+                crate::settings::dir()
+                    .and_then(|dir| snapshot(&dir))
+                    .is_some_and(|snap| snap.last.is_some())
+            },
+        );
+        self.auto_sync.watcher.set(
+            wanted,
+            || crate::settings::dir().and_then(|dir| snapshot(&dir)),
+            |s: &mut Self, snap, cx| s.auto_tick(snap, cx),
+            cx,
+        );
     }
 
     /// One look at the files; [`Timing`] says whether a sync is due.
