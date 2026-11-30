@@ -233,7 +233,7 @@ impl Render for Shell {
             .on_action(cx.listener(|s, _: &NewConnection, w, cx| s.open_form(None, None, w, cx)))
             .on_action(cx.listener(|s, _: &OpenSettings, w, cx| s.toggle_settings(w, cx)))
             .on_action(cx.listener(|s, _: &ShowAbout, w, cx| s.open_settings_at_about(w, cx)))
-            .when(!self.update_check_running(), |d| {
+            .when(!self.update_check_running(cx), |d| {
                 d.on_action(cx.listener(|s, _: &CheckForUpdates, _, cx| s.check_now(cx)))
             })
             .on_action(cx.listener(|s, _: &UndoHosts, w, cx| s.undo_hosts(w, cx)))

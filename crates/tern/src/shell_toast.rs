@@ -200,7 +200,7 @@ impl std::fmt::Debug for Snackbars {
 impl Shell {
     /// Shows a snackbar now, or after the current one: one at a time, in order. Only the
     /// message module reaches it, through [`Shell::alert`].
-    pub(super) fn show_snackbar(&mut self, alert: Alert, cx: &mut Context<Self>) {
+    pub(in super::super) fn show_snackbar(&mut self, alert: Alert, cx: &mut Context<Self>) {
         self.activity.snackbars.queue.push_back(alert);
         if self.activity.snackbars.showing.is_none() {
             self.next_snackbar(cx);

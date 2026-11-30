@@ -643,7 +643,7 @@ impl Shell {
     fn about_page(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = self.theme;
         let on = self.settings.check_for_updates;
-        let checking = self.update_check_running();
+        let checking = self.update_check_running(cx);
         w::page_column()
             .child(w::page_header(&t, "About"))
             .child(w::section(
@@ -654,11 +654,11 @@ impl Shell {
                         &t,
                         true,
                         "Version",
-                        Some(self.update_row_text().into()),
+                        Some(self.update_row_text(cx).into()),
                         div()
                             .flex()
                             .gap_2()
-                            .when(self.update_waiting().is_some(), |el| {
+                            .when(self.update_waiting(cx), |el| {
                                 el.child(
                                     w::button(&t, "update-restart", "Restart now").on_click(
                                         cx.listener(|s, _, _, cx| s.restart_to_update(cx)),

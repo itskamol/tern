@@ -75,9 +75,11 @@ mod text_input;
 mod theme;
 mod transfer_rows;
 mod transfers;
+mod update_feed;
 mod update_outcome;
 #[cfg(target_os = "macos")]
 mod updater;
+mod updates;
 mod vault_pin;
 
 use gpui::App;
@@ -261,6 +263,7 @@ fn main() {
                 return;
             }
             activity_log::ActivityLog::install(cx);
+            updates::Updates::install(settings::dir(), cx);
             saved_connections::SavedConnections::install(settings::dir(), cx);
             let decisions = decision_center::DecisionCenter::install(cx);
             let coordinator =
