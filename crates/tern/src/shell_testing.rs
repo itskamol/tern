@@ -14,6 +14,7 @@ use crate::agents::attention::{AgentAttention, AttentionCue};
 use crate::agents::coordinator::AgentCoordinator;
 use crate::decision_center::DecisionCenter;
 use crate::keeper::Keeper;
+use crate::keeper_store::{CredentialStore, OsCredentialStore};
 use crate::keymap::Keymap;
 use crate::platform::SshRuntime;
 use crate::saved_connections::SavedConnections;
@@ -49,11 +50,26 @@ impl TestShell {
 
     /// Like [`Self::open`], over the update feed `updates` (a daily check that runs, say).
     pub fn open_with(dir: &Path, updates: Arc<Fake>) -> Self {
+        Self::open_over(dir, updates, false, Arc::new(OsCredentialStore))
+    }
+
+    /// [`Self::open`] with the Keychain opt-in `keychain` and the keeper over `store`, so a test
+    /// can count what is read from it.
+    pub fn open_with_keeper(dir: &Path, keychain: bool, store: Arc<dyn CredentialStore>) -> Self {
+        Self::open_over(dir, Fake::without_daily_check(), keychain, store)
+    }
+
+    fn open_over(
+        dir: &Path,
+        updates: Arc<Fake>,
+        keychain: bool,
+        store: Arc<dyn CredentialStore>,
+    ) -> Self {
         let mut app = TestApp::new();
         let window = app.update(|cx| {
             SshRuntime::install(cx).unwrap();
             cx.set_global(Keymap::load(dir));
-            Keeper::install_at(dir.join("vault.age"), cx);
+            Keeper::install_at_with_store(dir.join("vault.age"), keychain, store, cx);
             ActivityLog::install(cx);
             Updates::install_with(Some(dir.to_path_buf()), updates.clone(), cx);
             SavedConnections::install(Some(dir.to_path_buf()), cx);
@@ -90,6 +106,18 @@ impl TestShell {
     /// Time goes by on the app's timers.
     pub fn advance_clock(&mut self, by: std::time::Duration) {
         self.app.advance_clock(by);
+        self.app.run_until_parked();
+    }
+
+    /// Draws one frame so the window's rendered dispatch tree reflects its action handlers.
+    pub fn draw(&mut self) {
+        let handle: gpui::AnyWindowHandle = self.window.into();
+        self.app.update(|cx| {
+            cx.update_window(handle, |_, window, cx| {
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        });
         self.app.run_until_parked();
     }
 

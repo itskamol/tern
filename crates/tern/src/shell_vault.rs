@@ -12,7 +12,7 @@ use tern_vault::keys::{self, KeyInfo};
 use tern_vault::{ExposeSecret, Key, Vault, VaultError};
 
 use super::{Alert, Shell};
-use crate::keeper::{self, Answer, Ask, Keeper, Tried, Typed, nothing_typed};
+use crate::keeper::{self, Answer, Ask, Keeper, Typed, nothing_typed};
 use crate::lock_on_sleep::{self, Cause};
 use crate::text_input::{InputColors, TextInput};
 
@@ -80,14 +80,6 @@ impl VaultUnlockFields {
     /// Moves to the passphrase field when an attempt asks for the passphrase next.
     pub(super) fn follow(&mut self, next: Option<Ask>) {
         self.use_passphrase |= next == Some(Ask::Passphrase);
-    }
-
-    /// [`Self::follow`] for the Agent unlock card, which still reads a [`Tried`].
-    pub(super) fn follow_tried(&mut self, result: &Tried) {
-        self.follow(match result {
-            Tried::Again { ask, .. } => Some(*ask),
-            Tried::Opened | Tried::Failed(_) => None,
-        });
     }
 }
 

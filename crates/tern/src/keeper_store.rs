@@ -97,6 +97,12 @@ impl MemoryStore {
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
+    /// The next reads answer again, as when the person allows the access the second time.
+    pub(crate) fn allow_reads(&self) {
+        self.refuse_read
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// The next stores answer an error, as when the Keychain is full or locked.
     pub(crate) fn refuse_writes(&self) {
         self.refuse_write

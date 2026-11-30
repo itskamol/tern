@@ -96,6 +96,14 @@ pub enum Asked {
 }
 
 impl Asked {
+    /// The answer as a task, for a caller that waits either way.
+    pub fn task(self) -> Task<Answer> {
+        match self {
+            Self::Now(answer) => Task::ready(answer),
+            Self::Later(task) => task,
+        }
+    }
+
     /// Calls `then` with the answer: at once when it is known, else when the Keychain has
     /// answered, after `waiting` has said that it is being asked.
     pub fn then<V: 'static>(
