@@ -98,9 +98,20 @@ impl Keeper {
                 ));
             }
         }
-        if let Err(e) = Self::put_keeping_copy(vault, cx) {
-            done.stale
-                .push(format!("the Keychain still holds the old passphrase ({e})"));
+        match Self::put_keeping_copy(vault, cx) {
+            Err(e) => done
+                .stale
+                .push(format!("the Keychain still holds the old passphrase ({e})")),
+            // Not written, and not failed: a read of the item was refused this run, or is still
+            // running, and a write would raise a second dialog.
+            Ok(()) if cx.global::<Self>().keychain && !cx.global::<Self>().keychain_current => {
+                done.stale.push(
+                    "the Keychain still holds the old passphrase (it is not written over \
+                     while access to it is refused or being asked)"
+                        .into(),
+                );
+            }
+            Ok(()) => {}
         }
         done
     }
