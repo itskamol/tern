@@ -312,7 +312,7 @@ impl Render for Shell {
             .when_some(form, |el, form| el.child(form))
             .when_some(import, |el, i| el.child(i))
             .when_some(snippet_picker, |el, p| el.child(p))
-            .when_some(self.render_command_history(window, cx), |el, p| el.child(p))
+            .when_some(self.history_window(), |el, p| el.child(p))
             .when_some(snippet_form, |el, f| el.child(f))
             .when_some(theme_picker, |el, p| el.child(p))
             .when_some(context_menu, |el, m| el.child(m))
