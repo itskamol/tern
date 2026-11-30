@@ -73,8 +73,8 @@ struct Shown {
 }
 
 fn shown(shell: &TestShell) -> Shown {
-    shell.read(|s| Shown {
-        hosts: s.hosts().iter().map(|h| h.alias.clone()).collect(),
+    shell.read(|s, cx| Shown {
+        hosts: s.hosts(cx).iter().map(|h| h.alias.clone()).collect(),
         tabs: s.tabs.iter().map(|t| t.alias.clone()).collect(),
         sidebar_width: s.settings.sidebar_width,
         snippets: s.snippets.items.iter().map(|i| i.name.clone()).collect(),

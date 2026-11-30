@@ -85,7 +85,7 @@ impl Shell {
     fn visible_hosts(&self, cx: &gpui::App) -> Vec<usize> {
         visible_order(
             &self.search_query(cx),
-            self.saved.list(),
+            Self::saved(cx).list(),
             &self.hostlist.collapsed_groups,
         )
     }
@@ -122,7 +122,7 @@ impl Shell {
             }
             "enter" => {
                 let at = self.visible_hosts(cx).get(self.hostlist.cursor).copied();
-                if let Some(host) = at.and_then(|ix| self.saved.hosts().get(ix).cloned()) {
+                if let Some(host) = at.and_then(|ix| Self::saved(cx).hosts().get(ix).cloned()) {
                     self.clear_search(cx);
                     self.connect_host(host, window, cx);
                 }
@@ -155,15 +155,13 @@ impl Shell {
 
     /// Hosts the host picker lists for its current query, in order: the ranked matches, or on
     /// an empty query the recents first.
-    pub fn picker_matches(&self) -> Vec<usize> {
-        let labels: Vec<String> = self
-            .saved
+    pub fn picker_matches(&self, cx: &gpui::App) -> Vec<usize> {
+        let labels: Vec<String> = Self::saved(cx)
             .list()
             .iter()
             .map(sidebar::search_label)
             .collect();
-        let aliases: Vec<&str> = self
-            .saved
+        let aliases: Vec<&str> = Self::saved(cx)
             .hosts()
             .iter()
             .map(|h| h.alias.as_str())
@@ -182,10 +180,10 @@ impl Shell {
     /// Decisions) and to every open Files tab's source switcher.
     pub(super) fn after_hosts_changed(&mut self, cx: &mut Context<Self>) {
         if let Some(coordinator) = crate::agents::coordinator::AgentCoordinator::try_global(cx) {
-            let next = self.saved.list().to_vec();
+            let next = Self::saved(cx).list().to_vec();
             coordinator.update(cx, |c, cx| c.on_connections_changed(&next, cx));
         }
-        let hosts = self.saved.hosts().to_vec();
+        let hosts = Self::saved(cx).hosts().to_vec();
         for pane in self.tabs.iter().flat_map(|t| t.panes()) {
             if let Content::Files(view) = &pane.content {
                 view.update(cx, |v, cx| v.set_hosts(hosts.clone(), cx));
@@ -194,12 +192,12 @@ impl Shell {
     }
 
     pub(super) fn undo_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let res = self.saved.undo();
+        let res = Self::update_saved(cx, |saved| saved.undo());
         self.apply_history_result(res, "Undo", window, cx);
     }
 
     pub(super) fn redo_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let res = self.saved.redo();
+        let res = Self::update_saved(cx, |saved| saved.redo());
         self.apply_history_result(res, "Redo", window, cx);
     }
 
@@ -241,7 +239,7 @@ impl Shell {
         to: &connections::Spot,
         cx: &mut Context<Self>,
     ) {
-        match self.saved.move_to(from, to) {
+        match Self::update_saved(cx, |saved| saved.move_to(from, to)) {
             Ok(Some(change)) => {
                 if change.hosts_changed {
                     self.after_hosts_changed(cx);

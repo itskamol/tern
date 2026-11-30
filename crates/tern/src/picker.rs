@@ -169,7 +169,7 @@ impl Shell {
             return;
         }
         cx.stop_propagation();
-        let matches = self.picker_matches();
+        let matches = self.picker_matches(cx);
         let query = self.picker_query();
         let Some(picker) = self.picker_mut() else {
             return;
@@ -193,7 +193,7 @@ impl Shell {
                 let split = picker.split;
                 let chosen = matches
                     .get(picker.active)
-                    .map(|&ix| self.hosts()[ix].clone());
+                    .map(|&ix| self.hosts(cx)[ix].clone());
                 self.close_picker(window, cx);
                 if let Some(side) = split {
                     let target = self.focused_pane();

@@ -6,15 +6,17 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui::{Context, TestApp, Window, WindowHandle};
+use gpui::{App, Context, TestApp, Window, WindowHandle};
 
 use super::{Shell, open_main_window_in};
+use crate::activity_log::ActivityLog;
 use crate::agents::attention::{AgentAttention, AttentionCue};
 use crate::agents::coordinator::AgentCoordinator;
 use crate::decision_center::DecisionCenter;
 use crate::keeper::Keeper;
 use crate::keymap::Keymap;
 use crate::platform::SshRuntime;
+use crate::saved_connections::SavedConnections;
 use crate::tabs_store::DiskTabs;
 
 #[derive(Debug)]
@@ -41,6 +43,8 @@ impl TestShell {
             SshRuntime::install(cx).unwrap();
             cx.set_global(Keymap::load(dir));
             Keeper::install_at(dir.join("vault.age"), cx);
+            ActivityLog::install(cx);
+            SavedConnections::install(Some(dir.to_path_buf()), cx);
             let decisions = DecisionCenter::install(cx);
             AgentCoordinator::install_for_test(
                 dir.to_path_buf(),
@@ -71,7 +75,7 @@ impl TestShell {
         out
     }
 
-    pub fn read<R>(&self, f: impl FnOnce(&Shell) -> R) -> R {
-        self.app.read(|cx| f(self.window.read(cx).unwrap()))
+    pub fn read<R>(&self, f: impl FnOnce(&Shell, &App) -> R) -> R {
+        self.app.read(|cx| f(self.window.read(cx).unwrap(), cx))
     }
 }

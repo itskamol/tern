@@ -418,7 +418,7 @@ impl Shell {
         self.reapply(old.reapply(&self.settings), cx);
         cx.set_global(crate::keymap::Keymap::load(&dir));
         crate::keymap::apply(cx);
-        let _ = self.saved.reload();
+        let _ = Self::update_saved(cx, |saved| saved.reload());
         self.snippets.reload(&dir);
         self.after_hosts_changed(cx);
     }

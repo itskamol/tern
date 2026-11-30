@@ -73,7 +73,7 @@ impl Shell {
         };
         let (title, detail): (SharedString, Option<SharedString>) = match &self.error {
             Some(e) => ("Could not open that".into(), Some(e.clone().into())),
-            None if self.saved.hosts().is_empty() => (
+            None if Self::saved(cx).hosts().is_empty() => (
                 "No hosts yet".into(),
                 Some("Add a connection, or copy your hosts over from ~/.ssh/config".into()),
             ),
@@ -98,7 +98,7 @@ impl Shell {
                         el.child(div().text_sm().text_color(t.muted).child(d))
                     }),
             )
-            .when(self.saved.hosts().is_empty(), |el| {
+            .when(Self::saved(cx).hosts().is_empty(), |el| {
                 el.child(
                     div()
                         .flex()
@@ -154,10 +154,12 @@ impl Render for Shell {
         let active_alias = infos.get(self.tabs.active()).map(|i| i.alias.clone());
         let strip = tabs::strip(&infos, self.tabs.active(), &self.tab_scroll, &t, cx);
         let query = self.search_query(cx);
+        let hosts = Self::saved(cx).hosts().to_vec();
+        let connections = Self::saved(cx).list().to_vec();
         let sidebar = sidebar::render(
             &sidebar::SidebarState {
-                hosts: self.saved.hosts(),
-                connections: self.saved.list(),
+                hosts: &hosts,
+                connections: &connections,
                 open: &infos,
                 active_alias: active_alias.as_deref(),
                 width: self.settings.sidebar_width,
@@ -323,10 +325,12 @@ impl Render for Shell {
             .children(activity_list)
             .when_some(toast, |el, t| el.child(t))
             .when_some(self.picker.as_ref(), |el, p| {
+                let hosts = Self::saved(cx).hosts().to_vec();
+                let matches = self.picker_matches(cx);
                 el.child(picker::render(
                     p,
-                    self.saved.hosts(),
-                    &self.picker_matches(),
+                    &hosts,
+                    &matches,
                     &self.recent_aliases(),
                     window.viewport_size(),
                     &t,

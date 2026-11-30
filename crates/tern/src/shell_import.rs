@@ -66,7 +66,7 @@ impl Shell {
         }
         let focus = cx.focus_handle();
         self.import = Some(ImportSheet {
-            rows: rows(tern_ssh::load_ssh_config_hosts(), self.saved.list()),
+            rows: rows(tern_ssh::load_ssh_config_hosts(), Self::saved(cx).list()),
             focus,
         });
         self.apply_focus(window, cx);
@@ -89,10 +89,9 @@ impl Shell {
         }
         let count = fresh.len();
         // Copied from this Mac's own ~/.ssh/config, which runs these already (Origin::Local).
-        match self
-            .saved
-            .import(fresh, crate::saved_connections::Origin::Local)
-        {
+        match Self::update_saved(cx, |saved| {
+            saved.import(fresh, crate::saved_connections::Origin::Local)
+        }) {
             Ok(Some(change)) => {
                 if change.hosts_changed {
                     self.after_hosts_changed(cx);

@@ -1,7 +1,7 @@
 //! Adding, editing and removing connections: the form, its vault step, and the list changes.
 
 use gpui::{
-    AppContext, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Subscription, Window,
+    App, AppContext, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Subscription, Window,
 };
 use tern_ssh::SecretString;
 use tern_vault::{Key, Vault};
@@ -207,8 +207,8 @@ impl Shell {
         self.apply_focus(window, cx);
     }
 
-    pub(crate) fn connection(&self, ix: usize) -> Option<Connection> {
-        self.saved.list().get(ix).cloned()
+    pub(crate) fn connection(&self, ix: usize, cx: &App) -> Option<Connection> {
+        Self::saved(cx).list().get(ix).cloned()
     }
 
     pub(super) fn close_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -300,7 +300,7 @@ impl Shell {
         if form.busy {
             return;
         }
-        if let Some(e) = self.saved.store_error() {
+        if let Some(e) = Self::saved(cx).store_error() {
             form.error = Some(e.to_owned());
             return cx.notify();
         }
@@ -321,7 +321,7 @@ impl Shell {
             forwards: form.forwards.iter().map(|f| read(f, cx)).collect(),
         };
         let editing = form.editing;
-        let current = self.saved.list();
+        let current = Self::saved(cx).list();
         let others: Vec<&str> = current
             .iter()
             .enumerate()
@@ -357,10 +357,9 @@ impl Shell {
             host: connection.host.clone(),
             port: connection.port,
         };
-        match self
-            .saved
-            .save(editing, connection, crate::saved_connections::Origin::Local)
-        {
+        match Self::update_saved(cx, |saved| {
+            saved.save(editing, connection, crate::saved_connections::Origin::Local)
+        }) {
             Ok(change) => {
                 if change.hosts_changed {
                     self.after_hosts_changed(cx);
@@ -381,8 +380,7 @@ impl Shell {
             form.busy = true;
             // The connection itself is saved; from here on the form stays open only for the
             // vault, and can be re-submitted after a wrong passphrase.
-            form.editing = self
-                .saved
+            form.editing = Self::saved(cx)
                 .list()
                 .iter()
                 .position(|c| c.name == read(&form.name, cx).trim());
@@ -458,7 +456,7 @@ impl Shell {
             return cx.notify();
         }
         self.confirm_delete = None;
-        match self.saved.remove(ix) {
+        match Self::update_saved(cx, |saved| saved.remove(ix)) {
             Ok(Some((name, change))) => {
                 if change.hosts_changed {
                     self.after_hosts_changed(cx);
@@ -485,7 +483,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let alias = session.read(cx).alias().to_owned();
-        match self.saved.set_clipboard_always(&alias) {
+        match Self::update_saved(cx, |saved| saved.set_clipboard_always(&alias)) {
             Ok(Some(change)) => {
                 if change.hosts_changed {
                     self.after_hosts_changed(cx);

@@ -158,7 +158,7 @@ impl Shell {
             let SavedKind::Ssh { alias } = &saved_tab.kind else {
                 continue;
             };
-            let spec = match self.saved.hosts().iter().find(|h| &h.alias == alias) {
+            let spec = match Self::saved(cx).hosts().iter().find(|h| &h.alias == alias) {
                 Some(host) => ConnectSpec::from_host_entry(host),
                 None => ConnectSpec::parse(alias),
             };
