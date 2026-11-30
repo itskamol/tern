@@ -424,8 +424,8 @@ impl AgentCoordinator {
     }
 
     /// Invalidates every edited, renamed, deleted, or transitively changed (`ProxyJump`) host
-    /// since `before`, comparing with the Saved connections as they are now: revoking both Grants AND pending
-    /// Agent Decisions for each affected host.
+    /// since `before`, comparing with the Saved connections as they are now: revoking both Grants
+    /// AND pending Agent Decisions for each affected host.
     fn on_connections_changed(&mut self, before: &[Connection], cx: &mut Context<Self>) {
         let next = Rc::clone(SavedConnections::global(cx).read(cx).list());
         let mut affected: Vec<String> = Vec::new();
