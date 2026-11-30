@@ -92,9 +92,9 @@ impl FilesPanel {
     pub(crate) fn copy_finished(&mut self, done: &Finished, cx: &mut Context<Self>) {
         let here = self.model.edit().is_none()
             && self.source().is_some_and(|s| {
-                self.listing
-                    .as_ref()
-                    .is_some_and(|l| done.touched(s.id(), &l.dir.cwd))
+                self.model
+                    .dir()
+                    .is_some_and(|d| done.touched(s.id(), &d.cwd))
             });
         if here {
             self.refresh(cx);
@@ -104,12 +104,12 @@ impl FilesPanel {
     /// Runs one change on the pane in view's source through its directory pane, which lists the
     /// folder again; a failure is an Alert.
     pub(crate) fn change(&mut self, change: Change, cx: &mut Context<Self>) {
-        let (Some(source), Some(pane), Some(l)) =
-            (self.source(), self.model.focused(), self.listing.as_ref())
+        let (Some(source), Some(pane), Some(dir)) =
+            (self.source(), self.model.focused(), self.model.dir())
         else {
             return;
         };
-        let run = match l.dir.change(change) {
+        let run = match dir.change(change) {
             Ok(Some(run)) => run,
             Ok(None) => return,
             Err(text) => return self.alert(&text, cx),
