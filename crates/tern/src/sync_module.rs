@@ -151,7 +151,12 @@ impl SyncModule {
         remote_url: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.config = Config { auto, remote_url };
+        let config = Config { auto, remote_url };
+        // The same settings again change nothing; looking would read and hash the synced files.
+        if self.config == config {
+            return;
+        }
+        self.config = config;
         self.watch(cx);
     }
 

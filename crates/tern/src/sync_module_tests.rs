@@ -538,6 +538,25 @@ fn a_sync_that_is_running_is_not_started_twice() {
 }
 
 #[test]
+fn telling_the_module_a_configuration_it_has_does_not_look_at_the_files_again() {
+    let hub = Hub::default();
+    let mut a = Mac::new(&hub);
+    a.write("hosts.json", HOSTS);
+    a.sync_now();
+    // No git remote, an earlier sync: that is what keeps the timer.
+    a.with(|m, cx| m.configure(true, None, cx));
+    assert!(a.timer());
+    // The record of the earlier sync is gone. The same settings again change nothing, so the
+    // module does not read and hash the synced files to find that out.
+    std::fs::remove_file(a.path("sync.json")).unwrap();
+    a.with(|m, cx| m.configure(true, None, cx));
+    assert!(a.timer(), "nothing was looked at");
+    // A different setting is looked at.
+    a.with(|m, cx| m.configure(false, None, cx));
+    assert!(!a.timer());
+}
+
+#[test]
 fn automatic_sync_keeps_its_schedule_with_no_window() {
     let hub = Hub::default();
     let (mut a, b) = two_in_step(&hub);
