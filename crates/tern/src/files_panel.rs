@@ -40,7 +40,7 @@ pub(crate) struct Pane {
     _sub: Subscription,
 }
 
-/// How far the listing of the pane in view has got.
+/// How far a pane's listing has got.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Load {
     Loading,
@@ -48,39 +48,19 @@ pub enum Load {
     Failed(String),
 }
 
-/// The rows of the pane in view, backed by the shared [`DirectoryPane`].
-pub struct PaneListing {
-    pane: PaneId,
+/// Per-pane listing progress beside the pane's [`DirectoryPane`] in [`FilesPanelModel`].
+struct PaneLoad {
     /// The connection and folder last asked for, so the same ask is not made twice.
     asked: Option<(u64, Place)>,
-    pub(crate) dir: DirectoryPane,
-    pub(crate) load: Load,
+    load: Load,
 }
 
-impl PaneListing {
-    fn new(pane: PaneId, hidden: bool, sort: crate::files_model::Sort) -> Self {
-        let mut dir = DirectoryPane::new(hidden);
-        dir.sort = sort;
+impl Default for PaneLoad {
+    fn default() -> Self {
         Self {
-            pane,
             asked: None,
-            dir,
             load: Load::Loading,
         }
-    }
-
-    /// The folder listed, once it is: nothing goes into a folder still loading or that failed.
-    pub(crate) fn folder(&self) -> Option<&str> {
-        (self.load == Load::Ready && !self.dir.cwd.is_empty()).then_some(self.dir.cwd.as_str())
-    }
-
-    /// The entry on row `ix` of what is shown.
-    pub(crate) fn row(&self, ix: usize) -> Option<&FileEntry> {
-        self.dir.row(ix)
-    }
-
-    fn paths(&self) -> Vec<String> {
-        self.dir.paths()
     }
 }
 
@@ -90,7 +70,7 @@ pub struct FilesPanel {
     /// The SFTP channel of each pane's connection, tagged with the connection it belongs to.
     pub(crate) sources: BTreeMap<PaneId, (u64, Arc<dyn FileSource>)>,
     opening: Option<(PaneId, u64)>,
-    pub(crate) listing: Option<PaneListing>,
+    loads: BTreeMap<PaneId, PaneLoad>,
     pub(crate) theme: Theme,
     /// The panel's width, which decides how many columns fit.
     pub(crate) width: f32,
@@ -124,7 +104,7 @@ impl FilesPanel {
             panes: BTreeMap::new(),
             sources: BTreeMap::new(),
             opening: None,
-            listing: None,
+            loads: BTreeMap::new(),
             theme,
             width,
             transfers,
@@ -160,13 +140,19 @@ impl FilesPanel {
         let live: Vec<PaneId> = panes.iter().map(|p| p.id).collect();
         self.model.keep_only(&live);
         self.sources.retain(|id, _| live.contains(id));
+        self.loads.retain(|id, _| live.contains(id));
 
         let mut next = BTreeMap::new();
         for p in panes {
             let id = p.id;
+            let prev_epoch = self.model.epoch(id);
             let s = p.session.read(cx);
             self.model
                 .pane(id, s.host(), Link::of(&s.status()), s.shell_folder());
+            if self.model.epoch(id) != prev_epoch {
+                self.sources.remove(&id);
+                self.loads.remove(&id);
+            }
             let entry = if let Some(mut existing) = self.panes.remove(&id) {
                 existing.name = p.name;
                 existing
@@ -204,6 +190,7 @@ impl FilesPanel {
             .pane(id, s.host(), Link::of(&s.status()), s.shell_folder());
         if self.model.epoch(id) != prev_epoch {
             self.sources.remove(&id);
+            self.loads.remove(&id);
         }
         self.keep_clip();
         if self.model.focused() == Some(id) {
@@ -223,26 +210,28 @@ impl FilesPanel {
             .unwrap_or_default()
     }
 
+    /// How far the listing of the pane in view has got.
+    pub(crate) fn load(&self) -> Load {
+        self.model
+            .focused()
+            .and_then(|id| self.loads.get(&id))
+            .map_or(Load::Loading, |l| l.load.clone())
+    }
+
     /// Lists what the model says is shown, unless that is already what was asked.
     fn update_listing(&mut self, cx: &mut Context<Self>) {
         let Some(pane) = self.model.focused() else {
-            self.listing = None;
             return;
         };
-        let Some(Shown::Folder { place, hidden, .. }) = self.model.shown_for(pane) else {
-            self.listing = None;
+        let Some(Shown::Folder { place, .. }) = self.model.shown_for(pane) else {
             return;
         };
-        let sort = self.model.sort();
-        if self.listing.as_ref().is_none_or(|l| l.pane != pane) {
-            self.listing = Some(PaneListing::new(pane, hidden, sort));
-        }
         let epoch = self.model.epoch(pane);
-        let Some(listing) = self.listing.as_mut() else {
-            return;
-        };
-        listing.dir.set_show_hidden(hidden);
-        if listing.asked == Some((epoch, place.clone())) {
+        if self
+            .loads
+            .get(&pane)
+            .is_some_and(|l| l.asked.as_ref() == Some(&(epoch, place.clone())))
+        {
             return;
         }
         match self.sources.get(&pane) {
@@ -306,13 +295,17 @@ impl FilesPanel {
         source: Arc<dyn FileSource>,
         cx: &mut Context<Self>,
     ) {
-        let Some(l) = self.listing.as_mut() else {
+        let Some(ask) = self.model.ask(pane, place.clone()) else {
             return;
         };
-        let ask = l.dir.ask(place.clone());
-        l.asked = Some((epoch, place));
-        if !l.dir.has_entries() {
-            l.load = Load::Loading;
+        let has_entries = self
+            .model
+            .dir_for(pane)
+            .is_some_and(DirectoryPane::has_entries);
+        let entry = self.loads.entry(pane).or_default();
+        entry.asked = Some((epoch, place));
+        if !has_entries {
+            entry.load = Load::Loading;
         }
         cx.notify();
         let rt = self.rt.clone();
@@ -324,28 +317,24 @@ impl FilesPanel {
     }
 
     fn listed(&mut self, pane: PaneId, answer: Answer, cx: &mut Context<Self>) {
-        let Some(l) = self.listing.as_mut().filter(|l| l.pane == pane) else {
+        let Some(outcome) = self.model.accept(pane, answer) else {
             return;
         };
-        match l.dir.accept(answer) {
+        match outcome {
             Outcome::Stale => return,
-            Outcome::Listed { moved } => {
-                l.load = Load::Ready;
-                if moved {
-                    self.model.clear_picked();
-                } else {
-                    let valid = l.paths();
-                    self.model.keep_picked(&valid);
-                }
+            Outcome::Listed { .. } => {
+                self.loads.entry(pane).or_default().load = Load::Ready;
             }
             Outcome::Failed(e) => {
-                l.load = Load::Failed(match e {
+                self.loads.entry(pane).or_default().load = Load::Failed(match e {
                     FileError::Closed => "The host stopped answering.".to_owned(),
                     other => other.to_string(),
                 });
             }
         }
-        cx.notify();
+        if self.model.focused() == Some(pane) {
+            cx.notify();
+        }
     }
 
     /// The pane could not be listed: say why, and do not ask again until the person retries.
@@ -357,11 +346,14 @@ impl FilesPanel {
         why: String,
         cx: &mut Context<Self>,
     ) {
-        if let Some(l) = self.listing.as_mut().filter(|l| l.pane == pane) {
-            l.asked = Some((epoch, place));
-            l.load = Load::Failed(why);
+        if self.model.dir_for(pane).is_some() {
+            let entry = self.loads.entry(pane).or_default();
+            entry.asked = Some((epoch, place));
+            entry.load = Load::Failed(why);
         }
-        cx.notify();
+        if self.model.focused() == Some(pane) {
+            cx.notify();
+        }
     }
 
     /// Opens a folder by hand: the panel stops following the shell.
@@ -373,7 +365,7 @@ impl FilesPanel {
 
     /// The folder above the one shown.
     pub fn up(&mut self, cx: &mut Context<Self>) {
-        let Some(cwd) = self.listing.as_ref().map(|l| l.dir.cwd.clone()) else {
+        let Some(cwd) = self.model.dir().map(|d| d.cwd.clone()) else {
             return;
         };
         if !cwd.is_empty() {
@@ -389,15 +381,11 @@ impl FilesPanel {
 
     pub fn toggle_hidden(&mut self, cx: &mut Context<Self>) {
         self.model.toggle_hidden();
-        self.update_listing(cx);
         cx.notify();
     }
 
     pub fn sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
         self.model.sort_by(key);
-        if let Some(l) = self.listing.as_mut() {
-            l.dir.sort_by(key);
-        }
         cx.notify();
     }
 
@@ -405,12 +393,12 @@ impl FilesPanel {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if let Some(pane) = self.model.focused() {
             if matches!(
-                self.listing.as_ref().map(|l| &l.load),
+                self.loads.get(&pane).map(|l| &l.load),
                 Some(Load::Failed(_))
             ) {
                 self.sources.remove(&pane);
             }
-            if let Some(l) = self.listing.as_mut() {
+            if let Some(l) = self.loads.get_mut(&pane) {
                 l.asked = None;
             }
         }
@@ -419,19 +407,16 @@ impl FilesPanel {
     }
 
     pub fn click_row(&mut self, ix: usize, command: bool, shift: bool, cx: &mut Context<Self>) {
-        let Some(rows) = self.listing.as_ref().map(PaneListing::paths) else {
-            return;
-        };
-        self.model.click_row(&rows, ix, command, shift);
+        self.model.click_row(ix, command, shift);
         cx.notify();
     }
 
     /// Double click: a folder opens; a file is left alone (Download it).
     pub fn open_row(&mut self, ix: usize, cx: &mut Context<Self>) {
         let dir = self
-            .listing
-            .as_ref()
-            .and_then(|l| l.row(ix))
+            .model
+            .dir()
+            .and_then(|d| d.row(ix))
             .filter(|e| e.is_dir)
             .map(|e| e.path.clone());
         if let Some(path) = dir {
@@ -458,16 +443,9 @@ impl FilesPanel {
 
     /// What is picked, as entries.
     pub(crate) fn picked_entries(&self) -> Vec<FileEntry> {
-        let picked = self.model.picked();
-        self.listing
-            .as_ref()
-            .map(|l| {
-                (0..l.dir.visible_len())
-                    .filter_map(|ix| l.row(ix))
-                    .filter(|e| picked.binary_search(&e.path).is_ok())
-                    .cloned()
-                    .collect()
-            })
+        self.model
+            .dir()
+            .map(DirectoryPane::picked)
             .unwrap_or_default()
     }
 
@@ -563,9 +541,7 @@ mod tests {
         });
 
         settle(&mut app, &panel, |p| {
-            p.listing
-                .as_ref()
-                .is_some_and(|l| l.load == Load::Ready && l.dir.cwd == path_a)
+            p.load() == Load::Ready && p.model.dir().is_some_and(|d| d.cwd == path_a)
         });
 
         // Pick both rows, remove `gone.txt`, refresh: `keep.txt` stays picked!
@@ -579,9 +555,7 @@ mod tests {
             });
         });
         settle(&mut app, &panel, |p| {
-            p.listing
-                .as_ref()
-                .is_some_and(|l| l.load == Load::Ready && l.dir.visible_len() == 1)
+            p.load() == Load::Ready && p.model.dir().is_some_and(|d| d.visible_len() == 1)
         });
         let picked_names: Vec<String> = app.read(|cx| {
             panel
@@ -601,19 +575,127 @@ mod tests {
             });
         });
         settle(&mut app, &panel, |p| {
-            p.listing
-                .as_ref()
-                .is_some_and(|l| l.load == Load::Ready && l.dir.cwd == path_b)
+            p.load() == Load::Ready && p.model.dir().is_some_and(|d| d.cwd == path_b)
         });
         app.update(|cx| {
             panel.update(cx, |p, cx| p.sort_by(SortKey::Size, cx));
         });
         let sorted_names: Vec<String> = app.read(|cx| {
-            let l = panel.read(cx).listing.as_ref().unwrap();
-            (0..l.dir.visible_len())
-                .map(|i| l.row(i).unwrap().name.clone())
+            let d = panel.read(cx).model.dir().unwrap();
+            (0..d.visible_len())
+                .map(|i| d.row(i).unwrap().name.clone())
                 .collect()
         });
         assert_eq!(sorted_names, vec!["small.txt", "large.txt"]);
+    }
+
+    #[test]
+    fn focus_change_keeps_folder_sort_dotfiles_and_picked_rows_without_relisting() {
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        std::fs::write(dir_a.path().join(".env"), b"12").unwrap();
+        std::fs::write(dir_a.path().join("small.txt"), b"1").unwrap();
+        std::fs::write(dir_a.path().join("large.txt"), b"1234567890").unwrap();
+        std::fs::write(dir_b.path().join("other.txt"), b"hello").unwrap();
+        let path_a = dir_a.path().to_string_lossy().into_owned();
+        let path_b = dir_b.path().to_string_lossy().into_owned();
+
+        let mut app = gpui::TestApp::new();
+        let panel = app.update(|cx| {
+            crate::platform::SshRuntime::install(cx).unwrap();
+            let rt = crate::platform::SshRuntime::handle(cx);
+            let transfers = cx.new(|cx| Transfers::new(rt, cx));
+            cx.new(|cx| FilesPanel::new(transfers, Theme::zeron_dark(), 300.0, cx))
+        });
+
+        let folder_a = ShellFolder {
+            host: "web".into(),
+            path: path_a.clone(),
+        };
+        let folder_b = ShellFolder {
+            host: "db".into(),
+            path: path_b.clone(),
+        };
+        app.update(|cx| {
+            panel.update(cx, |p, cx| {
+                p.model.pane(1, "web", Link::Connected, Some(&folder_a));
+                p.model.pane(2, "db", Link::Connected, Some(&folder_b));
+                let e1 = p.model.epoch(1);
+                let e2 = p.model.epoch(2);
+                p.sources.insert(1, (e1, Arc::new(LocalFs::new())));
+                p.sources.insert(2, (e2, Arc::new(LocalFs::new())));
+                p.model.focus(Some(1));
+                p.update_listing(cx);
+            });
+        });
+
+        settle(&mut app, &panel, |p| {
+            p.load() == Load::Ready && p.model.dir().is_some_and(|d| d.cwd == path_a)
+        });
+
+        // Show dotfiles, sort by size, and pick two rows in pane 1.
+        app.update(|cx| {
+            panel.update(cx, |p, cx| {
+                p.toggle_hidden(cx);
+                p.sort_by(SortKey::Size, cx);
+                p.click_row(0, false, false, cx);
+                p.click_row(1, true, false, cx);
+            });
+        });
+
+        // Switch focus to pane 2 and wait for its listing.
+        app.update(|cx| {
+            panel.update(cx, |p, cx| {
+                p.model.focus(Some(2));
+                p.update_listing(cx);
+            });
+        });
+        settle(&mut app, &panel, |p| {
+            p.load() == Load::Ready && p.model.dir().is_some_and(|d| d.cwd == path_b)
+        });
+        app.read(|cx| {
+            let p = panel.read(cx);
+            let d = p.model.dir().unwrap();
+            assert_eq!(d.sort.key, SortKey::Name);
+            assert!(!d.show_hidden());
+            assert!(p.picked_entries().is_empty());
+        });
+
+        // Come back to pane 1: its directory pane is kept intact immediately without re-listing.
+        app.update(|cx| {
+            panel.update(cx, |p, cx| {
+                p.model.focus(Some(1));
+                p.update_listing(cx);
+            });
+        });
+        app.read(|cx| {
+            let p = panel.read(cx);
+            assert_eq!(p.load(), Load::Ready);
+            let d = p.model.dir().unwrap();
+            assert_eq!(d.cwd, path_a);
+            assert_eq!(d.sort.key, SortKey::Size);
+            assert!(d.show_hidden());
+            let names: Vec<&str> = (0..d.visible_len())
+                .map(|i| d.row(i).unwrap().name.as_str())
+                .collect();
+            assert_eq!(names, vec!["small.txt", ".env", "large.txt"]);
+            let picked: Vec<String> = p.picked_entries().into_iter().map(|e| e.name).collect();
+            assert_eq!(picked, vec!["small.txt", ".env"]);
+        });
+
+        // Closing pane 1 drops its directory pane and load state.
+        app.update(|cx| {
+            panel.update(cx, |p, cx| {
+                p.model.keep_only(&[2]);
+                p.loads.retain(|id, _| *id == 2);
+                p.model.focus(Some(2));
+                p.update_listing(cx);
+            });
+        });
+        app.read(|cx| {
+            let p = panel.read(cx);
+            assert!(p.model.dir_for(1).is_none());
+            assert!(p.model.dir_for(2).is_some());
+        });
     }
 }

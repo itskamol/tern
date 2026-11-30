@@ -111,9 +111,9 @@ impl FilesPanel {
     pub(crate) fn copy_finished(&mut self, done: &Finished, cx: &mut Context<Self>) {
         let here = self.model.edit().is_none()
             && self.source().is_some_and(|s| {
-                self.listing
-                    .as_ref()
-                    .is_some_and(|l| done.touched(s.id(), &l.dir.cwd))
+                self.model
+                    .dir()
+                    .is_some_and(|d| done.touched(s.id(), &d.cwd))
             });
         if here {
             self.refresh(cx);
