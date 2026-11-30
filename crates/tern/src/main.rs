@@ -19,7 +19,6 @@ mod devkeys;
 mod directory_pane;
 mod drawables;
 mod empty_state;
-mod files_change;
 mod files_model;
 mod files_panel;
 mod files_panel_clip;
