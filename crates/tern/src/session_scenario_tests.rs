@@ -541,7 +541,8 @@ fn with_prompt_marks_the_command_is_what_follows_the_mark_even_after_the_line_wa
     let mut s = scene();
     s.log_in_with_vault();
     s.keys("ec");
-    s.wait_for("ec");
+    // "ec" alone is on the screen since the host key question ("connecting"): wait for the echo.
+    s.wait_for(&format!("{PROMPT}ec"));
     // The shell completes by drawing a fresh prompt line; the marks say where the command is.
     s.remote_says("\r\n\x1b]133;A\x07test@demo:~$ \x1b]133;B\x07echo completed");
     s.keys("\r");
