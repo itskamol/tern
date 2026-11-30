@@ -104,7 +104,7 @@ impl Shell {
     // ---- picker -------------------------------------------------------------------------
 
     pub(super) fn toggle_snippet_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.snippets.picker.is_some() {
+        if self.is_overlay_open(crate::main_area::Overlay::SnippetPicker) {
             return self.close_snippet_picker(window, cx);
         }
         let active_session = self.tabs.active_tab().is_some() && !self.in_settings();

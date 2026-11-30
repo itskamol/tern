@@ -305,3 +305,243 @@ fn a_change_lists_the_folder_again_and_a_failed_one_is_an_alert() {
     assert_eq!(alerts[1], ("\"x/y\" is not a name".to_owned(), true));
     assert_eq!(app.read(|cx| names(panel.read(cx))), ["b.txt", "c.txt"]);
 }
+
+/// A sibling view beside the Files panel, standing in for a Session with the keyboard.
+struct PanelHost {
+    sibling_focus: FocusHandle,
+    sibling_keys: Vec<String>,
+    panel: Entity<FilesPanel>,
+}
+
+impl gpui::Render for PanelHost {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement as _, KeyDownEvent, ParentElement as _, Styled as _, div};
+        div()
+            .size_full()
+            .flex()
+            .child(
+                div()
+                    .id("session-stand-in")
+                    .track_focus(&self.sibling_focus)
+                    .flex_1()
+                    .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, _| {
+                        this.sibling_keys.push(e.keystroke.key.clone());
+                    })),
+            )
+            .child(self.panel.clone())
+    }
+}
+
+fn open_host(
+    path: &str,
+) -> (
+    gpui::TestApp,
+    gpui::WindowHandle<PanelHost>,
+    Entity<FilesPanel>,
+) {
+    let mut app = gpui::TestApp::new();
+    let folder = ShellFolder {
+        host: "web".into(),
+        path: path.to_owned(),
+    };
+    let handle = app.update(|cx| {
+        cx.bind_keys(crate::text_input::bindings());
+        crate::platform::SshRuntime::install(cx).unwrap();
+        crate::activity_log::ActivityLog::install(cx);
+        cx.open_window(gpui::WindowOptions::default(), |_window, cx| {
+            let rt = crate::platform::SshRuntime::handle(cx);
+            let transfers = cx.new(|cx| Transfers::new(rt, cx));
+            let panel = cx.new(|cx| FilesPanel::new(transfers, Theme::zeron_dark(), 300.0, cx));
+            panel.update(cx, |p, cx| {
+                p.model.pane(1, "web", Link::Connected, Some(&folder));
+                let e = p.model.epoch(1);
+                p.sources.insert(1, (e, Arc::new(LocalFs::new())));
+                p.model.focus(Some(1));
+                p.update_listing(cx);
+            });
+            cx.new(|cx| PanelHost {
+                sibling_focus: cx.focus_handle(),
+                sibling_keys: Vec::new(),
+                panel,
+            })
+        })
+        .unwrap()
+    });
+    let panel = app.read(|cx| handle.read(cx).unwrap().panel.clone());
+    let expected = path.to_owned();
+    settle(&mut app, &panel, |p| {
+        p.load() == Load::Ready && p.model.dir().is_some_and(|d| d.cwd == expected)
+    });
+    (app, handle, panel)
+}
+
+fn send_keys(app: &mut gpui::TestApp, handle: gpui::WindowHandle<PanelHost>, keys: &[&str]) {
+    for k in keys {
+        let ks = gpui::Keystroke::parse(k).unwrap();
+        app.update(|cx| {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.dispatch_keystroke(ks, cx);
+            })
+            .unwrap();
+        });
+        app.run_until_parked();
+    }
+}
+
+fn type_text(app: &mut gpui::TestApp, handle: gpui::WindowHandle<PanelHost>, text: &str) {
+    for ch in text.chars() {
+        let key = ch.to_string();
+        let ks = gpui::Keystroke {
+            modifiers: gpui::Modifiers::default(),
+            key: key.clone(),
+            key_char: Some(key),
+        };
+        app.update(|cx| {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.dispatch_keystroke(ks, cx);
+            })
+            .unwrap();
+        });
+        app.run_until_parked();
+    }
+}
+
+#[test]
+fn arrow_keys_move_and_extend_pick_only_while_the_panel_has_the_keyboard() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), b"a").unwrap();
+    std::fs::write(dir.path().join("b.txt"), b"b").unwrap();
+    std::fs::write(dir.path().join("c.txt"), b"c").unwrap();
+    let path = dir.path().to_string_lossy().into_owned();
+    let (mut app, handle, panel) = open_host(&path);
+
+    let picked = |app: &gpui::TestApp| -> Vec<String> {
+        app.read(|cx| {
+            panel
+                .read(cx)
+                .picked_entries()
+                .into_iter()
+                .map(|e| e.name)
+                .collect()
+        })
+    };
+
+    // Focus the sibling (standing in for a Session): keys reach it, never the Files panel.
+    app.update(|cx| {
+        handle
+            .update(cx, |h, window, cx| {
+                window.focus(&h.sibling_focus, cx);
+            })
+            .unwrap();
+    });
+    app.run_until_parked();
+    send_keys(&mut app, handle, &["down", "shift-down", "up"]);
+    assert!(picked(&app).is_empty());
+    let seen = app.read(|cx| handle.read(cx).unwrap().sibling_keys.clone());
+    assert_eq!(seen, ["down", "down", "up"]);
+
+    // Focus the Files panel: arrow keys move the pick and Shift extends/shrinks it.
+    app.update(|cx| {
+        handle
+            .update(cx, |h, window, cx| {
+                let focus = h.panel.read(cx).focus.clone();
+                window.focus(&focus, cx);
+            })
+            .unwrap();
+    });
+    app.run_until_parked();
+    send_keys(&mut app, handle, &["down"]);
+    assert_eq!(picked(&app), ["a.txt"]);
+    send_keys(&mut app, handle, &["shift-down", "shift-down"]);
+    assert_eq!(picked(&app), ["a.txt", "b.txt", "c.txt"]);
+    send_keys(&mut app, handle, &["shift-up"]);
+    assert_eq!(picked(&app), ["a.txt", "b.txt"]);
+    send_keys(&mut app, handle, &["down"]);
+    assert_eq!(picked(&app), ["c.txt"]);
+    let seen_after = app.read(|cx| handle.read(cx).unwrap().sibling_keys.clone());
+    assert_eq!(seen_after, seen, "the sibling saw none of the panel's keys");
+}
+
+#[test]
+fn new_folder_typed_in_the_row_creates_cancels_and_alerts_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), b"a").unwrap();
+    let path = dir.path().to_string_lossy().into_owned();
+    let (mut app, handle, panel) = open_host(&path);
+
+    let names = |app: &gpui::TestApp| -> Vec<String> {
+        app.read(|cx| {
+            panel.read(cx).model.dir().map_or_else(Vec::new, |d| {
+                (0..d.visible_len())
+                    .filter_map(|i| d.row(i).map(|e| e.name.clone()))
+                    .collect()
+            })
+        })
+    };
+    let alerts = |app: &gpui::TestApp| -> Vec<(String, bool)> {
+        app.read(|cx| {
+            ActivityLog::global(cx)
+                .read(cx)
+                .entries()
+                .map(|e| (e.text.clone(), e.failed))
+                .collect()
+        })
+    };
+    let start_mkdir = |app: &mut gpui::TestApp| {
+        app.update(|cx| {
+            handle
+                .update(cx, |h, window, cx| {
+                    h.panel.update(cx, |p, cx| p.start_new_folder(window, cx));
+                })
+                .unwrap();
+        });
+        app.run_until_parked();
+    };
+
+    // Start New folder, type a name in the row, press Enter: created and listed.
+    start_mkdir(&mut app);
+    type_text(&mut app, handle, "docs");
+    send_keys(&mut app, handle, &["enter"]);
+    settle(&mut app, &panel, |p| {
+        p.model
+            .dir()
+            .is_some_and(|d| d.rows().any(|e| e.name == "docs"))
+    });
+    assert!(dir.path().join("docs").is_dir());
+    assert_eq!(names(&app), ["docs", "a.txt"]);
+    assert!(alerts(&app).is_empty());
+
+    // Escape cancels without creating anything and hands focus back to the panel.
+    start_mkdir(&mut app);
+    type_text(&mut app, handle, "nope");
+    send_keys(&mut app, handle, &["escape"]);
+    assert!(!dir.path().join("nope").exists());
+
+    // Bad name: refused with the Files tab wording as an Alert.
+    start_mkdir(&mut app);
+    type_text(&mut app, handle, "a/b");
+    send_keys(&mut app, handle, &["enter"]);
+    let got = alerts(&app);
+    assert_eq!(got, vec![("\"a/b\" is not a folder name".to_owned(), true)]);
+
+    // Existing name: fails with the Files tab wording as an Alert and lists again.
+    std::fs::write(dir.path().join("b.txt"), b"b").unwrap();
+    start_mkdir(&mut app);
+    type_text(&mut app, handle, "docs");
+    send_keys(&mut app, handle, &["enter"]);
+    settle(&mut app, &panel, |p| {
+        p.model
+            .dir()
+            .is_some_and(|d| d.rows().any(|e| e.name == "b.txt"))
+    });
+    let got = alerts(&app);
+    assert_eq!(got.len(), 2);
+    assert!(
+        got[1].0.starts_with("Could not make the folder: ") && got[1].1,
+        "{got:?}"
+    );
+}

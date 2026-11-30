@@ -304,11 +304,9 @@ impl DirectoryPane {
         self.selection.click(&self.paths(), ix, command, shift);
     }
 
-    /// Up and down keys: move selection by `delta` visible rows from the anchor.
-    pub fn step(&mut self, delta: isize) {
-        if let Some(next) = crate::files_text::step(self.anchor_row(), delta, self.visible.len()) {
-            self.selection.only(&self.paths(), next);
-        }
+    /// Up and down keys: move selection by `delta` visible rows, extending with Shift.
+    pub fn step(&mut self, delta: isize, extend: bool) {
+        self.selection.step(&self.paths(), delta, extend);
     }
 
     pub fn unpick(&mut self) {

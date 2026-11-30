@@ -1,11 +1,10 @@
-//! The window's side of updates: it decides whether the daily check runs, starts the install at
-//! quit, draws the state [`Updates`] holds and offers "Restart now". The sequence itself is app
-//! owned.
+//! The window's side of updates: it owns the setting and tells [`Updates`] its value, draws the
+//! state [`Updates`] holds and offers "Restart now". The sequence, the install at quit and the
+//! daily check's schedule are app owned.
 
 use gpui::{App, Context};
 
 use super::{Alert, Shell};
-use crate::update_feed::Feed;
 use crate::update_outcome::Outcome;
 use crate::updates::{CURRENT, UpdateEvent, Updates};
 
@@ -33,7 +32,7 @@ fn outcome_alert(outcome: &Outcome) -> Alert {
 
 impl Shell {
     /// Watches [`Updates`]: repaints with it and shows the snackbar for an outcome with an
-    /// action. Also hands a staged update to the swap helper when tern quits, whatever closed.
+    /// action.
     pub(super) fn attach_updates(&mut self, cx: &mut Context<Self>) {
         let updates = Updates::global(cx);
         self.update_subs = vec![
@@ -42,24 +41,12 @@ impl Shell {
                 UpdateEvent::Announce(outcome) => s.show_snackbar(outcome_alert(outcome), cx),
             }),
         ];
-        cx.on_app_quit(|_, cx| {
-            // Failures are logged inside; tern is quitting either way.
-            let _ = Updates::global(cx).update(cx, |u, _| u.install_staged());
-            async {}
-        })
-        .detach();
     }
 
-    /// Runs the daily check when the setting allows it and it is due. A test feed
-    /// (`TERN_UPDATE_FEED`) is checked on every launch, also from a debug build. Quiet unless it
-    /// finds something.
-    pub(crate) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
-        let Some(feed) = Feed::get() else { return };
-        // Debug builds are test instances, started many times a day; they call GitHub never.
-        if (cfg!(debug_assertions) && !feed.is_custom()) || !self.settings.check_for_updates {
-            return;
-        }
-        Updates::global(cx).update(cx, |u, cx| u.daily_check(feed.is_custom(), cx));
+    /// Tells [`Updates`] whether "Check for updates" is on: at launch, and when it changes.
+    pub(crate) fn tell_daily_check(&mut self, cx: &mut Context<Self>) {
+        let on = self.settings.check_for_updates;
+        Updates::global(cx).update(cx, |u, cx| u.set_daily_check(on, cx));
     }
 
     /// "Check for Updates…": checks now, whether or not the daily check is on or due, and says

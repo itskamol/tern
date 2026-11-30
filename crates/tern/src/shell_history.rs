@@ -43,7 +43,7 @@ enum Clear {
 
 impl Shell {
     pub(super) fn toggle_command_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.history.window.is_some() {
+        if self.is_overlay_open(crate::main_area::Overlay::History) {
             return self.close_command_history(window, cx);
         }
         let session = self

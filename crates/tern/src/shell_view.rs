@@ -259,7 +259,9 @@ impl Render for Shell {
                     cx.stop_propagation();
                     return;
                 }
-                if e.keystroke.key == "escape" && s.context_menu.is_some() {
+                if e.keystroke.key == "escape"
+                    && s.is_overlay_open(crate::main_area::Overlay::ContextMenu)
+                {
                     s.close_menu(cx);
                     cx.stop_propagation();
                     return;
@@ -268,8 +270,7 @@ impl Render for Shell {
                     cx.stop_propagation();
                     return;
                 }
-                if e.keystroke.key == "escape" && s.in_settings() && s.main_area.overlay().is_none()
-                {
+                if e.keystroke.key == "escape" && s.in_settings() && !s.has_overlay() {
                     s.toggle_settings(w, cx);
                     cx.stop_propagation();
                 }

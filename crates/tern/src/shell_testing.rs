@@ -42,15 +42,29 @@ pub(crate) struct TestShell {
 
 impl TestShell {
     /// Opens the main window with `dir` as its configuration folder, tabs kept in `dir` too.
+    /// The update feed is not asked on its own: a test asks for a check when it wants one.
     pub fn open(dir: &Path) -> Self {
-        Self::open_with_keeper(dir, false, Arc::new(OsCredentialStore))
+        Self::open_with(dir, Fake::without_daily_check())
+    }
+
+    /// Like [`Self::open`], over the update feed `updates` (a daily check that runs, say).
+    pub fn open_with(dir: &Path, updates: Arc<Fake>) -> Self {
+        Self::open_over(dir, updates, false, Arc::new(OsCredentialStore))
     }
 
     /// [`Self::open`] with the Keychain opt-in `keychain` and the keeper over `store`, so a test
     /// can count what is read from it.
     pub fn open_with_keeper(dir: &Path, keychain: bool, store: Arc<dyn CredentialStore>) -> Self {
+        Self::open_over(dir, Fake::without_daily_check(), keychain, store)
+    }
+
+    fn open_over(
+        dir: &Path,
+        updates: Arc<Fake>,
+        keychain: bool,
+        store: Arc<dyn CredentialStore>,
+    ) -> Self {
         let mut app = TestApp::new();
-        let updates = Fake::new();
         let window = app.update(|cx| {
             SshRuntime::install(cx).unwrap();
             cx.set_global(Keymap::load(dir));
@@ -80,6 +94,17 @@ impl TestShell {
             window,
             updates,
         }
+    }
+
+    /// tern quits: the quit handlers run and the windows are gone.
+    pub fn quit(&mut self) {
+        self.app.update(|cx| cx.shutdown());
+    }
+
+    /// Time goes by on the app's timers.
+    pub fn advance_clock(&mut self, by: std::time::Duration) {
+        self.app.advance_clock(by);
+        self.app.run_until_parked();
     }
 
     pub fn update<R>(

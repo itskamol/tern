@@ -9,7 +9,7 @@ use gpui::{AppContext as _, Context, Focusable as _, Window};
 use tern_ssh::{FileEntry, FileSource, LocalFs};
 
 use crate::directory_pane::Change;
-use crate::files_panel::FilesPanel;
+use crate::files_panel::{FilesPanel, Load};
 use crate::files_panel_model::Edit;
 use crate::files_panel_send::SendTo;
 use crate::files_tab_copy::local_entry;
@@ -17,6 +17,18 @@ use crate::text_input::TextInput;
 use crate::transfers::Finished;
 
 impl FilesPanel {
+    /// The New folder control: a folder row opens at the top with a field for its name.
+    pub fn start_new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.load() != Load::Ready || !self.model.start_new_folder() {
+            return;
+        }
+        let colors = self.theme.input_colors();
+        let input = cx.new(|cx| TextInput::new("New folder", false, colors, cx));
+        window.focus(&input.read(cx).focus_handle(cx), cx);
+        self.edit_input = Some(input);
+        cx.notify();
+    }
+
     /// F2 or the Rename action: the one picked row's name turns into a field, all selected.
     pub fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.model.start_rename() else {
@@ -30,7 +42,7 @@ impl FilesPanel {
             input
         });
         window.focus(&input.read(cx).focus_handle(cx), cx);
-        self.rename_input = Some(input);
+        self.edit_input = Some(input);
         cx.notify();
     }
 
@@ -41,11 +53,12 @@ impl FilesPanel {
         }
     }
 
-    /// The rename field goes once no rename waits (it ended by a click elsewhere, a new folder,
-    /// another pane, a reconnect), and the keyboard comes back to the panel with it.
-    pub(crate) fn settle_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let renaming = matches!(self.model.edit(), Some(Edit::Rename(_)));
-        if !renaming && self.rename_input.take().is_some() {
+    /// The inline field goes once no rename or new-folder edit waits (it ended by a click
+    /// elsewhere, a new folder, another pane, a reconnect), and the keyboard comes back to the
+    /// panel with it.
+    pub(crate) fn settle_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typing = matches!(self.model.edit(), Some(Edit::NewFolder | Edit::Rename(_)));
+        if !typing && self.edit_input.take().is_some() {
             window.focus(&self.focus, cx);
         }
     }
@@ -53,17 +66,23 @@ impl FilesPanel {
     /// Escape or Cancel: nothing changes on the host.
     pub fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model.cancel_edit();
-        self.rename_input = None;
+        self.edit_input = None;
         window.focus(&self.focus, cx);
         cx.notify();
     }
 
-    /// Enter or the confirm button: the rename or the delete runs, then the folder is listed
+    /// Enter or the confirm button: New folder, rename, or delete runs, then the folder is listed
     /// again.
     pub fn confirm_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let input = self.rename_input.take();
+        let input = self.edit_input.take();
         window.focus(&self.focus, cx);
         match self.model.take_edit() {
+            Some(Edit::NewFolder) => {
+                let name = input
+                    .map(|i| i.read(cx).text().to_owned())
+                    .unwrap_or_default();
+                self.change(Change::NewFolder { name }, cx);
+            }
             Some(Edit::Rename(from)) => {
                 let name = input
                     .map(|i| i.read(cx).text().to_owned())
@@ -140,14 +159,21 @@ pub enum EditKey {
     Copy,
     /// ⌘V: tern's clipboard is pasted into the folder shown.
     Paste,
+    /// Up or down arrow: move the picked row by `delta`; `extend` with Shift.
+    Step {
+        delta: isize,
+        extend: bool,
+    },
 }
 
 /// F2 renames; ⌘⌫ (Delete off macOS, as in Explorer and Nautilus) asks to delete; Enter and
-/// Escape answer an edit that waits; ⌘C and ⌘V (Ctrl off macOS) copy and paste rows, but not
-/// while an edit waits, when they are the rename field's. Anything else is not the panel's.
+/// Escape answer an edit that waits; ⌘C and ⌘V (Ctrl off macOS) copy and paste rows, and Up/Down
+/// (with Shift to extend) move the pick, all only while no edit waits. Anything else is not the
+/// panel's.
 pub fn edit_key(ks: &gpui::Keystroke, editing: bool) -> Option<EditKey> {
     let m = &ks.modifiers;
     let bare = !m.platform && !m.control && !m.alt && !m.shift;
+    let arrow = !m.platform && !m.control && !m.alt;
     let delete = if cfg!(target_os = "macos") {
         ks.key == "backspace" && m.platform && !m.control && !m.alt && !m.shift
     } else {
@@ -163,6 +189,14 @@ pub fn edit_key(ks: &gpui::Keystroke, editing: bool) -> Option<EditKey> {
     match ks.key.as_str() {
         "c" if command && !editing => Some(EditKey::Copy),
         "v" if command && !editing => Some(EditKey::Paste),
+        "down" if arrow && !editing => Some(EditKey::Step {
+            delta: 1,
+            extend: m.shift,
+        }),
+        "up" if arrow && !editing => Some(EditKey::Step {
+            delta: -1,
+            extend: m.shift,
+        }),
         "f2" if bare => Some(EditKey::Rename),
         _ if delete => Some(EditKey::Delete),
         "enter" if bare && editing => Some(EditKey::Confirm),
@@ -224,5 +258,42 @@ mod tests {
         assert_eq!(key("escape", true), Some(EditKey::Cancel));
         assert_eq!(key("enter", false), None);
         assert_eq!(key("escape", false), None);
+    }
+
+    #[test]
+    fn arrow_keys_step_the_pick_and_shift_extends_unless_an_edit_waits() {
+        assert_eq!(
+            key("down", false),
+            Some(EditKey::Step {
+                delta: 1,
+                extend: false,
+            })
+        );
+        assert_eq!(
+            key("up", false),
+            Some(EditKey::Step {
+                delta: -1,
+                extend: false,
+            })
+        );
+        assert_eq!(
+            key("shift-down", false),
+            Some(EditKey::Step {
+                delta: 1,
+                extend: true,
+            })
+        );
+        assert_eq!(
+            key("shift-up", false),
+            Some(EditKey::Step {
+                delta: -1,
+                extend: true,
+            })
+        );
+        assert_eq!(key("down", true), None, "an edit keeps arrow keys");
+        assert_eq!(key("shift-up", true), None);
+        assert_eq!(key("cmd-down", false), None);
+        assert_eq!(key("ctrl-up", false), None);
+        assert_eq!(key("alt-down", false), None);
     }
 }

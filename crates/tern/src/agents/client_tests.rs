@@ -88,6 +88,7 @@ impl Broker {
             settings_dir: None,
             request,
             effect,
+            wait: Wait::Never,
         };
         let outcome = drain(&call, rx).await;
         self.task.await.unwrap();
@@ -154,6 +155,7 @@ async fn reach_missing_socket(dir: &std::path::Path, settings: bool) -> Failure 
         settings_dir: settings.then_some(dir),
         request: &request,
         effect: Effect::ReadOnly,
+        wait: Wait::Never,
     };
     let (_tx, rx) = watch::channel(false);
     send(&call, rx).await.err().unwrap()
@@ -226,6 +228,7 @@ async fn cancelling_mid_flight_tells_the_broker_and_ends_the_exchange_cancelled(
         settings_dir: None,
         request: &request,
         effect: Effect::MayChange,
+        wait: Wait::Never,
     };
     let outcome = drain(&call, rx).await;
     broker.task.await.unwrap();
@@ -293,6 +296,7 @@ async fn a_socket_the_caller_may_not_open_is_permission_denied() {
         settings_dir: Some(dir.path()),
         request: &request,
         effect: Effect::ReadOnly,
+        wait: Wait::Never,
     };
     let (_tx, rx) = watch::channel(false);
     let failure = send(&call, rx).await.err().unwrap();
@@ -457,6 +461,7 @@ async fn a_stale_socket_file_nobody_listens_on_is_tern_not_running() {
         settings_dir: Some(dir.path()),
         request: &request,
         effect: Effect::ReadOnly,
+        wait: Wait::Never,
     };
     let (_tx, rx) = watch::channel(false);
     let failure = send(&call, rx).await.err().unwrap();
@@ -486,6 +491,7 @@ async fn cancelling_while_the_settings_are_read_is_cancelled_not_a_verdict_on_th
         settings_dir: Some(dir.path()),
         request: &request,
         effect: Effect::ReadOnly,
+        wait: Wait::Never,
     };
     let (tx, rx) = watch::channel(false);
     let release = tokio::spawn(async move {
@@ -500,4 +506,159 @@ async fn cancelling_while_the_settings_are_read_is_cancelled_not_a_verdict_on_th
     let failure = send(&call, rx).await.err().unwrap();
     release.await.unwrap();
     assert!(matches!(failure, Failure::Cancelled), "{failure:?}");
+}
+
+fn waiting_up_to(limit: Duration) -> Wait {
+    Wait::UpTo {
+        limit,
+        poll: Duration::from_millis(5),
+    }
+}
+
+/// Sends `list_hosts` to `socket` and waits as `wait` says.
+async fn send_waiting(
+    socket: &std::path::Path,
+    settings_dir: &std::path::Path,
+    wait: Wait,
+    rx: watch::Receiver<bool>,
+) -> Result<AgentStream, Failure> {
+    let request = list_hosts();
+    let call = Call {
+        socket,
+        settings_dir: Some(settings_dir),
+        request: &request,
+        effect: Effect::ReadOnly,
+        wait,
+    };
+    send(&call, rx).await
+}
+
+fn is_open_tern_notice(frame: &ClientFrame) -> bool {
+    *frame == ClientFrame::Progress("Open Tern to continue.".into())
+}
+
+#[tokio::test]
+async fn a_waiting_request_is_told_to_open_tern_then_goes_through_once_tern_listens() {
+    let dir = tempfile::tempdir().unwrap();
+    write_agents_json(dir.path(), true);
+    let socket = dir.path().join("agent.sock");
+    let (_tx, rx) = watch::channel(false);
+    let mut stream = send_waiting(
+        &socket,
+        dir.path(),
+        waiting_up_to(Duration::from_secs(30)),
+        rx,
+    )
+    .await
+    .unwrap();
+
+    assert!(is_open_tern_notice(&stream.next_frame().await.unwrap()));
+
+    let listener = UnixListener::bind(&socket).unwrap();
+    let broker = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (read_half, mut write_half) = stream.into_split();
+        let mut line = String::new();
+        BufReader::new(read_half)
+            .read_line(&mut line)
+            .await
+            .unwrap();
+        assert!(matches!(
+            serde_json::from_str(&line).unwrap(),
+            BrokerRequest::ListHosts { .. }
+        ));
+        write_json_line(&mut write_half, &ok_result())
+            .await
+            .unwrap();
+    });
+    assert_eq!(
+        stream.next_frame().await.unwrap(),
+        ClientFrame::Result(BrokerResult::Ok {
+            data: json!({"ok": true})
+        })
+    );
+    broker.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_wait_that_reaches_its_limit_fails_as_tern_not_running_worth_retrying() {
+    let dir = tempfile::tempdir().unwrap();
+    write_agents_json(dir.path(), true);
+    let socket = dir.path().join("agent.sock");
+    let (_tx, rx) = watch::channel(false);
+    let mut stream = send_waiting(
+        &socket,
+        dir.path(),
+        waiting_up_to(Duration::from_millis(40)),
+        rx,
+    )
+    .await
+    .unwrap();
+
+    assert!(is_open_tern_notice(&stream.next_frame().await.unwrap()));
+    let failure = stream.next_frame().await.unwrap_err();
+    assert!(
+        matches!(failure, Failure::TernNotRunning { waitable: true, .. }),
+        "{failure:?}"
+    );
+}
+
+#[tokio::test]
+async fn cancelling_a_wait_for_tern_ends_it_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    write_agents_json(dir.path(), true);
+    let socket = dir.path().join("agent.sock");
+    let (tx, rx) = watch::channel(false);
+    let hour = Duration::from_secs(3600);
+    let wait = Wait::UpTo {
+        limit: hour,
+        poll: hour,
+    };
+    let mut stream = send_waiting(&socket, dir.path(), wait, rx).await.unwrap();
+
+    assert!(is_open_tern_notice(&stream.next_frame().await.unwrap()));
+    tx.send_replace(true);
+    // Neither the limit nor the next look is anywhere near: only the cancel can end the wait.
+    let failure = tokio::time::timeout(Duration::from_secs(5), stream.next_frame())
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(matches!(failure, Failure::Cancelled), "{failure:?}");
+}
+
+#[tokio::test]
+async fn a_request_that_waits_but_finds_local_mcp_access_off_fails_at_once_without_waiting() {
+    let dir = tempfile::tempdir().unwrap();
+    write_agents_json(dir.path(), false);
+    let socket = dir.path().join("agent.sock");
+    let (_tx, rx) = watch::channel(false);
+    let failure = send_waiting(&socket, dir.path(), Wait::FOR_TERN_TO_OPEN, rx)
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(failure, Failure::McpDisabled(_)), "{failure:?}");
+}
+
+#[tokio::test]
+async fn a_waiting_request_does_not_read_the_settings_again_while_it_waits() {
+    let dir = tempfile::tempdir().unwrap();
+    write_agents_json(dir.path(), true);
+    let socket = dir.path().join("agent.sock");
+    let (_tx, rx) = watch::channel(false);
+    let mut stream = send_waiting(
+        &socket,
+        dir.path(),
+        waiting_up_to(Duration::from_millis(60)),
+        rx,
+    )
+    .await
+    .unwrap();
+    write_agents_json(dir.path(), false);
+
+    assert!(is_open_tern_notice(&stream.next_frame().await.unwrap()));
+    let failure = stream.next_frame().await.unwrap_err();
+    assert!(
+        matches!(failure, Failure::TernNotRunning { waitable: true, .. }),
+        "{failure:?}"
+    );
 }

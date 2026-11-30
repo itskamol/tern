@@ -7,8 +7,8 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,14 +16,16 @@ use tokio::io::{AsyncBufRead, AsyncWrite, BufReader};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
+#[path = "mcp_reply.rs"]
+mod reply;
 #[path = "mcp_schema.rs"]
 mod schema;
 
+use self::reply::{failure_result, format_tool_result};
 use self::schema::{LATEST_PROTOCOL_VERSION, tools_list_payload_for_version};
-use super::client::{AgentStream, Break, Call, ClientFrame, Effect, Failure, send};
+use super::client::{Call, ClientFrame, Effect, Wait, send};
 use super::protocol::{
-    AgentError, AgentErrorCode, BoundedLineReader, BrokerRequest, BrokerResult, FrameError,
-    MAX_FRAME_BYTES, write_json_line,
+    BoundedLineReader, BrokerRequest, BrokerResult, FrameError, MAX_FRAME_BYTES, write_json_line,
 };
 use super::socket_path;
 
@@ -36,8 +38,6 @@ const ERR_METHOD_NOT_FOUND: i64 = -32601;
 const ERR_INVALID_PARAMS: i64 = -32602;
 const MAX_IN_FLIGHT_CALLS: usize = 32;
 const OUTGOING_CHANNEL_CAP: usize = 64;
-const OPEN_TERN_WAIT: Duration = Duration::from_secs(60);
-const OPEN_TERN_POLL: Duration = Duration::from_millis(250);
 
 /// Runs `tern mcp` over process stdin/stdout until stdin closes.
 ///
@@ -56,7 +56,7 @@ pub fn run() -> anyhow::Result<()> {
     rt.block_on(async move {
         let stdin = BufReader::new(tokio::io::stdin());
         let stdout = tokio::io::stdout();
-        serve_stdio(stdin, stdout, sock).await
+        serve_stdio_in(stdin, stdout, sock, Some(dir)).await
     })?;
     tracing::info!("mcp_stdio_exit");
     Ok(())
@@ -202,17 +202,47 @@ fn elapsed_ms(started_at: Instant) -> u64 {
     u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-/// Serves MCP JSON-RPC 2.0 over newline-delimited `reader` and `writer`, dialing `socket_path`
-/// fresh for each `tools/call` while remaining responsive to concurrent requests and progress
-/// notifications.
+/// [`serve_stdio_in`] with no Agent settings to look at: a closed tern is never "MCP disabled".
+/// The end-to-end tests dial a socket and nothing else.
 ///
 /// # Errors
 /// Returns an [`io::Error`] if reading from `reader` or writing to `writer` fails.
-pub async fn serve_stdio<R, W>(reader: R, mut writer: W, socket_path: PathBuf) -> io::Result<()>
+#[cfg(test)]
+pub async fn serve_stdio<R, W>(reader: R, writer: W, socket_path: PathBuf) -> io::Result<()>
 where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    serve_stdio_in(reader, writer, socket_path, None).await
+}
+
+/// Where tern listens, and where its Agent settings are when they can be told apart.
+#[derive(Clone)]
+struct Tern {
+    socket: PathBuf,
+    settings_dir: Option<PathBuf>,
+}
+
+/// Serves MCP JSON-RPC 2.0 over newline-delimited `reader` and `writer`, dialing `socket_path`
+/// fresh for each `tools/call` while remaining responsive to concurrent requests and progress
+/// notifications. `settings_dir` is where `agents.json` is.
+///
+/// # Errors
+/// Returns an [`io::Error`] if reading from `reader` or writing to `writer` fails.
+pub async fn serve_stdio_in<R, W>(
+    reader: R,
+    mut writer: W,
+    socket_path: PathBuf,
+    settings_dir: Option<PathBuf>,
+) -> io::Result<()>
+where
+    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let tern = Tern {
+        socket: socket_path,
+        settings_dir,
+    };
     let mut line_reader = BoundedLineReader::new(reader);
     let mut state = SessionState::default();
     let (out_tx, mut out_rx) = mpsc::channel::<Outgoing>(OUTGOING_CHANNEL_CAP);
@@ -317,7 +347,7 @@ where
                 if let Some(resp) = dispatch_request(
                     req,
                     &mut state,
-                    &socket_path,
+                    &tern,
                     &out_tx,
                     &mut in_flight,
                 ) && let Err(e) = write_json_line(&mut writer, &resp).await
@@ -346,7 +376,7 @@ where
 fn dispatch_request(
     req: JsonRpcRequest,
     state: &mut SessionState,
-    socket_path: &Path,
+    tern: &Tern,
     out_tx: &mpsc::Sender<Outgoing>,
     in_flight: &mut HashMap<RequestKey, InFlightCall>,
 ) -> Option<JsonRpcResponse> {
@@ -420,13 +450,13 @@ fn dispatch_request(
                     "mcp_tool_call_start"
                 );
                 let key = RequestKey::from_value(&id);
-                let socket = socket_path.to_path_buf();
+                let tern = tern.clone();
                 let tx = out_tx.clone();
                 let key_for_task = key.clone();
                 let (cancel_tx, cancel_rx) = watch::channel(false);
                 let task = tokio::spawn(async move {
                     let Some(result) = call_broker(
-                        &socket,
+                        &tern,
                         &parsed.request,
                         parsed.progress_token,
                         key_for_task.clone(),
@@ -583,28 +613,6 @@ fn parse_tool_call(params: &Value, caller: Option<String>) -> Result<ParsedToolC
     })
 }
 
-fn format_tool_result(result: BrokerResult) -> Value {
-    match result {
-        BrokerResult::Ok { data } => {
-            let text = serde_json::to_string(&data).unwrap_or_else(|_| "{}".to_owned());
-            json!({
-                "content": [{ "type": "text", "text": text }],
-                "structuredContent": data,
-                "isError": false
-            })
-        }
-        BrokerResult::Error(err) => {
-            let data = serde_json::to_value(&err).unwrap_or_else(|_| json!({}));
-            let text = serde_json::to_string(&err).unwrap_or_else(|_| "{}".to_owned());
-            json!({
-                "content": [{ "type": "text", "text": text }],
-                "structuredContent": data,
-                "isError": true
-            })
-        }
-    }
-}
-
 const fn effect_of(request: &BrokerRequest) -> Effect {
     if matches!(request, BrokerRequest::ListHosts { .. }) {
         Effect::ReadOnly
@@ -613,19 +621,8 @@ const fn effect_of(request: &BrokerRequest) -> Effect {
     }
 }
 
-fn tern_not_running(detail: &str) -> BrokerResult {
-    BrokerResult::Error(AgentError::new(
-        AgentErrorCode::TernNotRunning,
-        format!("tern is not running or local MCP access is disabled ({detail})"),
-    ))
-}
-
-fn unknown_outcome(message: impl Into<String>) -> BrokerResult {
-    BrokerResult::Error(AgentError::new(AgentErrorCode::UnknownOutcome, message))
-}
-
 async fn call_broker(
-    socket_path: &Path,
+    tern: &Tern,
     request: &BrokerRequest,
     progress_token: Option<Value>,
     key: Option<RequestKey>,
@@ -633,28 +630,22 @@ async fn call_broker(
     cancel_rx: watch::Receiver<bool>,
 ) -> Option<BrokerResult> {
     let call = Call {
-        socket: socket_path,
-        settings_dir: socket_path.parent(),
+        socket: &tern.socket,
+        settings_dir: tern.settings_dir.as_deref(),
         request,
         effect: effect_of(request),
+        // An Agent that shows progress can be told to open tern and left to wait for it.
+        wait: if progress_token.is_some() {
+            Wait::FOR_TERN_TO_OPEN
+        } else {
+            Wait::Never
+        },
+    };
+    let mut stream = match send(&call, cancel_rx).await {
+        Ok(stream) => stream,
+        Err(failure) => return failure_result(failure),
     };
     let mut progress_step: u64 = 0;
-    let mut stream = match send(&call, cancel_rx.clone()).await {
-        Ok(stream) => stream,
-        Err(failure) => {
-            let (Failure::TernNotRunning { waitable: true, .. }, Some(token)) =
-                (&failure, progress_token.as_ref())
-            else {
-                return failure_result(failure);
-            };
-            progress_step = 1;
-            send_progress(out_tx, &key, token, progress_step, "Open Tern to continue.").await;
-            match wait_for_broker(&call, cancel_rx).await {
-                Ok(stream) => stream,
-                Err(failure) => return failure_result(failure),
-            }
-        }
-    };
     loop {
         match stream.next_frame().await {
             Ok(ClientFrame::Progress(message)) => {
@@ -668,30 +659,6 @@ async fn call_broker(
             Ok(ClientFrame::Stdout(_) | ClientFrame::Stderr(_)) => {}
             Ok(ClientFrame::Result(result)) => return Some(result),
             Err(failure) => return failure_result(failure),
-        }
-    }
-}
-
-/// Waits for tern to listen, up to [`OPEN_TERN_WAIT`]. The settings are not read again.
-async fn wait_for_broker(
-    call: &Call<'_>,
-    mut cancel_rx: watch::Receiver<bool>,
-) -> Result<AgentStream, Failure> {
-    let polling = Call {
-        settings_dir: None,
-        ..*call
-    };
-    let deadline = tokio::time::Instant::now() + OPEN_TERN_WAIT;
-    loop {
-        tokio::select! {
-            biased;
-            _ = cancel_rx.wait_for(|&cancelled| cancelled) => return Err(Failure::Cancelled),
-            () = tokio::time::sleep(OPEN_TERN_POLL) => {}
-        }
-        match send(&polling, cancel_rx.clone()).await {
-            Err(Failure::TernNotRunning { waitable: true, .. })
-                if tokio::time::Instant::now() < deadline => {}
-            result => return result,
         }
     }
 }
@@ -713,43 +680,6 @@ async fn send_progress(
             }),
         })
         .await;
-}
-
-/// The JSON-RPC result for a failed exchange; `None` when the caller cancelled.
-fn failure_result(failure: Failure) -> Option<BrokerResult> {
-    Some(match failure {
-        Failure::Cancelled => return None,
-        Failure::McpDisabled(_) => BrokerResult::Error(AgentError::new(
-            AgentErrorCode::TernNotRunning,
-            "Ask the user to open Tern and enable local MCP access, then retry.",
-        )),
-        Failure::TernNotRunning { waitable: true, .. } => BrokerResult::Error(AgentError::new(
-            AgentErrorCode::TernNotRunning,
-            "Ask the user to open Tern, then retry this request.",
-        )),
-        Failure::TernNotRunning { detail, .. } => tern_not_running(&detail),
-        Failure::PermissionDenied(e) => BrokerResult::Error(AgentError::new(
-            AgentErrorCode::Denied,
-            format!("permission denied connecting to tern agent.sock ({e})"),
-        )),
-        Failure::OutcomeUnknown(Break::Send(e)) => unknown_outcome(format!(
-            "failed sending request to tern broker ({e}); command may have reached tern — do not retry blindly"
-        )),
-        Failure::OutcomeUnknown(Break::Receive(e)) => unknown_outcome(format!(
-            "lost connection to tern broker while waiting for response ({e}); command may have run — do not retry blindly"
-        )),
-        Failure::OutcomeUnknown(Break::Closed) => unknown_outcome(
-            "tern broker closed connection before response; command may have run — do not retry blindly",
-        ),
-        Failure::BrokenResponse(_) => BrokerResult::Error(AgentError::new(
-            AgentErrorCode::SshError,
-            "received malformed response from tern broker",
-        )),
-        #[cfg(not(unix))]
-        Failure::UnsupportedPlatform => {
-            tern_not_running("local unix socket broker is unsupported on this platform")
-        }
-    })
 }
 
 #[cfg(test)]
