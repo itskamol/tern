@@ -40,6 +40,14 @@ async fn exchange(
 async fn initialize_ping_tools_list_and_closed_tern_recovery_work_without_restarting() {
     let dir = tempfile::tempdir().unwrap();
     let sock = dir.path().join("agent.sock");
+    crate::agents::store::save(
+        dir.path(),
+        &crate::agents::store::AgentConfig {
+            enabled: true,
+            paused: false,
+        },
+    )
+    .unwrap();
 
     let (mut client_tx, server_rx) = tokio::io::duplex(64 * 1024);
     let (server_tx, client_rx) = tokio::io::duplex(64 * 1024);
@@ -117,10 +125,36 @@ async fn initialize_ping_tools_list_and_closed_tern_recovery_work_without_restar
         closed["result"]["structuredContent"]["error"],
         "tern_not_running"
     );
+    #[cfg(unix)]
+    assert_eq!(
+        closed["result"]["structuredContent"]["message"],
+        "Ask the user to open Tern, then retry this request."
+    );
 
-    // 5. Once agent.sock binds later, the next call succeeds automatically without restart.
+    // 5. A call with progress support asks the user to open Tern, then resumes on the same ID.
     #[cfg(unix)]
     {
+        let open_prompt = tokio::time::timeout(
+            Duration::from_secs(5),
+            exchange(
+                &mut client_tx,
+                &mut client_rx,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 5,
+                    "method": "tools/call",
+                    "params": {"name": "list_hosts", "_meta": {"progressToken": "opening"}}
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(open_prompt["method"], "notifications/progress");
+        assert_eq!(
+            open_prompt["params"],
+            json!({"progressToken": "opening", "progress": 1, "message": "Open Tern to continue."})
+        );
+
         let listener = tokio::net::UnixListener::bind(&sock).unwrap();
         let fake_broker = tokio::spawn(async move {
             let stream = accept_within(&listener).await;
@@ -138,7 +172,6 @@ async fn initialize_ping_tools_list_and_closed_tern_recovery_work_without_restar
                     query: None,
                 }
             );
-            // Progress frames without a client progressToken are ignored cleanly.
             write_json_line(
                 &mut w,
                 &BrokerMessage::Progress {
@@ -160,18 +193,22 @@ async fn initialize_ping_tools_list_and_closed_tern_recovery_work_without_restar
             .unwrap();
         });
 
-        let recovered = exchange(
-            &mut client_tx,
-            &mut client_rx,
-            json!({
-                "jsonrpc": "2.0",
-                "id": 5,
-                "method": "tools/call",
-                "params": { "name": "list_hosts", "arguments": {} }
-            }),
-        )
-        .await;
+        let recovered: Value = tokio::time::timeout(Duration::from_secs(5), async {
+            let mut line = String::new();
+            client_rx.read_line(&mut line).await.unwrap();
+            let progress: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(
+                progress["params"],
+                json!({"progressToken": "opening", "progress": 2, "message": "checking..."})
+            );
+            line.clear();
+            client_rx.read_line(&mut line).await.unwrap();
+            serde_json::from_str(&line).unwrap()
+        })
+        .await
+        .unwrap();
         fake_broker.await.unwrap();
+        assert_eq!(recovered["id"], 5);
         assert_eq!(recovered["result"]["isError"], false);
         assert_eq!(
             recovered["result"]["structuredContent"]["hosts"][0]["alias"],

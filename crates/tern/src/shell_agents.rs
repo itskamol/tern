@@ -78,21 +78,12 @@ impl Shell {
     fn on_agent_event(&mut self, event: &AgentEvent, cx: &mut Context<Self>) {
         match event {
             AgentEvent::Activity(outcome) => self.activity(format_activity(outcome), cx),
-            AgentEvent::AttentionNeeded(cue) => match cue.kind {
-                AttentionKind::Approval => {
-                    self.activity(
-                        format!("{} · Open Tern to review the command", cue.title),
-                        cx,
-                    );
-                }
-                AttentionKind::Vault => {
-                    self.activity(
-                        format!("{} to continue the approved request", cue.title),
-                        cx,
-                    );
+            AgentEvent::AttentionNeeded(cue) => {
+                self.activity(cue.title.clone(), cx);
+                if cue.kind == AttentionKind::Vault {
                     self.prepare_agent_vault_prompt(cx);
                 }
-            },
+            }
         }
     }
 

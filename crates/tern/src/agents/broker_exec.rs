@@ -339,7 +339,7 @@ pub fn build_run_command_prompt(caller: &str, conn: &Connection, command: &str) 
     let full = sanitize_multiline_display_text(command);
     let host_detail = format!("{} ({}@{})", conn.name, conn.user, conn.host);
     let mut prompt = DecisionPrompt::new(
-        format!("{caller} wants to run a command on {}", conn.name),
+        format!("Allow command on {}?", conn.name),
         vec![
             DecisionChoice::primary(CHOICE_ALLOW_ONCE, "Allow once"),
             DecisionChoice::secondary(CHOICE_ALLOW_UNTIL_LOCK, "Allow host until lock"),
@@ -352,10 +352,9 @@ pub fn build_run_command_prompt(caller: &str, conn: &Connection, command: &str) 
     } else {
         prompt.with_detail("Host", host_detail)
     };
-    prompt = prompt.with_command(preview.clone()).with_footnote(format!(
-        "Host grant lets any local Agent run commands on {} until lock.",
-        conn.name
-    ));
+    prompt = prompt
+        .with_command(preview.clone())
+        .with_footnote("Until lock applies to any local Agent on this host.");
     if full != preview {
         prompt = prompt.with_full_command(full);
     }
@@ -508,6 +507,7 @@ mod tests {
             ..Connection::default()
         };
         let single = build_run_command_prompt("Codex", &conn, "uptime");
+        assert_eq!(single.question, "Allow command on alpha?");
         assert_eq!(single.command.as_deref(), Some("uptime"));
         assert_eq!(single.full_command, None);
         assert!(

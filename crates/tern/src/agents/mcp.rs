@@ -2,14 +2,13 @@
 //!
 //! Runs before GPUI and single-instance startup so `stdout` carries exclusively newline-delimited
 //! MCP JSON-RPC frames and `stderr` carries structured logs. Completes `initialize`, `ping`, and
-//! `tools/list` even when tern is closed, dials `agent.sock` fresh per `tools/call`, returns
-//! `tern_not_running` without exiting when tern is unavailable, and recovers automatically on the
-//! next call once tern starts.
+//! `tools/list` even when tern is closed. Tool calls with a progress token can wait for the person
+//! to open Tern before sending the request to `agent.sock`.
 
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -21,6 +20,7 @@ use tokio::task::JoinHandle;
 mod schema;
 
 use self::schema::{LATEST_PROTOCOL_VERSION, tools_list_payload_for_version};
+use super::client::{ClientError, ClientFrame, ClientSession};
 use super::protocol::{
     AgentError, AgentErrorCode, BoundedLineReader, BrokerRequest, BrokerResult, FrameError,
     MAX_FRAME_BYTES, write_json_line,
@@ -36,6 +36,8 @@ const ERR_METHOD_NOT_FOUND: i64 = -32601;
 const ERR_INVALID_PARAMS: i64 = -32602;
 const MAX_IN_FLIGHT_CALLS: usize = 32;
 const OUTGOING_CHANNEL_CAP: usize = 64;
+const OPEN_TERN_WAIT: Duration = Duration::from_secs(60);
+const OPEN_TERN_POLL: Duration = Duration::from_millis(250);
 
 /// Runs `tern mcp` over process stdin/stdout until stdin closes.
 ///
@@ -627,58 +629,121 @@ async fn call_broker(
     cancel_rx: watch::Receiver<bool>,
 ) -> Option<BrokerResult> {
     let read_only = is_read_only_request(request);
-    let mut session =
-        match super::client::ClientSession::connect(socket_path, request, cancel_rx).await {
-            Ok(session) => session,
-            Err(err) => return map_client_error(err, read_only),
-        };
     let mut progress_step: u64 = 0;
+    let connected = ClientSession::connect(socket_path, request, cancel_rx.clone()).await;
+    let mut session = match connected {
+        Ok(session) => session,
+        Err(err) if broker_is_offline(&err) => {
+            let dir = socket_path.parent()?.to_path_buf();
+            let config = tokio::task::spawn_blocking(move || super::store::load(&dir)).await;
+            if *cancel_rx.borrow() {
+                return None;
+            }
+            match config {
+                Ok(Ok(config)) if !config.enabled => {
+                    return Some(BrokerResult::Error(AgentError::new(
+                        AgentErrorCode::TernNotRunning,
+                        "Ask the user to open Tern and enable local MCP access, then retry.",
+                    )));
+                }
+                Ok(Ok(_)) => {}
+                _ => return map_client_error(err, read_only),
+            }
+            let Some(token) = progress_token.as_ref() else {
+                return Some(open_tern_then_retry());
+            };
+            progress_step = 1;
+            send_progress(out_tx, &key, token, progress_step, "Open Tern to continue.").await;
+            match wait_for_broker(socket_path, request, cancel_rx).await {
+                Ok(session) => session,
+                Err(err) if broker_is_offline(&err) => return Some(open_tern_then_retry()),
+                Err(err) => return map_client_error(err, read_only),
+            }
+        }
+        Err(err) => return map_client_error(err, read_only),
+    };
     loop {
         match session.next_frame().await {
-            Ok(super::client::ClientFrame::Progress(message)) => {
+            Ok(ClientFrame::Progress(message)) => {
                 if let Some(token) = progress_token.as_ref() {
                     progress_step = progress_step.saturating_add(1);
-                    let notification = json!({
-                        "jsonrpc": JSONRPC_VERSION,
-                        "method": "notifications/progress",
-                        "params": {
-                            "progressToken": token,
-                            "progress": progress_step,
-                            "message": message,
-                        }
-                    });
-                    let _ = out_tx
-                        .send(Outgoing::Progress {
-                            key: key.clone(),
-                            notification,
-                        })
-                        .await;
+                    send_progress(out_tx, &key, token, progress_step, &message).await;
                 } else {
                     tracing::debug!(progress = %message, "mcp_broker_progress");
                 }
             }
-            Ok(super::client::ClientFrame::Stdout(_) | super::client::ClientFrame::Stderr(_)) => {}
-            Ok(super::client::ClientFrame::Result(result)) => return Some(result),
+            Ok(ClientFrame::Stdout(_) | ClientFrame::Stderr(_)) => {}
+            Ok(ClientFrame::Result(result)) => return Some(result),
             Err(err) => return map_client_error(err, read_only),
         }
     }
 }
 
-fn map_client_error(err: super::client::ClientError, read_only: bool) -> Option<BrokerResult> {
+fn broker_is_offline(error: &ClientError) -> bool {
+    matches!(error, ClientError::Unavailable(e)
+        if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused))
+}
+
+fn open_tern_then_retry() -> BrokerResult {
+    BrokerResult::Error(AgentError::new(
+        AgentErrorCode::TernNotRunning,
+        "Ask the user to open Tern, then retry this request.",
+    ))
+}
+
+async fn wait_for_broker(
+    socket_path: &Path,
+    request: &BrokerRequest,
+    mut cancel_rx: watch::Receiver<bool>,
+) -> Result<ClientSession, ClientError> {
+    let deadline = tokio::time::Instant::now() + OPEN_TERN_WAIT;
+    loop {
+        tokio::select! {
+            biased;
+            _ = cancel_rx.wait_for(|&cancelled| cancelled) => return Err(ClientError::Cancelled),
+            () = tokio::time::sleep(OPEN_TERN_POLL) => {}
+        }
+        match ClientSession::connect(socket_path, request, cancel_rx.clone()).await {
+            Err(err) if broker_is_offline(&err) && tokio::time::Instant::now() < deadline => {}
+            result => return result,
+        }
+    }
+}
+
+async fn send_progress(
+    out_tx: &mpsc::Sender<Outgoing>,
+    key: &Option<RequestKey>,
+    token: &Value,
+    step: u64,
+    message: &str,
+) {
+    let _ = out_tx
+        .send(Outgoing::Progress {
+            key: key.clone(),
+            notification: json!({
+                "jsonrpc": JSONRPC_VERSION,
+                "method": "notifications/progress",
+                "params": {"progressToken": token, "progress": step, "message": message}
+            }),
+        })
+        .await;
+}
+
+fn map_client_error(err: ClientError, read_only: bool) -> Option<BrokerResult> {
     match err {
-        super::client::ClientError::Cancelled => None,
-        super::client::ClientError::PermissionDenied(e) => {
+        ClientError::Cancelled => None,
+        ClientError::PermissionDenied(e) => {
             tracing::debug!(error = %e, "mcp_broker_permission_denied");
             Some(BrokerResult::Error(AgentError::new(
                 AgentErrorCode::Denied,
                 format!("permission denied connecting to tern agent.sock ({e})"),
             )))
         }
-        super::client::ClientError::Unavailable(e) => {
+        ClientError::Unavailable(e) => {
             tracing::debug!(error = %e, "mcp_broker_unavailable");
             Some(tern_not_running(&e.to_string()))
         }
-        super::client::ClientError::WriteFailed(e) => {
+        ClientError::WriteFailed(e) => {
             tracing::warn!(error = %e, read_only, "mcp_broker_write_failed");
             if read_only {
                 Some(tern_not_running(&e.to_string()))
@@ -688,14 +753,14 @@ fn map_client_error(err: super::client::ClientError, read_only: bool) -> Option<
                 )))
             }
         }
-        super::client::ClientError::MalformedResponse(e) => {
+        ClientError::MalformedResponse(e) => {
             tracing::warn!(error = %e, "mcp_broker_bad_frame");
             Some(BrokerResult::Error(AgentError::new(
                 AgentErrorCode::SshError,
                 "received malformed response from tern broker",
             )))
         }
-        super::client::ClientError::ClosedUnexpectedly => {
+        ClientError::ClosedUnexpectedly => {
             tracing::warn!(read_only, "mcp_broker_closed_unexpectedly");
             if read_only {
                 Some(tern_not_running("connection closed before response"))
@@ -705,7 +770,7 @@ fn map_client_error(err: super::client::ClientError, read_only: bool) -> Option<
                 ))
             }
         }
-        super::client::ClientError::ReadFailed(e) => {
+        ClientError::ReadFailed(e) => {
             tracing::warn!(error = %e, read_only, "mcp_broker_read_failed");
             if read_only {
                 Some(tern_not_running(&e.to_string()))
@@ -716,7 +781,7 @@ fn map_client_error(err: super::client::ClientError, read_only: bool) -> Option<
             }
         }
         #[cfg(not(unix))]
-        super::client::ClientError::UnsupportedPlatform => Some(tern_not_running(
+        ClientError::UnsupportedPlatform => Some(tern_not_running(
             "local unix socket broker is unsupported on this platform",
         )),
     }

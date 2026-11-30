@@ -1,0 +1,16 @@
+[build]
+# Intermediate artifacts (deps/, incremental/, build/) live outside the repo, one directory per
+# checkout path, so worktrees never lock each other and scripts/cargo-trim.sh can cap them.
+# Final binaries stay in target/ (target/debug/tern, target/release/bundle).
+build-dir = "{cargo-cache-home}/build/{workspace-path-hash}"
+
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = 0
+
+[profile.test]
+debug = "line-tables-only"
+incremental = false
