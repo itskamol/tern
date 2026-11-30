@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 
 use crate::update_outcome::{Found, Trouble};
-use crate::updates::{CURRENT, Installable, Steps};
+use crate::updates::{CURRENT, Daily, Installable, Steps};
 
 /// Only a page on GitHub is ever opened, whatever the response says.
 const PAGE_PREFIX: &str = "https://github.com/";
@@ -110,13 +110,10 @@ fn newer(current: &str, latest_tag: &str) -> Option<String> {
 /// At most one check a day. A clock that went backwards counts as due, so a wrong date never
 /// silences the check for years.
 pub(crate) fn due(last: Option<u64>, now: u64) -> bool {
-    match last {
-        Some(last) if last <= now => now - last >= INTERVAL_SECS,
-        _ => true,
-    }
+    check_in(last, now).is_zero()
 }
 
-/// How long until a check is due: none when it is due now (the same rule as [`due`]).
+/// How long until a check is due: none when it is due now. The one statement of the rule.
 pub(crate) fn check_in(last: Option<u64>, now: u64) -> Duration {
     match last {
         Some(last) if last <= now => Duration::from_secs(INTERVAL_SECS.saturating_sub(now - last)),
@@ -221,9 +218,12 @@ impl Steps for Live {
 
     /// A debug build is a test instance, started many times a day: it calls GitHub never, only
     /// a test feed (`TERN_UPDATE_FEED`), which is checked on every launch.
-    fn daily(&self) -> Option<bool> {
-        let feed = self.feed.as_ref()?;
-        (feed.is_custom() || !cfg!(debug_assertions)).then(|| feed.is_custom())
+    fn daily(&self) -> Daily {
+        match &self.feed {
+            Some(feed) if feed.is_custom() => Daily::EveryLaunch,
+            Some(_) if !cfg!(debug_assertions) => Daily::OnceADay,
+            _ => Daily::Never,
+        }
     }
 
     fn check(&self) -> Result<Option<Found>, Trouble> {

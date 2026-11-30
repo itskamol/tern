@@ -220,7 +220,9 @@ impl SyncModule {
     fn look(&mut self, snap: &Snapshot, cx: &mut Context<Self>) {
         let facts = Facts {
             now: Instant::now(),
-            enabled: self.config.auto && (self.config.remote_url.is_some() || snap.last.is_some()),
+            enabled: watch::wanted(self.config.auto, self.config.remote_url.is_some(), || {
+                snap.last.is_some()
+            }),
             local: &snap.local,
             last: snap.last.as_deref(),
             busy: self.busy || self.ask.is_some(),

@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::{Installable, Steps};
+use super::{Daily, Installable, Steps};
 use crate::update_outcome::{Found, Trouble};
 use std::time::Duration;
 
@@ -16,7 +16,7 @@ const CLOCK_START: u64 = 1_800_000_000;
 pub(crate) struct Fake {
     release: Mutex<Result<Option<Found>, Trouble>>,
     installable: bool,
-    daily: Option<bool>,
+    daily: Daily,
     clock: AtomicU64,
     looks: AtomicUsize,
     checks: AtomicUsize,
@@ -30,7 +30,7 @@ impl Fake {
         Arc::new(Self {
             release: Mutex::new(Ok(None)),
             installable: true,
-            daily: Some(false),
+            daily: Daily::OnceADay,
             clock: AtomicU64::new(CLOCK_START),
             looks: AtomicUsize::new(0),
             checks: AtomicUsize::new(0),
@@ -51,7 +51,7 @@ impl Fake {
     /// no feed).
     pub fn without_daily_check() -> Arc<Self> {
         Arc::new(Self {
-            daily: None,
+            daily: Daily::Never,
             ..Arc::into_inner(Self::new()).unwrap()
         })
     }
@@ -117,7 +117,7 @@ impl Steps for Fake {
         self.clock.load(Ordering::SeqCst)
     }
 
-    fn daily(&self) -> Option<bool> {
+    fn daily(&self) -> Daily {
         self.daily
     }
 
