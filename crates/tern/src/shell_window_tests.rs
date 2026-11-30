@@ -206,3 +206,28 @@ fn a_check_for_updates_in_the_window_leaves_one_entry_in_the_list() {
     assert!(shell.read(|s, cx| s.update_waiting(cx)));
     assert_eq!(shell.updates.installs(), 0);
 }
+
+#[test]
+fn with_the_window_open_the_daily_check_runs_at_launch_and_a_staged_update_installs_once_at_quit() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = crate::updates::fake::Fake::new();
+    fake.offer("0.9.0");
+    let mut shell = TestShell::open_with(dir.path(), fake.clone());
+    assert_eq!(fake.checks(), 1);
+    assert!(shell.read(|s, cx| s.update_waiting(cx)));
+    assert_eq!(fake.installs(), 0);
+    shell.quit();
+    assert_eq!(fake.installs(), 1);
+}
+
+#[test]
+fn turning_check_for_updates_off_in_the_window_stops_the_daily_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = crate::updates::fake::Fake::new();
+    let mut shell = TestShell::open_with(dir.path(), fake.clone());
+    assert_eq!(fake.checks(), 1);
+    shell.update(|s, _, cx| s.update_settings(|st| st.check_for_updates = false, cx));
+    fake.pass(std::time::Duration::from_secs(3 * 24 * 60 * 60));
+    shell.advance_clock(std::time::Duration::from_secs(3 * 24 * 60 * 60));
+    assert_eq!(fake.checks(), 1);
+}

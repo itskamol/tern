@@ -293,7 +293,7 @@ pub(crate) fn open_main_window_in(
         })
         .detach();
         shell.attach_updates(cx);
-        shell.check_for_updates(cx);
+        shell.tell_daily_check(cx);
         shell.start_auto_sync(window, cx);
         shell.attach_activity_log(cx);
         shell.attach_agents(cx);
