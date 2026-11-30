@@ -1830,3 +1830,147 @@ fn invalidation_matrix_clears_grants_and_agent_decisions_while_preserving_clipbo
         );
     });
 }
+
+#[cfg(unix)]
+#[test]
+fn agent_command_run_with_no_window_is_recorded_in_activity_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = TestSshServer::start(ServerAuth::Password(TEST_PASSWORD), |cmd| {
+        ExecReply::ok(&format!("ran: {cmd}\n"))
+    });
+    let known_hosts = server.write_known_hosts(dir.path());
+    let staging = saved_password_conn("staging", server.port);
+    approve_password_cmd(dir.path(), &staging);
+    crate::connections::save(dir.path(), std::slice::from_ref(&staging)).unwrap();
+
+    let mut app = TestApp::new();
+    let log = app.update(|cx| {
+        SshRuntime::install(cx).unwrap();
+        crate::activity_log::ActivityLog::install(cx)
+    });
+    let rig = CoordinatorRig::install(
+        &mut app,
+        dir.path().to_path_buf(),
+        known_hosts,
+        vec![staging],
+    );
+
+    let mcp = McpHarness::start(socket_path(dir.path()), &app);
+    mcp.send(json!({
+        "jsonrpc": "2.0",
+        "id": "run-windowless",
+        "method": "tools/call",
+        "params": {
+            "name": "run_command",
+            "arguments": { "host": "staging", "command": "echo hello" }
+        }
+    }));
+
+    let (id, _) = rig.wait_for_decision(&mut app);
+    rig.answer(&mut app, id, CHOICE_ALLOW_ONCE);
+
+    let res = mcp.recv_id("run-windowless", &app);
+    assert_eq!(res["result"]["isError"], false);
+    assert_eq!(res["result"]["structuredContent"]["exit_code"], 0);
+    app.run_until_parked();
+
+    let entries: Vec<(crate::messages::Kind, String)> = app.read(|cx| {
+        log.read(cx)
+            .entries()
+            .map(|e| (e.kind, e.text.clone()))
+            .collect()
+    });
+    assert_eq!(
+        entries,
+        vec![
+            (
+                crate::messages::Kind::Decision,
+                "Allow command on staging?".to_owned()
+            ),
+            (
+                crate::messages::Kind::Activity,
+                "Approval needed for staging".to_owned()
+            ),
+            (
+                crate::messages::Kind::Activity,
+                "Claude Code ran command on staging (exit 0)".to_owned()
+            ),
+        ]
+    );
+
+    // Opening the main window afterwards shows what happened while it was closed, and a command
+    // run with the window open is recorded once (not duplicated) and shown as today.
+    let window = app.update(|cx| {
+        cx.set_global(crate::keymap::Keymap::load(dir.path()));
+        crate::keeper::Keeper::install_at(dir.path().join("vault.age"), cx);
+        crate::saved_connections::SavedConnections::install(Some(dir.path().to_path_buf()), cx);
+        crate::shell::open_main_window_in(
+            cx,
+            Some(dir.path().to_path_buf()),
+            Box::new(crate::tabs_store::DiskTabs::new(Some(
+                dir.path().to_path_buf(),
+            ))),
+        )
+        .unwrap()
+    });
+    app.run_until_parked();
+
+    let after_open: Vec<(crate::messages::Kind, String)> = app.read(|cx| {
+        crate::activity_log::ActivityLog::global(cx)
+            .read(cx)
+            .entries()
+            .map(|e| (e.kind, e.text.clone()))
+            .collect()
+    });
+    assert_eq!(after_open, entries);
+
+    mcp.send(json!({
+        "jsonrpc": "2.0",
+        "id": "run-with-window",
+        "method": "tools/call",
+        "params": {
+            "name": "run_command",
+            "arguments": { "host": "staging", "command": "echo second" }
+        }
+    }));
+    let (id2, _) = rig.wait_for_decision(&mut app);
+    rig.answer(&mut app, id2, CHOICE_ALLOW_ONCE);
+    let res2 = mcp.recv_id("run-with-window", &app);
+    assert_eq!(res2["result"]["isError"], false);
+    app.run_until_parked();
+
+    let after_second: Vec<(crate::messages::Kind, String)> = app.read(|cx| {
+        crate::activity_log::ActivityLog::global(cx)
+            .read(cx)
+            .entries()
+            .map(|e| (e.kind, e.text.clone()))
+            .collect()
+    });
+    assert_eq!(after_second.len(), 6);
+    assert_eq!(
+        after_second[3..],
+        [
+            (
+                crate::messages::Kind::Decision,
+                "Allow command on staging?".to_owned()
+            ),
+            (
+                crate::messages::Kind::Activity,
+                "Approval needed for staging".to_owned()
+            ),
+            (
+                crate::messages::Kind::Activity,
+                "Claude Code ran command on staging (exit 0)".to_owned()
+            ),
+        ]
+    );
+    let shown = app.read(|cx| {
+        let shell = window.read(cx).unwrap();
+        let (status, titlebar) = shell.activity_slots(cx);
+        status.or(titlebar).map(|s| s.to_string())
+    });
+    assert_eq!(
+        shown.as_deref(),
+        Some("Claude Code ran command on staging (exit 0)")
+    );
+}
