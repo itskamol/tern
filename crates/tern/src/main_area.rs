@@ -46,13 +46,12 @@ pub enum FocusTarget {
     Root,
 }
 
-/// Window-level route, overlay slot, active tab rename, and Settings search query.
+/// Window-level route, overlay slot, and active tab rename.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MainArea<S: Copy + Eq> {
     route: Route<S>,
     overlay: Option<Overlay>,
     renaming: Option<TabId>,
-    settings_search: String,
 }
 
 impl<S: Copy + Eq> Default for MainArea<S> {
@@ -67,7 +66,6 @@ impl<S: Copy + Eq> MainArea<S> {
             route: Route::ActiveTab,
             overlay: None,
             renaming: None,
-            settings_search: String::new(),
         }
     }
 
@@ -86,26 +84,21 @@ impl<S: Copy + Eq> MainArea<S> {
         self.overlay
     }
 
+    pub fn has_overlay(&self) -> bool {
+        self.overlay().is_some()
+    }
+
+    pub fn is_overlay_open(&self, which: Overlay) -> bool {
+        self.overlay() == Some(which)
+    }
+
     pub fn renaming(&self) -> Option<TabId> {
         self.renaming
     }
 
-    #[cfg(test)]
-    pub fn settings_search(&self) -> &str {
-        &self.settings_search
-    }
-
-    pub fn set_settings_search(&mut self, query: impl Into<String>) {
-        self.settings_search = query.into();
-    }
-
-    /// Moves to `route`. Leaving Settings or switching sections clears `settings_search`,
-    /// returning `true` when a non-empty search query was cleared.
-    pub fn go(&mut self, route: Route<S>) -> bool {
-        let cleared = !self.settings_search.is_empty();
-        self.settings_search.clear();
+    /// Moves to `route`.
+    pub fn go(&mut self, route: Route<S>) {
         self.route = route;
-        cleared
     }
 
     /// Opens `next` in the single overlay slot.
@@ -248,19 +241,39 @@ mod tests {
     }
 
     #[test]
-    fn leaving_settings_for_a_tab_clears_settings_search_for_next_visit() {
+    fn switching_between_settings_and_active_tab_updates_route() {
         let mut area = MainArea::<Section>::new();
         area.go(Route::Settings(Section::Appearance));
-        area.set_settings_search("key");
-        assert_eq!(area.settings_search(), "key");
-
-        assert!(area.go(Route::ActiveTab));
-        assert_eq!(area.settings_search(), "");
-        assert!(!area.in_settings());
-
-        assert!(!area.go(Route::Settings(Section::Appearance)));
-        assert_eq!(area.settings_search(), "");
+        assert!(area.in_settings());
         assert_eq!(area.settings_section(), Some(Section::Appearance));
+
+        area.go(Route::ActiveTab);
+        assert!(!area.in_settings());
+        assert_eq!(area.settings_section(), None);
+
+        area.go(Route::Settings(Section::Connections));
+        assert_eq!(area.settings_section(), Some(Section::Connections));
+    }
+
+    #[test]
+    fn overlay_slot_reports_whether_any_or_a_specific_overlay_is_open() {
+        let mut area = MainArea::<Section>::new();
+        assert!(!area.has_overlay());
+        assert!(!area.is_overlay_open(Overlay::Picker));
+
+        area.open_overlay(Overlay::Picker);
+        assert!(area.has_overlay());
+        assert!(area.is_overlay_open(Overlay::Picker));
+        assert!(!area.is_overlay_open(Overlay::ContextMenu));
+
+        area.open_overlay(Overlay::ContextMenu);
+        assert!(area.has_overlay());
+        assert!(!area.is_overlay_open(Overlay::Picker));
+        assert!(area.is_overlay_open(Overlay::ContextMenu));
+
+        assert!(area.close_overlay(Overlay::ContextMenu));
+        assert!(!area.has_overlay());
+        assert!(!area.is_overlay_open(Overlay::ContextMenu));
     }
 
     #[test]

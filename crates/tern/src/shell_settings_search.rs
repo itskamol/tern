@@ -19,9 +19,7 @@ impl SettingsSearch {
         // The Vault page's fields are made when Vault is opened; a search draws it unopened,
         // so they are made once something is typed and its unlock row can show.
         let repaint = cx.observe(&input, |shell, input, cx| {
-            let text = input.read(cx).text().to_owned();
-            shell.main_area.set_settings_search(text.clone());
-            if !text.trim().is_empty() {
+            if !input.read(cx).text().trim().is_empty() {
                 shell.ensure_vault_ui(cx);
             }
             cx.notify();

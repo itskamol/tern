@@ -271,7 +271,7 @@ impl Shell {
     /// panes are not guessed between. One press types once, and nothing types without it.
     pub(super) fn fill_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // An overlay or the Settings page has the keyboard; the pane behind it is not the target.
-        if self.in_settings() || self.main_area.overlay().is_some() {
+        if self.in_settings() || self.has_overlay() {
             return;
         }
         let target = self.tabs.fill_target(|pane| pane.waiting_for_fill(cx));
@@ -324,7 +324,7 @@ impl Shell {
 
     /// ⌘K: clears the focused pane's scrollback and screen, keeping the prompt line.
     pub(super) fn clear_terminal(&mut self, cx: &mut Context<Self>) {
-        if self.in_settings() || self.main_area.overlay().is_some() {
+        if self.in_settings() || self.has_overlay() {
             return;
         }
         let Some(tab) = self.tabs.active_tab() else {
