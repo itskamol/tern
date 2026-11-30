@@ -82,6 +82,23 @@ fn an_edit_of_a_locked_vault_changes_nothing() {
     assert!(on_disk(&dir, "p").unwrap().get(&login("saved")).is_some());
 }
 
+#[test]
+fn an_edit_whose_write_fails_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocker = dir.path().join("not-a-folder");
+    std::fs::write(&blocker, b"").unwrap();
+    let mut app = gpui::TestApp::new();
+    let store = Arc::new(MemoryStore::default()) as Arc<dyn CredentialStore>;
+    app.update(|cx| {
+        Keeper::install_at_with_store(blocker.join("vault.age"), false, store, cx);
+        Keeper::put(vault_with("saved"), cx);
+    });
+    let task = app
+        .update(|cx| Keeper::change(cx, |v| v.set(login("added"), secret("pw"))))
+        .unwrap();
+    assert!(finish(&mut app, task).is_err());
+}
+
 /// Locks the vault and tries to open it with `typed`: whether the stored copy opens it.
 fn reopen(app: &mut gpui::TestApp, typed: Typed) -> Tried {
     app.update(Keeper::lock);
