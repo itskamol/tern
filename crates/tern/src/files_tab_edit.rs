@@ -1,6 +1,8 @@
 //! The Files tab's changes to a panel's folder: new folder, rename and delete, each asked in a
 //! dialog and run on the panel's source.
 
+use std::sync::Arc;
+
 use gpui::{AppContext, Context, Entity, Focusable, Window};
 
 use crate::directory_pane::Change;
@@ -98,11 +100,17 @@ impl FilesView {
             Err(text) => return self.panels[side].model.set_notice(text),
         };
         let rt = self.rt.clone();
+        let ran_on = source.clone();
         cx.spawn(async move |this, cx| {
             let done = run.run(&rt, source).await;
             let _ = this.update(cx, |this, cx| {
-                let ask = this.panels[side].model.changed(&done);
-                this.relist(side, ask, cx);
+                // A panel that moved to another source meanwhile lists afresh by itself.
+                let p = &mut this.panels[side];
+                let same = p.source.as_ref().is_some_and(|s| Arc::ptr_eq(s, &ran_on));
+                if same && !p.cwd.is_empty() {
+                    let ask = p.model.changed(&done);
+                    this.relist(side, ask, cx);
+                }
                 if let Some(text) = done.failure() {
                     crate::activity_log::ActivityLog::global(cx)
                         .update(cx, |log, cx| log.alert_failed(text, cx));
@@ -120,6 +128,34 @@ mod tests {
     use crate::files_tab::State;
     use crate::files_tab_tests::Tab;
     use crate::messages::Kind;
+
+    #[test]
+    fn a_change_that_ends_after_the_panel_moved_to_another_source_does_not_disturb_the_new_listing()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().to_string_lossy().into_owned();
+        let mut tab = Tab::new();
+        tab.update(|v, cx| v.go(0, cwd.clone(), cx));
+        tab.settle(|v| v.panels[0].state == State::Ready && v.panels[0].cwd == cwd);
+        tab.update(|v, cx| {
+            v.change(
+                0,
+                Change::NewFolder {
+                    name: "made".into(),
+                },
+                cx,
+            );
+            // The panel moves to a new source before the change has ended.
+            v.set_target(0, crate::files_tab_model::Target::Mac, cx);
+        });
+        let home = std::env::home_dir().unwrap().to_string_lossy().into_owned();
+        // The change ends meanwhile; the new source's home folder is still the one listed.
+        tab.settle(|v| v.panels[0].state == State::Ready && v.panels[0].cwd == home);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        tab.app.run_until_parked();
+        let (state, shown) = tab.read(|v| (v.panels[0].state.clone(), v.panels[0].cwd.clone()));
+        assert_eq!((state, shown), (State::Ready, home));
+    }
 
     #[test]
     fn a_failed_change_stays_in_the_notice_line_after_the_folder_is_listed_again() {
