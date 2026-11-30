@@ -180,10 +180,10 @@ impl Shell {
         SyncModule::global(cx).update(cx, |m, cx| m.choose(item, side, &passphrase, cx));
     }
 
-    /// Joins the app-owned sync module: repaints with it, hears what a sync changed, tells it
-    /// the settings it needs and starts automatic sync. Called once, when the window opens;
-    /// closing the window stops automatic sync again (it has no schedule of its own yet).
-    pub(super) fn start_auto_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Joins the app-owned sync module: repaints with it, hears what a sync changed and tells it
+    /// the settings it needs. Called once, when the window opens. Closing the window leaves the
+    /// module as it is: it keeps the schedule with the values it was last told.
+    pub(super) fn join_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let module = SyncModule::global(cx);
         cx.observe(&module, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(
@@ -201,13 +201,7 @@ impl Shell {
             }
         })
         .detach();
-        let weak = module.downgrade();
-        cx.on_release(move |_, cx| {
-            let _ = weak.update(cx, |m, cx| m.stop_auto(cx));
-        })
-        .detach();
         self.tell_sync(cx);
-        module.update(cx, |m, cx| m.start_auto(cx));
     }
 
     /// Tells the module the sync settings this window owns.

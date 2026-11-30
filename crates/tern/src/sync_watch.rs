@@ -24,6 +24,12 @@ pub(super) struct Watcher {
 }
 
 impl Watcher {
+    /// Whether the timer is running.
+    #[cfg(test)]
+    pub(super) fn running(&self) -> bool {
+        self.task.is_some()
+    }
+
     /// Starts the watcher when `wanted` and not running, stops it when not. `read` looks at the
     /// files (off the UI thread); `look` gets what it found.
     pub(super) fn set<T: 'static>(
