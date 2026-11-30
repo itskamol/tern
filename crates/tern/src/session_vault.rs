@@ -9,7 +9,7 @@ use tern_ssh::{ConnectSpec, ExposeSecret, Prompt, SecretString};
 use tern_vault::{Key, Vault};
 
 use super::Session;
-use crate::keeper::{Ask, Keeper, Opening, Pending, Tried, Typed};
+use crate::keeper::{Answer, Ask, Keeper, Opening, Tried, Typed, declined};
 use crate::login::Login;
 use crate::login_ladder::{self, KeeperVault, Note, Outcome, Step};
 use crate::password_command::{self as pc, Question};
@@ -115,22 +115,23 @@ impl Session {
     }
 
     fn need_vault_for_login(&mut self, cx: &mut Context<Self>) {
-        let this = cx.weak_entity();
-        let need = Keeper::need_vault(cx, (), move |opening, (), cx| {
-            let _ = this.update(cx, |s, cx| s.login_keychain_resolved(opening, cx));
-        });
-        match need {
-            Pending::Waiting => {
-                self.attempt.vault_busy = true;
-                self.note("Asking the Keychain…", cx);
-            }
-            Pending::Now(opening, ()) => self.login_keychain_resolved(opening, cx),
-        }
+        Keeper::ask_first(cx).then(
+            self,
+            cx,
+            |s, cx| {
+                s.attempt.vault_busy = true;
+                s.note("Asking the Keychain…", cx);
+            },
+            Self::login_keychain_resolved,
+        );
     }
 
-    fn login_keychain_resolved(&mut self, opening: Opening, cx: &mut Context<Self>) {
+    fn login_keychain_resolved(&mut self, answer: Answer, cx: &mut Context<Self>) {
         self.attempt.vault_busy = false;
-        let outcome = self.link.driver.on_vault_opening(opening, &KeeperVault(cx));
+        let outcome = self
+            .link
+            .driver
+            .on_vault_opening(Opening::from(answer), &KeeperVault(cx));
         self.drive_login(outcome, cx);
     }
 
@@ -145,22 +146,20 @@ impl Session {
 
     /// Opens the vault for a post-login Fill (`session_actions.rs`).
     pub(super) fn ask_unlock_for_fill(&mut self, seq: u64, cx: &mut Context<Self>) {
-        let this = cx.weak_entity();
-        let need = Keeper::need_vault(cx, seq, move |opening, seq, cx| {
-            let _ = this.update(cx, |s, cx| s.fill_keychain_resolved(opening, seq, cx));
-        });
-        match need {
-            Pending::Waiting => {
-                self.attempt.vault_busy = true;
-                self.note("Asking the Keychain…", cx);
-            }
-            Pending::Now(opening, seq) => self.fill_keychain_resolved(opening, seq, cx),
-        }
+        Keeper::ask_first(cx).then(
+            self,
+            cx,
+            |s, cx| {
+                s.attempt.vault_busy = true;
+                s.note("Asking the Keychain…", cx);
+            },
+            move |s, answer, cx| s.fill_keychain_resolved(answer, seq, cx),
+        );
     }
 
-    fn fill_keychain_resolved(&mut self, opening: Opening, seq: u64, cx: &mut Context<Self>) {
+    fn fill_keychain_resolved(&mut self, answer: Answer, seq: u64, cx: &mut Context<Self>) {
         self.attempt.vault_busy = false;
-        match opening {
+        match Opening::from(answer) {
             Opening::Open => {
                 self.fill_now(seq, cx);
                 self.release_held(cx);
@@ -288,8 +287,10 @@ impl Session {
                     };
                     self.unlock_for_fill(typed, seq, cx);
                 }
-                None if ask == Ask::Pin => self.ask_fill_vault(Ask::Passphrase, seq, cx),
-                None => self.note("Not filled.", cx),
+                None => match declined(ask) {
+                    Some(next) => self.ask_fill_vault(next, seq, cx),
+                    None => self.note("Not filled.", cx),
+                },
             },
         }
     }
@@ -297,9 +298,9 @@ impl Session {
     fn unlock_for_login(&mut self, typed: Typed, cx: &mut Context<Self>) {
         self.attempt.vault_busy = true;
         self.note("Unlocking the vault…", cx);
-        let work = Keeper::try_unlock(typed, cx);
+        let work = Keeper::attempt(Some(typed), cx);
         cx.spawn(async move |this, cx| {
-            let tried = work.await;
+            let tried = Tried::from(work.await);
             let _ = this.update(cx, |s, cx| {
                 s.attempt.vault_busy = false;
                 let outcome = s.link.driver.on_vault_tried(tried, &KeeperVault(cx));
@@ -312,9 +313,9 @@ impl Session {
     fn unlock_for_fill(&mut self, typed: Typed, seq: u64, cx: &mut Context<Self>) {
         self.attempt.vault_busy = true;
         self.note("Unlocking the vault…", cx);
-        let work = Keeper::try_unlock(typed, cx);
+        let work = Keeper::attempt(Some(typed), cx);
         cx.spawn(async move |this, cx| {
-            let tried = work.await;
+            let tried = Tried::from(work.await);
             let _ = this.update(cx, |s, cx| {
                 s.attempt.vault_busy = false;
                 match tried {

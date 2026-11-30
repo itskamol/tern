@@ -3,6 +3,7 @@
 //! typed. The order of questions (the PIN while one is set, then the passphrase) and the words for
 //! each outcome are decided here and nowhere else.
 
+use gpui::{Context, Task};
 use tern_vault::Vault;
 
 use crate::keeper_gate::Ask;
@@ -73,6 +74,47 @@ impl Why {
                 "{} access was cancelled or unavailable.",
                 crate::keeper::keychain::STORE_NAME
             ),
+        }
+    }
+}
+
+/// What to ask after the person declined `ask` (Enter on nothing, or cancel): the passphrase
+/// where a PIN was asked, and nothing more where the passphrase was. One rule for a login, Fill
+/// and the file panels' logins.
+pub fn declined(ask: Ask) -> Option<Ask> {
+    match ask {
+        Ask::Pin => Some(Ask::Passphrase),
+        Ask::Passphrase => None,
+    }
+}
+
+/// The answer to an unlock attempt with nothing typed yet, which is known now unless the
+/// Keychain is being read.
+pub enum Asked {
+    Now(Answer),
+    Later(Task<Answer>),
+}
+
+impl Asked {
+    /// Calls `then` with the answer: at once when it is known, else when the Keychain has
+    /// answered, after `waiting` has said that it is being asked.
+    pub fn then<V: 'static>(
+        self,
+        view: &mut V,
+        cx: &mut Context<V>,
+        waiting: impl FnOnce(&mut V, &mut Context<V>),
+        then: impl FnOnce(&mut V, Answer, &mut Context<V>) + 'static,
+    ) {
+        match self {
+            Self::Now(answer) => then(view, answer, cx),
+            Self::Later(task) => {
+                waiting(view, cx);
+                cx.spawn(async move |this, cx| {
+                    let answer = task.await;
+                    let _ = this.update(cx, |view, cx| then(view, answer, cx));
+                })
+                .detach();
+            }
         }
     }
 }

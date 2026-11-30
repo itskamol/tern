@@ -28,18 +28,7 @@ fn locked(keychain: bool, store: &Arc<MemoryStore>) -> (gpui::TestApp, tempfile:
 
 /// One need for the vault, run until the Keychain read (if any) answers: what it came to.
 fn need(app: &mut gpui::TestApp) -> Opening {
-    let said = Rc::new(RefCell::new(None));
-    let slot = Rc::clone(&said);
-    let now = app.update(|cx| {
-        Keeper::need_vault(cx, (), move |opening, (), _| {
-            *slot.borrow_mut() = Some(opening);
-        })
-    });
-    app.run_until_parked();
-    match now {
-        Pending::Now(opening, ()) => opening,
-        Pending::Waiting => said.borrow_mut().take().unwrap(),
-    }
+    Opening::from(attempt(app, None))
 }
 
 /// One unlock attempt to its end: `typed` is what the person typed, or nothing yet.
