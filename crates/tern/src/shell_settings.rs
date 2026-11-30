@@ -410,7 +410,8 @@ impl Shell {
         let t = self.theme;
         let keymap = cx.global::<Keymap>().clone();
         let mut card = w::card(&t);
-        for (ix, id) in ShortcutId::ALL.into_iter().enumerate() {
+        for (ix, cmd) in crate::commands::rebindable().enumerate() {
+            let id = cmd.id;
             let recording = self.recording == Some(id);
             let combo = keymap.combo(id);
             let chip = w::button(
@@ -427,13 +428,14 @@ impl Shell {
             .on_click(cx.listener(move |s, _, window, cx| s.start_recording(id, window, cx)));
             let mut control = div().flex().items_center().gap(px(6.)).child(chip);
             if !keymap.is_default(id) {
+                let default = cmd.default_combo();
                 control = control.child(w::button(&t, ("shortcut-reset", ix), "Reset").on_click(
                     cx.listener(move |s, _, _, cx| {
-                        s.set_shortcut(id, id.default_combo(), cx);
+                        s.set_shortcut(id, default, cx);
                     }),
                 ));
             }
-            card = card.child(w::row(&t, ix == 0, id.label(), None, control));
+            card = card.child(w::row(&t, ix == 0, cmd.label, None, control));
         }
         w::page_column()
             .child(w::page_header(&t, "Shortcuts"))
