@@ -95,21 +95,6 @@ impl CommandHistoryWindow {
         cx.notify();
     }
 
-    #[cfg(test)]
-    pub(crate) fn entries(&self) -> &[Entry] {
-        &self.entries
-    }
-
-    #[cfg(test)]
-    pub(crate) fn query(&self) -> &str {
-        &self.query
-    }
-
-    #[cfg(test)]
-    pub(crate) fn showing_all(&self) -> bool {
-        self.all
-    }
-
     /// Finds the entries again for the query and scope the window has.
     fn search(&mut self, cx: &mut Context<Self>) {
         self.entries = if cx.has_global::<CommandHistory>() {
@@ -517,15 +502,15 @@ mod tests {
         vcx.simulate_input("sud");
         let root = handle.root(&mut vcx).expect("root");
         root.read_with(&vcx, |win, _| {
-            assert_eq!(win.query(), "sud");
-            let lines: Vec<&str> = win.entries().iter().map(|e| e.line.as_str()).collect();
+            assert_eq!(win.query, "sud");
+            let lines: Vec<&str> = win.entries.iter().map(|e| e.line.as_str()).collect();
             assert_eq!(lines, ["sudo apt update"]);
         });
 
         vcx.simulate_keystrokes("ctrl-u");
         root.read_with(&vcx, |win, _| {
-            assert_eq!(win.query(), "");
-            let lines: Vec<&str> = win.entries().iter().map(|e| e.line.as_str()).collect();
+            assert_eq!(win.query, "");
+            let lines: Vec<&str> = win.entries.iter().map(|e| e.line.as_str()).collect();
             assert_eq!(lines, ["docker ps", "sudo apt update", "git status"]);
         });
     }
@@ -545,8 +530,8 @@ mod tests {
         let root = handle.root(&mut vcx).expect("root");
         root.read_with(&vcx, |win, cx| {
             // The field left the query alone, and the highlighted entry was removed from history.
-            assert_eq!(win.query(), "ab");
-            let lines: Vec<&str> = win.entries().iter().map(|e| e.line.as_str()).collect();
+            assert_eq!(win.query, "ab");
+            let lines: Vec<&str> = win.entries.iter().map(|e| e.line.as_str()).collect();
             assert_eq!(lines, ["ab-first"]);
             let stored = cx
                 .global::<CommandHistory>()
@@ -571,8 +556,8 @@ mod tests {
             );
         });
         root.read_with(&vcx, |win, _| {
-            assert_eq!(win.entries().len(), 1);
-            assert_eq!(win.entries()[0].line, "ab-first");
+            assert_eq!(win.entries.len(), 1);
+            assert_eq!(win.entries[0].line, "ab-first");
         });
     }
 
@@ -614,22 +599,22 @@ mod tests {
         );
         let root = handle.root(&mut vcx).expect("root");
         root.read_with(&vcx, |win, _| {
-            assert!(!win.showing_all());
-            let lines: Vec<&str> = win.entries().iter().map(|e| e.line.as_str()).collect();
+            assert!(!win.all);
+            let lines: Vec<&str> = win.entries.iter().map(|e| e.line.as_str()).collect();
             assert_eq!(lines, ["on-demo"]);
         });
 
         vcx.simulate_keystrokes("cmd-a");
         root.read_with(&vcx, |win, _| {
-            assert!(win.showing_all());
-            let lines: Vec<&str> = win.entries().iter().map(|e| e.line.as_str()).collect();
+            assert!(win.all);
+            let lines: Vec<&str> = win.entries.iter().map(|e| e.line.as_str()).collect();
             assert_eq!(lines, ["on-other", "on-demo"]);
         });
 
         vcx.simulate_keystrokes("cmd-a");
         root.read_with(&vcx, |win, _| {
-            assert!(!win.showing_all());
-            let lines: Vec<&str> = win.entries().iter().map(|e| e.line.as_str()).collect();
+            assert!(!win.all);
+            let lines: Vec<&str> = win.entries.iter().map(|e| e.line.as_str()).collect();
             assert_eq!(lines, ["on-demo"]);
         });
     }
