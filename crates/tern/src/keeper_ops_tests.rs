@@ -64,7 +64,11 @@ fn an_edit_is_written_to_the_vault_file_in_the_same_call() {
     assert!(on_disk(&dir, "p").unwrap().get(&login("added")).is_some());
 
     let task = app
-        .update(|cx| Keeper::change(cx, |v| v.remove(&login("saved"))))
+        .update(|cx| {
+            Keeper::change(cx, |v| {
+                v.remove(&login("saved"));
+            })
+        })
         .unwrap();
     assert_eq!(finish(&mut app, task), Ok(()));
     let saved = on_disk(&dir, "p").unwrap();
@@ -76,8 +80,10 @@ fn an_edit_of_a_locked_vault_changes_nothing() {
     let (mut app, dir) = open(false, &Arc::new(MemoryStore::default()));
     app.update(Keeper::lock);
     assert!(
-        app.update(|cx| Keeper::change(cx, |v| v.remove(&login("saved"))))
-            .is_none()
+        app.update(|cx| Keeper::change(cx, |v| {
+            v.remove(&login("saved"));
+        }))
+        .is_none()
     );
     assert!(on_disk(&dir, "p").unwrap().get(&login("saved")).is_some());
 }

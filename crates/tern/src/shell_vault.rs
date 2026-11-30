@@ -415,7 +415,9 @@ impl Shell {
         let Some(value) = Keeper::lookup(key, cx) else {
             return;
         };
-        if let Some(task) = Keeper::change(cx, |v| v.remove(key)) {
+        if let Some(task) = Keeper::change(cx, |v| {
+            v.remove(key);
+        }) {
             Self::alert_unsaved(task, cx);
         }
         let (title, _) = describe_entry(key, Self::saved(cx).hosts());

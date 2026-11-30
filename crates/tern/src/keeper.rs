@@ -442,9 +442,9 @@ impl Keeper {
     /// Changes the open vault and writes it off the UI thread, in order with every other write.
     /// The task says whether the write reached the disk. `None`, with nothing changed, when the
     /// vault is locked.
-    pub fn change<R>(
+    pub fn change(
         cx: &mut App,
-        change: impl FnOnce(&mut Vault) -> R,
+        change: impl FnOnce(&mut Vault),
     ) -> Option<Task<Result<(), String>>> {
         change(cx.global_mut::<Self>().open.as_mut()?);
         Self::persist(cx)
