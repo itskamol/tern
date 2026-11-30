@@ -13,7 +13,7 @@ use super::vault_ui::VaultUnlockFields;
 use super::{Shell, connections_ui::button};
 use crate::decision_center::DecisionCenter;
 use crate::decisions::QueuePosition;
-use crate::keeper::{Ask, Keeper, Tried};
+use crate::keeper::{Answer, Ask, Keeper};
 use crate::theme::{CONTROL_RADIUS, MONO_FONT, SPACE_SM};
 
 pub(super) struct AgentVaultPromptUi {
@@ -35,19 +35,17 @@ impl std::fmt::Debug for AgentVaultPromptUi {
 }
 
 impl AgentVaultPromptUi {
-    fn finish(&mut self, card: EntityId, tried: Tried) -> bool {
+    /// Draws the answer to what was tried on `card`; true when the vault opened. An answer for
+    /// a card that has been replaced since is dropped.
+    fn finish(&mut self, card: EntityId, answer: &Answer) -> bool {
         if self.fields.pin.entity_id() != card {
             return false;
         }
         self.busy = false;
-        self.fields.follow_tried(&tried);
-        match tried {
-            Tried::Opened => true,
-            Tried::Again { message, .. } | Tried::Failed(message) => {
-                self.error = Some(message);
-                false
-            }
-        }
+        self.fields.follow(answer.ask());
+        self.manual |= answer.ask().is_some();
+        self.error = answer.message();
+        *answer == Answer::Opened
     }
 }
 
@@ -138,49 +136,27 @@ impl Shell {
         ui.busy = true;
         ui.error = None;
         let card = ui.fields.pin.entity_id();
-        if let Some(typed) = typed {
-            let work = Keeper::try_unlock(typed, cx);
-            cx.spawn(async move |this, cx| {
-                let tried = work.await;
-                let _ = this.update(cx, |s, cx| s.finish_agent_vault_unlock(card, tried, cx));
-            })
-            .detach();
-        } else {
-            let shell = cx.weak_entity();
-            let started = Keeper::unlock_with_keychain(cx, move |cx, refused| {
-                let tried = if !Keeper::locked(cx) {
-                    Tried::Opened
-                } else {
-                    let store = crate::keeper::keychain::STORE_NAME;
-                    Tried::Failed(if refused {
-                        format!(
-                            "{store} access was cancelled or unavailable. Retry or enter your vault credentials."
-                        )
-                    } else {
-                        format!(
-                            "No usable vault passphrase in {store}. Enter your vault credentials."
-                        )
-                    })
-                };
-                let _ = shell.update(cx, |s, cx| s.finish_agent_vault_unlock(card, tried, cx));
-            });
-            if !started {
-                ui.manual = true;
-                self.finish_agent_vault_unlock(
-                    card,
-                    Tried::Failed(
-                        "Credential store unavailable. Enter your vault credentials.".into(),
-                    ),
-                    cx,
-                );
-            }
-        }
+        // Only the person's click may read the Keychain (ADR 0003): nothing an Agent does gets here.
+        let work = match typed {
+            Some(typed) => Keeper::attempt(Some(typed), cx),
+            None => Keeper::attempt_by_click(cx),
+        };
+        cx.spawn(async move |this, cx| {
+            let answer = work.await;
+            let _ = this.update(cx, |s, cx| s.finish_agent_vault_unlock(card, &answer, cx));
+        })
+        .detach();
         cx.notify();
     }
 
-    fn finish_agent_vault_unlock(&mut self, card: EntityId, tried: Tried, cx: &mut Context<Self>) {
+    fn finish_agent_vault_unlock(
+        &mut self,
+        card: EntityId,
+        answer: &Answer,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(ui) = self.agents.vault_prompt.as_mut() {
-            if ui.finish(card, tried) {
+            if ui.finish(card, answer) {
                 self.vault_unlock_succeeded(cx);
             }
             cx.notify();
@@ -409,32 +385,5 @@ impl Shell {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_old_unlock_result_leaves_the_replacement_card_busy_and_without_an_error() {
-        gpui::TestApp::new().update(|cx| {
-            let colors = crate::theme::Theme::zeron_dark().input_colors();
-            let previous = VaultUnlockFields::new(colors, cx);
-            let mut current = AgentVaultPromptUi {
-                fields: VaultUnlockFields::new(colors, cx),
-                manual: true,
-                busy: true,
-                error: None,
-                focused_for_active: false,
-                _repaint: Vec::new(),
-            };
-
-            let old_card = previous.pin.entity_id();
-            assert!(!current.finish(old_card, Tried::Failed("Old failure".into())));
-            assert!(!current.finish(old_card, Tried::Opened));
-            assert!(current.busy);
-            assert!(current.error.is_none());
-
-            let card = current.fields.pin.entity_id();
-            assert!(current.finish(card, Tried::Opened));
-            assert!(!current.busy);
-        });
-    }
-}
+#[path = "shell_agent_vault_tests.rs"]
+mod tests;

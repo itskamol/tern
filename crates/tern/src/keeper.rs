@@ -247,10 +247,7 @@ impl Keeper {
     /// asked next.
     pub fn attempt(typed: Option<Typed>, cx: &mut App) -> Task<Answer> {
         let Some(typed) = typed else {
-            return match Self::ask_first(cx) {
-                Asked::Now(answer) => Task::ready(answer),
-                Asked::Later(task) => task,
-            };
+            return Self::first_question(false, cx).task();
         };
         let (since, work) =
             Self::open_off_thread(cx, move |store, path| open_typed(typed, path, store));
@@ -260,7 +257,8 @@ impl Keeper {
         })
     }
 
-    /// [`Keeper::attempt`] for a caller that has not moved to [`Answer`] yet.
+    /// [`Keeper::attempt`] as the keeper's older tests call it; no caller in the app is left.
+    #[cfg(test)]
     pub fn try_unlock(typed: Typed, cx: &mut App) -> Task<Tried> {
         let answer = Self::attempt(Some(typed), cx);
         cx.spawn(async move |_| Tried::from(answer.await))
@@ -270,10 +268,26 @@ impl Keeper {
     /// the answer comes back at once when it is not being asked, so a caller keeps its
     /// synchronous steps.
     pub fn ask_first(cx: &mut App) -> Asked {
+        Self::first_question(false, cx)
+    }
+
+    /// [`Keeper::attempt`] with nothing typed, for a person's own click on "Unlock with the
+    /// Keychain": a spent try is given again, so the Keychain is read once more. Only an action
+    /// of the person's may call it (ADR 0003); an Agent's request never does.
+    pub fn attempt_by_click(cx: &mut App) -> Task<Answer> {
+        Self::first_question(true, cx).task()
+    }
+
+    fn first_question(click: bool, cx: &mut App) -> Asked {
         let (tell, told) = oneshot::channel();
-        let waiting = Self::keychain_then(cx, move |cx, _| {
+        let ask = move |cx: &mut App, _| {
             let _ = tell.send(Self::question(cx));
-        });
+        };
+        let waiting = if click {
+            Self::unlock_with_keychain(cx, ask)
+        } else {
+            Self::keychain_then(cx, ask)
+        };
         if !waiting {
             return Asked::Now(Self::question(cx));
         }
