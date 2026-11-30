@@ -381,6 +381,11 @@ impl FilesView {
         cx.notify();
     }
 
+    pub fn toggle_hidden(&mut self, side: usize, cx: &mut Context<Self>) {
+        self.panels[side].model.toggle_hidden();
+        cx.notify();
+    }
+
     /// Up and down keys: move the pick by `delta` rows, extending with Shift.
     pub fn step(&mut self, side: usize, delta: isize, extend: bool, cx: &mut Context<Self>) {
         self.panels[side].model.step(delta, extend);

@@ -89,6 +89,11 @@ fn store(dir: &Path, n: u32) {
     }
 }
 
+/// How many wrong PINs are left before the sealed passphrase is deleted.
+pub fn tries_left(dir: &Path) -> u32 {
+    MAX_WRONG.saturating_sub(count(dir))
+}
+
 /// Starts counting from zero: a new PIN, or the item is gone.
 pub fn reset(dir: &Path) {
     let _ = std::fs::remove_file(dir.join(FILE));
@@ -144,6 +149,8 @@ pub enum Outcome {
     Gone,
     /// The Keychain refused to give the passphrase, as when the person denies the dialog.
     Refused,
+    /// The passphrase typed does not open the vault.
+    WrongPassphrase,
     Failed(String),
 }
 
@@ -208,24 +215,6 @@ pub fn clear(dir: &Path, store: &dyn CredentialStore) -> Result<(), String> {
     reset(dir);
     mark(dir, false);
     store.delete_pin_blob()
-}
-
-/// What to tell the person after `outcome`; `None` when the vault opened.
-pub fn message(outcome: &Outcome) -> Option<String> {
-    match outcome {
-        Outcome::Opened(_) => None,
-        Outcome::Wrong { left } => Some(format!(
-            "Wrong PIN, {left} {} left.",
-            if *left == 1 { "try" } else { "tries" }
-        )),
-        Outcome::Wiped => Some(WIPED.into()),
-        Outcome::Gone => Some("PIN unlock is off; use your passphrase.".into()),
-        Outcome::Refused => Some(format!(
-            "{} access was cancelled or unavailable.",
-            crate::keeper::keychain::STORE_NAME
-        )),
-        Outcome::Failed(e) => Some(e.clone()),
-    }
 }
 
 /// Shown when the fifth wrong PIN deleted the sealed passphrase.
@@ -493,22 +482,6 @@ mod tests {
             assert!(set(dir.path(), &pass, bad, &store).is_err(), "{bad:?}");
             assert!(store.load_pin_blob().is_none());
         }
-    }
-
-    #[test]
-    fn messages_say_how_many_tries_are_left() {
-        assert_eq!(
-            message(&Outcome::Wrong { left: 4 }).unwrap(),
-            "Wrong PIN, 4 tries left."
-        );
-        assert_eq!(
-            message(&Outcome::Wrong { left: 1 }).unwrap(),
-            "Wrong PIN, 1 try left."
-        );
-        assert_eq!(
-            message(&Outcome::Wiped).unwrap(),
-            "Too many wrong PINs — PIN unlock is off; use your passphrase"
-        );
     }
 
     #[test]

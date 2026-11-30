@@ -209,6 +209,12 @@ impl PanelModel {
         self.pane.sort_by(key);
     }
 
+    /// Shows or hides dotfiles; the choice applies to every listing after and trims hidden rows
+    /// out of the current selection.
+    pub fn toggle_hidden(&mut self) {
+        self.pane.set_show_hidden(!self.pane.show_hidden());
+    }
+
     pub fn click_row(&mut self, ix: usize, command: bool, shift: bool) {
         self.pane.click_row(ix, command, shift);
     }

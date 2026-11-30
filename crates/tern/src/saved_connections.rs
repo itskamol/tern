@@ -9,6 +9,8 @@
 //! 3. Write `hosts.json` atomically.
 //! 4. Record an Undo step with its human-readable Activity label.
 //! 5. Rebuild derived [`HostEntry`]s.
+//! 6. Send one [`CatalogChanged`] when the list differs from before, so no caller has a follow-up
+//!    to remember: subscribers (the window, the Agent coordinator) do what each needs.
 //!
 //! App-owned: one entity in an app global, beside the Agent coordinator, so the catalog exists
 //! with no window. The window reaches it through `Shell`'s forwarding accessors.
@@ -16,7 +18,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use gpui::{App, AppContext as _, Entity, Global};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global};
 use tern_ssh::HostEntry;
 
 use crate::connections::{self, Connection, Spot, StoreError};
@@ -38,6 +40,14 @@ pub enum Origin {
 pub struct Change {
     pub what: String,
     pub hosts_changed: bool,
+}
+
+/// Sent once for each change to the list of Saved connections: save, delete, move, import,
+/// Undo, Redo, and reload after a sync. Subscribers read the new list from the catalog.
+#[derive(Debug, Clone)]
+pub struct CatalogChanged {
+    /// The list as it was before the change.
+    pub before: Vec<Connection>,
 }
 
 /// Why a catalog mutation was refused or failed.
@@ -127,6 +137,8 @@ pub struct SavedConnections {
     history: HostHistory,
 }
 
+impl EventEmitter<CatalogChanged> for SavedConnections {}
+
 struct GlobalSavedConnections(Entity<SavedConnections>);
 impl Global for GlobalSavedConnections {}
 
@@ -136,6 +148,18 @@ impl SavedConnections {
         let entity = cx.new(|_| Self::load(dir));
         cx.set_global(GlobalSavedConnections(entity.clone()));
         entity
+    }
+
+    /// Installs the catalog over a folder that holds exactly `seed`.
+    #[cfg(test)]
+    #[allow(clippy::expect_used)]
+    pub(crate) fn install_seeded(
+        dir: &std::path::Path,
+        seed: &[Connection],
+        cx: &mut App,
+    ) -> Entity<Self> {
+        connections::save(dir, seed).expect("seed hosts.json");
+        Self::install(Some(dir.to_path_buf()), cx)
     }
 
     #[must_use]
@@ -203,12 +227,27 @@ impl SavedConnections {
         }
     }
 
-    fn commit(&mut self, next: Vec<Connection>, what: String) -> Change {
-        let hosts_changed = self.connections != next;
+    fn commit(&mut self, next: Vec<Connection>, what: String, cx: &mut Context<Self>) -> Change {
         let before = std::mem::replace(&mut self.connections, next);
         self.history
-            .record(before, self.connections.clone(), what.clone());
+            .record(before.clone(), self.connections.clone(), what.clone());
+        self.replaced(before, what, cx)
+    }
+
+    /// Rebuilds the derived hosts after `self.connections` replaced `before`, and sends the one
+    /// change notification when the list differs.
+    fn replaced(
+        &mut self,
+        before: Vec<Connection>,
+        what: String,
+        cx: &mut Context<Self>,
+    ) -> Change {
+        let hosts_changed = self.connections != before;
         self.hosts = derive_hosts(&self.connections);
+        if hosts_changed {
+            cx.emit(CatalogChanged { before });
+        }
+        cx.notify();
         Change {
             what,
             hosts_changed,
@@ -225,6 +264,7 @@ impl SavedConnections {
         ix: Option<usize>,
         connection: Connection,
         origin: Origin,
+        cx: &mut Context<Self>,
     ) -> Result<Change, CatalogError> {
         self.guard_writable()?;
         let mut next = self.connections.clone();
@@ -242,7 +282,7 @@ impl SavedConnections {
         };
         self.write_disk(&next)?;
         self.approve_if_local(&next[target_ix], origin);
-        Ok(self.commit(next, what))
+        Ok(self.commit(next, what, cx))
     }
 
     /// Removes `connections[ix]`. Returns `Ok(None)` when `ix` is out of bounds.
@@ -250,7 +290,11 @@ impl SavedConnections {
     /// # Errors
     /// Returns [`CatalogError::Unreadable`] when `store_error` is set, or [`CatalogError::Io`]
     /// if writing `hosts.json` fails.
-    pub fn remove(&mut self, ix: usize) -> Result<Option<(String, Change)>, CatalogError> {
+    pub fn remove(
+        &mut self,
+        ix: usize,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<(String, Change)>, CatalogError> {
         self.guard_writable()?;
         if ix >= self.connections.len() {
             return Ok(None);
@@ -259,7 +303,7 @@ impl SavedConnections {
         let removed = next.remove(ix);
         self.write_disk(&next)?;
         let what = format!("Remove {}", removed.name);
-        let change = self.commit(next, what);
+        let change = self.commit(next, what, cx);
         Ok(Some((removed.name, change)))
     }
 
@@ -268,7 +312,12 @@ impl SavedConnections {
     /// # Errors
     /// Returns [`CatalogError::Unreadable`] when `store_error` is set, or [`CatalogError::Io`]
     /// if writing `hosts.json` fails.
-    pub fn move_to(&mut self, from: usize, to: &Spot) -> Result<Option<Change>, CatalogError> {
+    pub fn move_to(
+        &mut self,
+        from: usize,
+        to: &Spot,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<Change>, CatalogError> {
         self.guard_writable()?;
         let mut next = self.connections.clone();
         if !connections::move_to(&mut next, from, to) {
@@ -280,7 +329,7 @@ impl SavedConnections {
             .get(from)
             .map_or("host", |c| c.name.as_str());
         let what = format!("Move {moved}");
-        Ok(Some(self.commit(next, what)))
+        Ok(Some(self.commit(next, what, cx)))
     }
 
     /// Appends `fresh` connections (e.g. imported from `~/.ssh/config`) as one Undo step.
@@ -292,6 +341,7 @@ impl SavedConnections {
         &mut self,
         fresh: Vec<Connection>,
         origin: Origin,
+        cx: &mut Context<Self>,
     ) -> Result<Option<Change>, CatalogError> {
         self.guard_writable()?;
         if fresh.is_empty() {
@@ -307,7 +357,7 @@ impl SavedConnections {
         }
         let plural = if count == 1 { "" } else { "s" };
         let what = format!("Import {count} host{plural}");
-        Ok(Some(self.commit(next, what)))
+        Ok(Some(self.commit(next, what, cx)))
     }
 
     /// Sets `clipboard_always = true` on the Saved connection named `alias`, recording Undo.
@@ -316,7 +366,11 @@ impl SavedConnections {
     /// # Errors
     /// Returns [`CatalogError::Unreadable`] when `store_error` is set, or [`CatalogError::Io`]
     /// if writing `hosts.json` fails.
-    pub fn set_clipboard_always(&mut self, alias: &str) -> Result<Option<Change>, CatalogError> {
+    pub fn set_clipboard_always(
+        &mut self,
+        alias: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<Change>, CatalogError> {
         self.guard_writable()?;
         let Some(ix) = self.connections.iter().position(|c| c.name == alias) else {
             return Ok(None);
@@ -327,9 +381,11 @@ impl SavedConnections {
         let mut next = self.connections.clone();
         next[ix].clipboard_always = true;
         self.write_disk(&next)?;
-        Ok(Some(
-            self.commit(next, format!("Allow clipboard for {alias}")),
-        ))
+        Ok(Some(self.commit(
+            next,
+            format!("Allow clipboard for {alias}"),
+            cx,
+        )))
     }
 
     /// Undoes the last edit. Returns `Ok(None)` when there is nothing to undo.
@@ -337,7 +393,7 @@ impl SavedConnections {
     /// # Errors
     /// Returns [`CatalogError::Unreadable`] or [`CatalogError::Io`] if writing `hosts.json` fails
     /// (clearing history on write failure).
-    pub fn undo(&mut self) -> Result<Option<Change>, CatalogError> {
+    pub fn undo(&mut self, cx: &mut Context<Self>) -> Result<Option<Change>, CatalogError> {
         self.guard_writable()?;
         let Some((list, what)) = self.history.undo(&self.connections) else {
             return Ok(None);
@@ -346,13 +402,8 @@ impl SavedConnections {
             self.history.clear();
             return Err(err);
         }
-        let hosts_changed = self.connections != list;
-        self.connections = list;
-        self.hosts = derive_hosts(&self.connections);
-        Ok(Some(Change {
-            what,
-            hosts_changed,
-        }))
+        let before = std::mem::replace(&mut self.connections, list);
+        Ok(Some(self.replaced(before, what, cx)))
     }
 
     /// Redoes the last undone edit. Returns `Ok(None)` when there is nothing to redo.
@@ -360,7 +411,7 @@ impl SavedConnections {
     /// # Errors
     /// Returns [`CatalogError::Unreadable`] or [`CatalogError::Io`] if writing `hosts.json` fails
     /// (clearing history on write failure).
-    pub fn redo(&mut self) -> Result<Option<Change>, CatalogError> {
+    pub fn redo(&mut self, cx: &mut Context<Self>) -> Result<Option<Change>, CatalogError> {
         self.guard_writable()?;
         let Some((list, what)) = self.history.redo(&self.connections) else {
             return Ok(None);
@@ -369,36 +420,33 @@ impl SavedConnections {
             self.history.clear();
             return Err(err);
         }
-        let hosts_changed = self.connections != list;
-        self.connections = list;
-        self.hosts = derive_hosts(&self.connections);
-        Ok(Some(Change {
-            what,
-            hosts_changed,
-        }))
+        let before = std::mem::replace(&mut self.connections, list);
+        Ok(Some(self.replaced(before, what, cx)))
     }
 
     /// Re-reads `hosts.json` from disk (after a sync pull) and clears Undo history because
     /// the history's "before" snapshots no longer match disk.
-    pub fn reload(&mut self) -> Change {
+    pub fn reload(&mut self, cx: &mut Context<Self>) -> Change {
         self.history.clear();
-        let hosts_changed = match self.dir.as_deref().map(connections::load) {
+        let what = String::from("Reload saved connections");
+        match self.dir.as_deref().map(connections::load) {
             Some(Ok(list)) => {
-                let changed = self.connections != list;
-                self.connections = list;
-                self.hosts = derive_hosts(&self.connections);
                 self.store_error = None;
-                changed
+                let before = std::mem::replace(&mut self.connections, list);
+                self.replaced(before, what, cx)
             }
             Some(Err(e)) => {
                 self.store_error = Some(e.to_string());
-                false
+                cx.notify();
+                Change {
+                    what,
+                    hosts_changed: false,
+                }
             }
-            None => false,
-        };
-        Change {
-            what: "Reload saved connections".into(),
-            hosts_changed,
+            None => Change {
+                what,
+                hosts_changed: false,
+            },
         }
     }
 }
@@ -413,6 +461,9 @@ fn derive_hosts(connections: &[Connection]) -> Vec<HostEntry> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use super::*;
     use crate::password_command::Approved;
 
@@ -426,6 +477,56 @@ mod tests {
         }
     }
 
+    /// The catalog installed in a test app with no window, and every [`CatalogChanged`] it sent.
+    struct Rig {
+        app: gpui::TestApp,
+        catalog: Entity<SavedConnections>,
+        heard: Rc<RefCell<Vec<Vec<Connection>>>>,
+    }
+
+    impl Rig {
+        fn new(dir: &std::path::Path) -> Self {
+            let mut app = gpui::TestApp::new();
+            let heard = Rc::new(RefCell::new(Vec::new()));
+            let catalog = app.update(|cx| {
+                let catalog = SavedConnections::install(Some(dir.to_path_buf()), cx);
+                let sink = Rc::clone(&heard);
+                cx.subscribe(&catalog, move |_, changed: &CatalogChanged, _| {
+                    sink.borrow_mut().push(changed.before.clone());
+                })
+                .detach();
+                catalog
+            });
+            Self {
+                app,
+                catalog,
+                heard,
+            }
+        }
+
+        fn edit<R>(
+            &mut self,
+            f: impl FnOnce(&mut SavedConnections, &mut Context<SavedConnections>) -> R,
+        ) -> R {
+            let out = self.app.update(|cx| self.catalog.update(cx, f));
+            self.app.run_until_parked();
+            out
+        }
+
+        fn read<R>(&self, f: impl FnOnce(&SavedConnections) -> R) -> R {
+            self.app.read(|cx| f(self.catalog.read(cx)))
+        }
+
+        fn names(&self) -> Vec<String> {
+            self.read(|c| c.list().iter().map(|c| c.name.clone()).collect())
+        }
+
+        /// How many change notifications arrived since the last call.
+        fn notifications(&self) -> usize {
+            self.heard.borrow_mut().drain(..).count()
+        }
+    }
+
     #[test]
     fn unreadable_hosts_json_refuses_every_mutation_and_leaves_bytes_intact() {
         let dir = tempfile::tempdir().unwrap();
@@ -433,120 +534,126 @@ mod tests {
         let corrupt = b"{ not valid json !!!";
         std::fs::write(&path, corrupt).unwrap();
 
-        let mut cat = SavedConnections::load(Some(dir.path().to_path_buf()));
-        assert!(cat.store_error().is_some());
+        let mut rig = Rig::new(dir.path());
+        assert!(rig.read(|c| c.store_error().is_some()));
 
-        assert!(matches!(
-            cat.save(None, conn("a"), Origin::Local),
-            Err(CatalogError::Unreadable(_))
-        ));
-        assert!(matches!(cat.remove(0), Err(CatalogError::Unreadable(_))));
-        assert!(matches!(
-            cat.move_to(0, &Spot::At(1)),
-            Err(CatalogError::Unreadable(_))
-        ));
-        assert!(matches!(
-            cat.import(vec![conn("b")], Origin::Local),
-            Err(CatalogError::Unreadable(_))
-        ));
-        assert!(matches!(
-            cat.set_clipboard_always("a"),
-            Err(CatalogError::Unreadable(_))
-        ));
-        assert!(matches!(cat.undo(), Err(CatalogError::Unreadable(_))));
-        assert!(matches!(cat.redo(), Err(CatalogError::Unreadable(_))));
+        rig.edit(|cat, cx| {
+            assert!(matches!(
+                cat.save(None, conn("a"), Origin::Local, cx),
+                Err(CatalogError::Unreadable(_))
+            ));
+            assert!(matches!(
+                cat.remove(0, cx),
+                Err(CatalogError::Unreadable(_))
+            ));
+            assert!(matches!(
+                cat.move_to(0, &Spot::At(1), cx),
+                Err(CatalogError::Unreadable(_))
+            ));
+            assert!(matches!(
+                cat.import(vec![conn("b")], Origin::Local, cx),
+                Err(CatalogError::Unreadable(_))
+            ));
+            assert!(matches!(
+                cat.set_clipboard_always("a", cx),
+                Err(CatalogError::Unreadable(_))
+            ));
+            assert!(matches!(cat.undo(cx), Err(CatalogError::Unreadable(_))));
+            assert!(matches!(cat.redo(cx), Err(CatalogError::Unreadable(_))));
+        });
         assert_eq!(std::fs::read(&path).unwrap(), corrupt);
+        assert_eq!(rig.notifications(), 0);
     }
 
     #[test]
     fn import_then_undo_restores_previous_list_and_redo_reapplies() {
         let dir = tempfile::tempdir().unwrap();
-        let mut cat = SavedConnections::load(Some(dir.path().to_path_buf()));
-        cat.save(None, conn("a"), Origin::Local).unwrap();
+        let mut rig = Rig::new(dir.path());
+        rig.edit(|cat, cx| cat.save(None, conn("a"), Origin::Local, cx).unwrap());
 
-        let change = cat
-            .import(vec![conn("b"), conn("c")], Origin::Local)
-            .unwrap()
-            .unwrap();
+        let change = rig.edit(|cat, cx| {
+            cat.import(vec![conn("b"), conn("c")], Origin::Local, cx)
+                .unwrap()
+                .unwrap()
+        });
         assert_eq!(change.what, "Import 2 hosts");
-        assert_eq!(cat.list().len(), 3);
-        assert_eq!(cat.hosts().len(), 3);
+        assert_eq!(rig.names(), ["a", "b", "c"]);
+        assert_eq!(rig.read(|c| c.hosts().len()), 3);
 
-        let undone = cat.undo().unwrap().unwrap();
+        let undone = rig.edit(|cat, cx| cat.undo(cx).unwrap().unwrap());
         assert_eq!(undone.what, "Import 2 hosts");
-        assert_eq!(cat.list().len(), 1);
-        assert_eq!(cat.list()[0].name, "a");
+        assert_eq!(rig.names(), ["a"]);
 
-        let redone = cat.redo().unwrap().unwrap();
+        let redone = rig.edit(|cat, cx| cat.redo(cx).unwrap().unwrap());
         assert_eq!(redone.what, "Import 2 hosts");
-        assert_eq!(cat.list().len(), 3);
+        assert_eq!(rig.names(), ["a", "b", "c"]);
     }
 
     #[test]
     fn set_clipboard_always_then_undo_turns_flag_off() {
         let dir = tempfile::tempdir().unwrap();
-        let mut cat = SavedConnections::load(Some(dir.path().to_path_buf()));
-        cat.save(None, conn("web"), Origin::Local).unwrap();
-        assert!(!cat.list()[0].clipboard_always);
+        let mut rig = Rig::new(dir.path());
+        rig.edit(|cat, cx| cat.save(None, conn("web"), Origin::Local, cx).unwrap());
+        assert!(!rig.read(|c| c.list()[0].clipboard_always));
 
-        let change = cat.set_clipboard_always("web").unwrap().unwrap();
+        let change = rig.edit(|cat, cx| cat.set_clipboard_always("web", cx).unwrap().unwrap());
         assert_eq!(change.what, "Allow clipboard for web");
-        assert!(cat.list()[0].clipboard_always);
+        assert!(rig.read(|c| c.list()[0].clipboard_always));
         assert!(connections::load(dir.path()).unwrap()[0].clipboard_always);
 
-        let undone = cat.undo().unwrap().unwrap();
+        let undone = rig.edit(|cat, cx| cat.undo(cx).unwrap().unwrap());
         assert_eq!(undone.what, "Allow clipboard for web");
-        assert!(!cat.list()[0].clipboard_always);
+        assert!(!rig.read(|c| c.list()[0].clipboard_always));
         assert!(!connections::load(dir.path()).unwrap()[0].clipboard_always);
     }
 
     #[test]
     fn move_delete_and_save_record_history_steps_with_right_labels() {
         let dir = tempfile::tempdir().unwrap();
-        let mut cat = SavedConnections::load(Some(dir.path().to_path_buf()));
+        let mut rig = Rig::new(dir.path());
 
-        let c1 = cat.save(None, conn("alpha"), Origin::Local).unwrap();
+        let c1 = rig.edit(|cat, cx| cat.save(None, conn("alpha"), Origin::Local, cx).unwrap());
         assert_eq!(c1.what, "Add alpha");
-        let c2 = cat.save(None, conn("beta"), Origin::Local).unwrap();
+        let c2 = rig.edit(|cat, cx| cat.save(None, conn("beta"), Origin::Local, cx).unwrap());
         assert_eq!(c2.what, "Add beta");
 
         let mut alpha_edit = conn("alpha");
         alpha_edit.host = "10.0.0.9".into();
-        let c3 = cat.save(Some(0), alpha_edit, Origin::Local).unwrap();
+        let c3 = rig.edit(|cat, cx| cat.save(Some(0), alpha_edit, Origin::Local, cx).unwrap());
         assert_eq!(c3.what, "Edit alpha");
 
-        let c4 = cat.move_to(1, &Spot::At(0)).unwrap().unwrap();
+        let c4 = rig.edit(|cat, cx| cat.move_to(1, &Spot::At(0), cx).unwrap().unwrap());
         assert_eq!(c4.what, "Move beta");
-        assert_eq!(cat.list()[0].name, "beta");
+        assert_eq!(rig.names()[0], "beta");
 
-        let (removed, c5) = cat.remove(0).unwrap().unwrap();
+        let (removed, c5) = rig.edit(|cat, cx| cat.remove(0, cx).unwrap().unwrap());
         assert_eq!(removed, "beta");
         assert_eq!(c5.what, "Remove beta");
-        assert_eq!(cat.list().len(), 1);
+        assert_eq!(rig.names().len(), 1);
 
-        assert_eq!(cat.undo().unwrap().unwrap().what, "Remove beta");
-        assert_eq!(cat.undo().unwrap().unwrap().what, "Move beta");
-        assert_eq!(cat.undo().unwrap().unwrap().what, "Edit alpha");
-        assert_eq!(cat.undo().unwrap().unwrap().what, "Add beta");
-        assert_eq!(cat.undo().unwrap().unwrap().what, "Add alpha");
-        assert!(cat.list().is_empty());
-        assert!(cat.undo().unwrap().is_none());
+        let mut undo = || rig.edit(|cat, cx| cat.undo(cx).unwrap().unwrap().what);
+        assert_eq!(undo(), "Remove beta");
+        assert_eq!(undo(), "Move beta");
+        assert_eq!(undo(), "Edit alpha");
+        assert_eq!(undo(), "Add beta");
+        assert_eq!(undo(), "Add alpha");
+        assert!(rig.names().is_empty());
+        assert!(rig.edit(|cat, cx| cat.undo(cx).unwrap().is_none()));
     }
 
     #[test]
     fn reload_after_external_write_picks_up_change_and_clears_history() {
         let dir = tempfile::tempdir().unwrap();
-        let mut cat = SavedConnections::load(Some(dir.path().to_path_buf()));
-        cat.save(None, conn("local"), Origin::Local).unwrap();
+        let mut rig = Rig::new(dir.path());
+        rig.edit(|cat, cx| cat.save(None, conn("local"), Origin::Local, cx).unwrap());
 
         connections::save(dir.path(), &[conn("synced-host")]).unwrap();
-        let change = cat.reload();
+        let change = rig.edit(|cat, cx| cat.reload(cx));
         assert!(change.hosts_changed);
-        assert_eq!(cat.list().len(), 1);
-        assert_eq!(cat.list()[0].name, "synced-host");
-        assert_eq!(cat.hosts()[0].alias, "synced-host");
+        assert_eq!(rig.names(), ["synced-host"]);
+        assert_eq!(rig.read(|c| c.hosts()[0].alias.clone()), "synced-host");
         assert!(
-            cat.undo().unwrap().is_none(),
+            rig.edit(|cat, cx| cat.undo(cx).unwrap().is_none()),
             "reload must clear undo history"
         );
     }
@@ -554,11 +661,11 @@ mod tests {
     #[test]
     fn password_command_approval_is_only_granted_for_local_origin() {
         let dir = tempfile::tempdir().unwrap();
-        let mut cat = SavedConnections::load(Some(dir.path().to_path_buf()));
+        let mut rig = Rig::new(dir.path());
 
         let mut synced = conn("from-sync");
         synced.password_command = Some("pass synced".into());
-        cat.save(None, synced, Origin::Synced).unwrap();
+        rig.edit(|cat, cx| cat.save(None, synced, Origin::Synced, cx).unwrap());
         assert!(
             !Approved::load(dir.path()).contains("pass synced"),
             "Origin::Synced must never approve commands"
@@ -566,11 +673,62 @@ mod tests {
 
         let mut local = conn("from-local");
         local.password_command = Some("pass local".into());
-        cat.save(None, local, Origin::Local).unwrap();
+        rig.edit(|cat, cx| cat.save(None, local, Origin::Local, cx).unwrap());
         assert!(
             Approved::load(dir.path()).contains("pass local"),
             "Origin::Local approves commands written locally"
         );
+    }
+
+    #[test]
+    fn each_change_sends_one_notification_and_a_no_op_sends_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rig = Rig::new(dir.path());
+
+        rig.edit(|cat, cx| cat.save(None, conn("a"), Origin::Local, cx).unwrap());
+        assert_eq!(rig.notifications(), 1, "save");
+        rig.edit(|cat, cx| cat.save(None, conn("b"), Origin::Local, cx).unwrap());
+        assert_eq!(rig.notifications(), 1, "second save");
+        let before_edit = rig.read(|c| c.list().to_vec());
+        let mut edited = conn("a");
+        edited.host = "10.9.9.9".into();
+        rig.edit(|cat, cx| cat.save(Some(0), edited, Origin::Local, cx).unwrap());
+        assert_eq!(
+            rig.heard.borrow().as_slice(),
+            [before_edit],
+            "carries the list before"
+        );
+        assert_eq!(rig.notifications(), 1, "edit");
+
+        rig.edit(|cat, cx| cat.move_to(1, &Spot::At(0), cx).unwrap().unwrap());
+        assert_eq!(rig.notifications(), 1, "move");
+        rig.edit(|cat, cx| cat.move_to(0, &Spot::At(0), cx).unwrap());
+        assert_eq!(rig.notifications(), 0, "a move to the same place");
+        rig.edit(|cat, cx| cat.import(vec![conn("c")], Origin::Local, cx).unwrap());
+        assert_eq!(rig.notifications(), 1, "import");
+        rig.edit(|cat, cx| cat.import(Vec::new(), Origin::Local, cx).unwrap());
+        assert_eq!(rig.notifications(), 0, "an import of nothing");
+        rig.edit(|cat, cx| cat.set_clipboard_always("c", cx).unwrap());
+        assert_eq!(rig.notifications(), 1, "clipboard flag");
+        rig.edit(|cat, cx| cat.set_clipboard_always("c", cx).unwrap());
+        assert_eq!(rig.notifications(), 0, "flag already set");
+        rig.edit(|cat, cx| cat.remove(2, cx).unwrap().unwrap());
+        assert_eq!(rig.notifications(), 1, "remove");
+        rig.edit(|cat, cx| cat.remove(9, cx).unwrap());
+        assert_eq!(rig.notifications(), 0, "remove out of range");
+
+        rig.edit(|cat, cx| cat.undo(cx).unwrap().unwrap());
+        assert_eq!(rig.notifications(), 1, "undo");
+        rig.edit(|cat, cx| cat.redo(cx).unwrap().unwrap());
+        assert_eq!(rig.notifications(), 1, "redo");
+        rig.edit(|cat, cx| cat.redo(cx).unwrap());
+        assert_eq!(rig.notifications(), 0, "nothing to redo");
+
+        rig.edit(|cat, cx| cat.reload(cx));
+        assert_eq!(rig.notifications(), 0, "reload of an unchanged file");
+        connections::save(dir.path(), &[conn("synced")]).unwrap();
+        rig.edit(|cat, cx| cat.reload(cx));
+        assert_eq!(rig.notifications(), 1, "reload after a sync");
     }
 
     #[test]
