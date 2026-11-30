@@ -13,7 +13,6 @@ use tern_sync::RemoteBundle;
 use super::*;
 use crate::agents::attention::{AgentAttention, AttentionCue};
 use crate::agents::coordinator::AgentCoordinator;
-use crate::agents::grants::GrantFingerprint;
 use crate::decision_center::DecisionCenter;
 use crate::keymap::{Keymap, ShortcutId};
 use crate::messages::Kind;
@@ -171,12 +170,7 @@ impl Mac {
                 cx,
             );
             let saved = SavedConnections::global(cx).read(cx).list().to_vec();
-            coordinator.update(cx, |c, cx| {
-                for conn in &saved {
-                    let fingerprint = GrantFingerprint::for_connection(conn, &saved);
-                    c.record_grant(&conn.name, fingerprint, cx);
-                }
-            });
+            coordinator.update(cx, |c, cx| c.grant_all(&saved, cx));
             coordinator
         })
     }

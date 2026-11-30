@@ -484,7 +484,7 @@ impl AgentCoordinator {
         valid
     }
 
-    pub(crate) fn record_grant(
+    pub(super) fn record_grant(
         &mut self,
         host: &str,
         fingerprint: GrantFingerprint,
@@ -591,6 +591,15 @@ impl AgentCoordinator {
 
         cx.set_global(GlobalAgentCoordinator(entity.clone()));
         entity
+    }
+
+    /// A Grant on each of `saved`, as an Agent would hold after approving them all.
+    #[cfg(test)]
+    pub(crate) fn grant_all(&mut self, saved: &[Connection], cx: &mut Context<Self>) {
+        for conn in saved {
+            let fingerprint = GrantFingerprint::for_connection(conn, saved);
+            self.record_grant(&conn.name, fingerprint, cx);
+        }
     }
 
     #[cfg(test)]

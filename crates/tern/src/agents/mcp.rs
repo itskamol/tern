@@ -202,20 +202,6 @@ fn elapsed_ms(started_at: Instant) -> u64 {
     u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-/// [`serve_stdio_in`] with no Agent settings to look at: a closed tern is never "MCP disabled".
-/// The end-to-end tests dial a socket and nothing else.
-///
-/// # Errors
-/// Returns an [`io::Error`] if reading from `reader` or writing to `writer` fails.
-#[cfg(test)]
-pub async fn serve_stdio<R, W>(reader: R, writer: W, socket_path: PathBuf) -> io::Result<()>
-where
-    R: AsyncBufRead + Unpin,
-    W: AsyncWrite + Unpin,
-{
-    serve_stdio_in(reader, writer, socket_path, None).await
-}
-
 /// Where tern listens, and where its Agent settings are when they can be told apart.
 #[derive(Clone)]
 struct Tern {

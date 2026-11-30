@@ -433,7 +433,7 @@ impl McpHarness {
             let (mut client_tx, server_rx) = tokio::io::duplex(256 * 1024);
             let (server_tx, client_rx) = tokio::io::duplex(256 * 1024);
             let mcp_task = tokio::spawn(async move {
-                let _ = mcp::serve_stdio(BufReader::new(server_rx), server_tx, sock).await;
+                let _ = mcp::serve_stdio_in(BufReader::new(server_rx), server_tx, sock, None).await;
             });
             let writer = tokio::spawn(async move {
                 while let Some(msg) = in_rx.recv().await {
