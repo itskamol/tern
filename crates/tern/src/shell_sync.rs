@@ -187,7 +187,7 @@ impl Shell {
         auto: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(dir) = crate::settings::dir() else {
+        let Some(dir) = self.config_dir.clone() else {
             return;
         };
         if auto {
@@ -339,10 +339,11 @@ impl Shell {
             }
         })
         .detach();
+        let dir = self.config_dir.clone();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(POLL).await;
-                let Some(dir) = crate::settings::dir() else {
+                let Some(dir) = dir.clone() else {
                     break;
                 };
                 let snap = cx
@@ -400,8 +401,8 @@ impl Shell {
 
     /// After a pull: settings, shortcuts, saved connections, and snippets are re-read and
     /// applied, and open Files tabs + `AgentCoordinator` get the refreshed host list.
-    fn reload_synced(&mut self, cx: &mut Context<Self>) {
-        let Some(dir) = crate::settings::dir() else {
+    pub(super) fn reload_synced(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.config_dir.clone() else {
             return;
         };
         let old = std::mem::replace(&mut self.settings, crate::settings::Settings::load(&dir));

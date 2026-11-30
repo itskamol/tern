@@ -1,0 +1,190 @@
+//! The main window built on a configuration folder the test passes in, and shown to use that
+//! folder and no other.
+#![allow(clippy::unwrap_used, clippy::disallowed_methods)]
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::Command;
+
+use super::hostlist::Recent;
+use super::testing::TestShell;
+use crate::connections::{self, Connection};
+use crate::keymap::ShortcutId;
+use crate::settings::Settings;
+use crate::snippets::{self, Snippet};
+use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
+
+/// Set for the child run of [`the_window_leaves_every_other_folder_alone`]: the folder to open.
+const GIVEN: &str = "TERN_TEST_GIVEN_DIR";
+
+fn host(name: &str) -> Connection {
+    Connection {
+        name: name.into(),
+        host: "10.0.0.1".into(),
+        port: 22,
+        user: "deploy".into(),
+        ..Connection::default()
+    }
+}
+
+/// A folder holding one of everything the window reads at start-up, all named `tag`.
+fn seed(dir: &Path, tag: &str, sidebar_width: f32) {
+    let alias = format!("{tag}-host");
+    connections::save(dir, &[host(&alias)]).unwrap();
+    Settings {
+        sidebar_width,
+        ..Settings::default()
+    }
+    .save(dir)
+    .unwrap();
+    snippets::save(
+        dir,
+        &[Snippet {
+            name: format!("{tag}-snippet"),
+            command: "uptime".into(),
+        }],
+    )
+    .unwrap();
+    SavedTabs {
+        tabs: vec![SavedTab {
+            kind: SavedKind::Ssh {
+                alias: alias.clone(),
+            },
+            title: None,
+        }],
+        active: 0,
+    }
+    .save(dir)
+    .unwrap();
+    let mut recent = Recent::default();
+    recent.touch(&alias, 1);
+    recent.save(dir).unwrap();
+}
+
+/// What a person sees on opening: the sidebar's hosts, the tab strip, the sidebar's width,
+/// the snippets and the recent connections.
+#[derive(Debug, PartialEq)]
+struct Shown {
+    hosts: Vec<String>,
+    tabs: Vec<String>,
+    sidebar_width: f32,
+    snippets: Vec<String>,
+    recent: Vec<String>,
+}
+
+fn shown(shell: &TestShell) -> Shown {
+    shell.read(|s| Shown {
+        hosts: s.hosts().iter().map(|h| h.alias.clone()).collect(),
+        tabs: s.tabs.iter().map(|t| t.alias.clone()).collect(),
+        sidebar_width: s.settings.sidebar_width,
+        snippets: s.snippets.items.iter().map(|i| i.name.clone()).collect(),
+        recent: s.recent_aliases(),
+    })
+}
+
+fn names(of: &[&str]) -> Vec<String> {
+    of.iter().map(|s| (*s).to_owned()).collect()
+}
+
+#[test]
+fn the_window_shows_what_the_folder_it_was_given_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    seed(dir.path(), "given", 300.0);
+    let shell = TestShell::open(dir.path());
+    assert_eq!(
+        shown(&shell),
+        Shown {
+            hosts: names(&["given-host"]),
+            tabs: names(&["given-host"]),
+            sidebar_width: 300.0,
+            snippets: names(&["given-snippet"]),
+            recent: names(&["given-host"]),
+        }
+    );
+}
+
+/// Every file directly under `dir`, with its bytes.
+fn contents(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.is_file())
+        .map(|p| {
+            (
+                p.file_name().unwrap().to_string_lossy().into_owned(),
+                std::fs::read(&p).unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// The child half of the decoy run: opens the window on `$TERN_TEST_GIVEN_DIR` while
+/// `$TERN_CONFIG_DIR` names the decoy, uses it, and checks the given folder took every write.
+/// It does nothing in a plain run.
+#[test]
+fn child_of_the_decoy_run() {
+    let Some(given) = std::env::var_os(GIVEN) else {
+        return;
+    };
+    let given = Path::new(&given);
+    let mut shell = TestShell::open(given);
+    assert_eq!(shown(&shell).hosts, names(&["given-host"]), "hosts");
+    assert_eq!(shown(&shell).tabs, names(&["given-host"]), "tabs");
+    assert_eq!(shown(&shell).sidebar_width, 300.0, "sidebar width");
+    assert_eq!(
+        shown(&shell).snippets,
+        names(&["given-snippet"]),
+        "snippets"
+    );
+    assert_eq!(shown(&shell).recent, names(&["given-host"]), "recent");
+
+    shell.update(|s, _, cx| s.update_settings(|set| set.sidebar_collapsed = true, cx));
+    shell.update(|s, _, _| s.record_recent("later-host"));
+    shell.update(|s, _, cx| {
+        s.delete_snippet(0, cx);
+        s.delete_snippet(0, cx);
+    });
+    shell.update(|s, _, cx| s.set_shortcut(ShortcutId::Snippets, "cmd-shift-9", cx));
+    shell.update(|s, window, cx| s.close_tab_at(0, window, cx));
+    Settings {
+        sidebar_width: 260.0,
+        ..Settings::default()
+    }
+    .save(given)
+    .unwrap();
+    shell.update(|s, _, cx| s.reload_synced(cx));
+    assert_eq!(shown(&shell).sidebar_width, 260.0, "settings after a sync");
+
+    let files = contents(given);
+    let text = |name: &str| String::from_utf8(files[name].clone()).unwrap();
+    assert!(text("recent.json").contains("later-host"), "recent saved");
+    assert!(text("recent.json").contains("given-host"), "recent kept");
+    assert!(!text("snippets.json").contains("given-snippet"), "snippet");
+    assert!(text("keymap.json").contains("cmd-shift-9"), "shortcut");
+    assert!(!text("tabs.json").contains("given-host"), "tabs saved");
+}
+
+#[test]
+fn the_window_leaves_every_other_folder_alone() {
+    let given = tempfile::tempdir().unwrap();
+    let decoy = tempfile::tempdir().unwrap();
+    seed(given.path(), "given", 300.0);
+    seed(decoy.path(), "decoy", 380.0);
+    let before = contents(decoy.path());
+
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "shell::window_tests::child_of_the_decoy_run"])
+        .args(["--nocapture", "--test-threads=1"])
+        .env("TERN_CONFIG_DIR", decoy.path())
+        .env(GIVEN, given.path())
+        .output()
+        .unwrap();
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "child failed:\n{log}");
+    assert!(log.contains("1 passed"), "child did not run:\n{log}");
+    assert_eq!(contents(decoy.path()), before, "the decoy folder changed");
+}

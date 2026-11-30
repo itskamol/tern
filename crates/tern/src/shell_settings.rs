@@ -112,8 +112,8 @@ impl Shell {
     }
 
     pub(super) fn save_settings(&self) {
-        if let Some(dir) = settings::dir()
-            && let Err(e) = self.settings.save(&dir)
+        if let Some(dir) = &self.config_dir
+            && let Err(e) = self.settings.save(dir)
         {
             tracing::warn!(error = %e, "settings_save_failed");
         }
@@ -541,10 +541,10 @@ impl Shell {
     }
 
     /// Saves `keymap.json` and re-installs every binding.
-    fn set_shortcut(&mut self, id: ShortcutId, combo: &str, cx: &mut Context<Self>) {
+    pub(super) fn set_shortcut(&mut self, id: ShortcutId, combo: &str, cx: &mut Context<Self>) {
         cx.global_mut::<Keymap>().set(id, combo);
-        if let Some(dir) = crate::settings::dir()
-            && let Err(e) = cx.global::<Keymap>().save(&dir)
+        if let Some(dir) = &self.config_dir
+            && let Err(e) = cx.global::<Keymap>().save(dir)
         {
             self.record_notice = Some(format!("Could not save keymap.json: {e}"));
         }

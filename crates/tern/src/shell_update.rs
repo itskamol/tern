@@ -11,7 +11,6 @@ use serde::Deserialize;
 
 use super::{Alert, Shell};
 use crate::messages::{Kind, Work};
-use crate::settings;
 use crate::update_outcome::{Found, Outcome, Trouble, reason, version_row};
 
 /// Only a page on GitHub is ever opened, whatever the response says.
@@ -266,8 +265,10 @@ impl Shell {
         if (cfg!(debug_assertions) && !feed.is_custom()) || !self.settings.check_for_updates {
             return;
         }
-        let Some(dir) = settings::dir() else { return };
-        if !feed.is_custom() && !due(last_check(&dir), now_secs()) {
+        let Some(dir) = self.config_dir.as_deref() else {
+            return;
+        };
+        if !feed.is_custom() && !due(last_check(dir), now_secs()) {
             return;
         }
         self.start_check(feed, false, cx);
@@ -312,7 +313,7 @@ impl Shell {
             self.progress_activity(Work::UpdateCheck, text, cx);
         }
         cx.notify();
-        let dir = settings::dir();
+        let dir = self.config_dir.clone();
         let now = now_secs();
         let asked = feed.clone();
         let work = cx.background_spawn(async move {

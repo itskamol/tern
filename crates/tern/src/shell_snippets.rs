@@ -35,10 +35,6 @@ pub(super) struct SnippetsUi {
 }
 
 impl SnippetsUi {
-    pub fn load() -> Self {
-        Self::load_in(crate::settings::dir().as_deref())
-    }
-
     pub fn load_in(dir: Option<&std::path::Path>) -> Self {
         let (items, store_error) = match dir.map(snippets::load) {
             Some(Ok(list)) => (list, None),
@@ -561,8 +557,8 @@ impl Shell {
             Some(slot) => *slot = snippet,
             None => next.push(snippet),
         }
-        if let Some(dir) = crate::settings::dir()
-            && let Err(e) = snippets::save(&dir, &next)
+        if let Some(dir) = &self.config_dir
+            && let Err(e) = snippets::save(dir, &next)
         {
             if let Some(form) = self.snippets.form.as_mut() {
                 form.error = Some(e.to_string());
@@ -574,7 +570,7 @@ impl Shell {
     }
 
     /// First click asks, second removes.
-    fn delete_snippet(&mut self, ix: usize, cx: &mut Context<Self>) {
+    pub(super) fn delete_snippet(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.snippets.confirm_delete != Some(ix) {
             self.snippets.confirm_delete = Some(ix);
             return cx.notify();
@@ -584,8 +580,8 @@ impl Shell {
         if ix < next.len() {
             next.remove(ix);
         }
-        let saved = match crate::settings::dir() {
-            Some(dir) => snippets::save(&dir, &next).map_err(|e| e.to_string()),
+        let saved = match &self.config_dir {
+            Some(dir) => snippets::save(dir, &next).map_err(|e| e.to_string()),
             None => Ok(()),
         };
         match saved {
