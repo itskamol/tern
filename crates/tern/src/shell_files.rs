@@ -53,7 +53,7 @@ impl Shell {
                 Some((alias, access))
             });
         let (hosts, transfers, theme) = (
-            self.saved.hosts().to_vec(),
+            Self::saved(cx).hosts().to_vec(),
             self.transfers.clone(),
             self.theme,
         );
@@ -73,7 +73,7 @@ impl Shell {
     /// What a host panel needs to open a connection to `alias`: how to dial it and log in, and
     /// the connection of an open session to the same host when there is one.
     pub(crate) fn host_access(&self, alias: &str, cx: &App) -> Option<HostAccess> {
-        let spec = match self.saved.hosts().iter().find(|h| h.alias == alias) {
+        let spec = match Self::saved(cx).hosts().iter().find(|h| h.alias == alias) {
             Some(host) => ConnectSpec::from_host_entry(host),
             None => ConnectSpec::parse(alias),
         }
@@ -87,7 +87,7 @@ impl Shell {
                 .map(|s| (s.read(cx).label(), s.read(cx).ssh_handle())),
         );
         Some(HostAccess {
-            auth: self.auth_for(alias),
+            auth: self.auth_for(alias, cx),
             spec,
             session,
             label,

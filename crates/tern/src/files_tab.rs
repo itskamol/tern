@@ -426,7 +426,7 @@ impl FilesView {
             Some(side)
         };
         if self.menu.is_some()
-            && let Ok(hosts) = self.shell.read_with(cx, |s, _| s.hosts().to_vec())
+            && let Ok(hosts) = self.shell.read_with(cx, |s, cx| s.hosts(cx).to_vec())
         {
             self.hosts = hosts;
         }

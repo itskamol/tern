@@ -9,10 +9,14 @@
 //! 3. Write `hosts.json` atomically.
 //! 4. Record an Undo step with its human-readable Activity label.
 //! 5. Rebuild derived [`HostEntry`]s.
+//!
+//! App-owned: one entity in an app global, beside the Agent coordinator, so the catalog exists
+//! with no window. The window reaches it through `Shell`'s forwarding accessors.
 
 use std::io;
 use std::path::PathBuf;
 
+use gpui::{App, AppContext as _, Entity, Global};
 use tern_ssh::HostEntry;
 
 use crate::connections::{self, Connection, Spot, StoreError};
@@ -123,7 +127,22 @@ pub struct SavedConnections {
     history: HostHistory,
 }
 
+struct GlobalSavedConnections(Entity<SavedConnections>);
+impl Global for GlobalSavedConnections {}
+
 impl SavedConnections {
+    /// Installs the single app-global catalog, loaded from `dir`.
+    pub fn install(dir: Option<PathBuf>, cx: &mut App) -> Entity<Self> {
+        let entity = cx.new(|_| Self::load(dir));
+        cx.set_global(GlobalSavedConnections(entity.clone()));
+        entity
+    }
+
+    #[must_use]
+    pub fn global(cx: &App) -> Entity<Self> {
+        cx.global::<GlobalSavedConnections>().0.clone()
+    }
+
     /// Loads `hosts.json` from `dir`. Never fails: a parse/read error is held in `store_error`
     /// so every subsequent write refuses to overwrite the broken file.
     #[must_use]
@@ -552,6 +571,26 @@ mod tests {
             Approved::load(dir.path()).contains("pass local"),
             "Origin::Local approves commands written locally"
         );
+    }
+
+    #[test]
+    fn catalog_installed_with_no_window_lists_the_seeded_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        connections::save(dir.path(), &[conn("alpha"), conn("beta")]).unwrap();
+
+        let mut app = gpui::TestApp::new();
+        app.update(|cx| {
+            SavedConnections::install(Some(dir.path().to_path_buf()), cx);
+        });
+
+        let (names, aliases) = app.read(|cx| {
+            let catalog = SavedConnections::global(cx).read(cx);
+            let names: Vec<_> = catalog.list().iter().map(|c| c.name.clone()).collect();
+            let aliases: Vec<_> = catalog.hosts().iter().map(|h| h.alias.clone()).collect();
+            (names, aliases)
+        });
+        assert_eq!(names, ["alpha", "beta"]);
+        assert_eq!(aliases, ["alpha", "beta"]);
     }
 
     #[test]

@@ -165,7 +165,6 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
     let recent = settings::dir()
         .map(|d| hostlist::Recent::load(&d))
         .unwrap_or_default();
-    let saved = SavedConnections::load(settings::dir());
     let window = cx.open_window(options, |_, cx| {
         cx.new(|cx| {
             let theme = Theme::zeron_dark();
@@ -178,7 +177,6 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
                 drop_hint: None,
                 settings,
                 theme,
-                saved,
                 form: None,
                 confirm_delete: None,
                 renaming: None,
@@ -295,8 +293,6 @@ pub struct Shell {
     focus: FocusHandle,
     settings: Settings,
     theme: Theme,
-    /// Saved connections catalog (`hosts.json`), derived host entries, `store_error`, and Undo.
-    saved: SavedConnections,
     form: Option<connections_ui::ConnectionForm>,
     confirm_delete: Option<usize>,
     tabs: TabSet<Pane>,
@@ -551,8 +547,18 @@ impl Shell {
         self.apply_focus(window, cx);
     }
 
-    pub fn hosts(&self) -> &[HostEntry] {
-        self.saved.hosts()
+    pub fn hosts<'a>(&self, cx: &'a App) -> &'a [HostEntry] {
+        Self::saved(cx).hosts()
+    }
+
+    /// The app-owned Saved connections catalog (`hosts.json`), read through the window.
+    fn saved(cx: &App) -> &SavedConnections {
+        SavedConnections::global(cx).read(cx)
+    }
+
+    /// Changes the app-owned catalog through the window; its one write path is unchanged.
+    fn update_saved<R>(cx: &mut App, f: impl FnOnce(&mut SavedConnections) -> R) -> R {
+        SavedConnections::global(cx).update(cx, |saved, _| f(saved))
     }
 
     pub fn picker_query(&self) -> String {

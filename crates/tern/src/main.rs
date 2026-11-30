@@ -256,6 +256,7 @@ fn main() {
                 cx.quit();
                 return;
             }
+            saved_connections::SavedConnections::install(settings::dir(), cx);
             let decisions = decision_center::DecisionCenter::install(cx);
             let coordinator =
                 agents::coordinator::AgentCoordinator::install(settings::dir(), decisions, cx);

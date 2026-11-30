@@ -91,7 +91,7 @@ impl Shell {
         }));
         items.push(Item::Separator);
         items.push(action(icons::PEN, "Edit…", move |s, w, cx| {
-            let draft = s.connection(editable);
+            let draft = s.connection(editable, cx);
             s.open_form(Some(editable), draft, w, cx);
         }));
         let theme_alias = alias.clone();
@@ -142,7 +142,7 @@ impl Shell {
         items.push(action(
             icons::PLUS,
             "New tab to this host",
-            move |s, w, cx| match s.hosts().iter().find(|h| h.alias == again).cloned() {
+            move |s, w, cx| match s.hosts(cx).iter().find(|h| h.alias == again).cloned() {
                 Some(host) => s.open_new_tab(&host, w, cx),
                 None => s.connect_target(&again, w, cx),
             },

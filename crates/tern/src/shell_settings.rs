@@ -555,7 +555,7 @@ impl Shell {
     fn connections_page(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = self.theme;
         let mut list = w::card(&t);
-        if self.saved.list().is_empty() {
+        if Self::saved(cx).list().is_empty() {
             list = list.child(w::row(
                 &t,
                 true,
@@ -564,7 +564,7 @@ impl Shell {
                 div(),
             ));
         }
-        for (ix, c) in self.saved.list().iter().enumerate() {
+        for (ix, c) in Self::saved(cx).list().iter().enumerate() {
             let address = if c.port == 22 {
                 format!("{}@{}", c.user, c.host)
             } else {
@@ -577,7 +577,7 @@ impl Shell {
                 .child(
                     w::button(&t, ("settings-edit", ix), "Edit").on_click(cx.listener(
                         move |s, _, window, cx| {
-                            let draft = s.connection(ix);
+                            let draft = s.connection(ix, cx);
                             s.open_form(Some(ix), draft, window, cx);
                         },
                     )),
@@ -626,10 +626,10 @@ impl Shell {
                 format!(
                     "{} saved in tern. Import copies hosts out of ~/.ssh/config once; \
                      it is never read or written afterwards.",
-                    self.saved.list().len()
+                    Self::saved(cx).list().len()
                 ),
             ))
-            .when_some(self.saved.store_error().map(str::to_owned), |el, e| {
+            .when_some(Self::saved(cx).store_error().map(str::to_owned), |el, e| {
                 el.child(w::page_subtitle(&t, e).text_color(t.danger))
             })
             .child(w::section(&t, "Saved in tern", list))
