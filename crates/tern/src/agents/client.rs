@@ -1,7 +1,12 @@
-//! Shared local Unix socket client for `agent.sock` used by `tern mcp` and `tern exec`.
+//! The Agent client: how `tern mcp` and `tern exec` reach tern's local `agent.sock` and what a
+//! failed connection means.
 //!
-//! Handles connection setup, cancellation during connect/write/read, bounded newline-delimited
-//! JSON framing, and `BrokerRequest::Cancel` notification under a short write timeout.
+//! [`send`] takes one request and says whether it is read-only. It gives back an [`AgentStream`]
+//! of frames that ends in a result, or a [`Failure`] that already carries the meaning: a break
+//! after a command was sent is [`Failure::OutcomeUnknown`], the same break on a read-only request
+//! is [`Failure::TernNotRunning`]. The fronts only turn a [`Failure`] into their own words.
+//! Underneath: bounded newline-delimited JSON framing, cancellation during connect, write and
+//! read, and a `BrokerRequest::Cancel` notification under a short write timeout.
 
 use std::io;
 use std::path::Path;
@@ -14,6 +19,7 @@ use super::protocol::{
     BoundedLineReader, BrokerMessage, BrokerRequest, BrokerResult, FrameError, MAX_FRAME_BYTES,
     write_json_line,
 };
+use super::store;
 
 const CANCEL_WRITE_TIMEOUT: Duration = Duration::from_millis(500);
 
@@ -26,9 +32,63 @@ pub enum ClientFrame {
     Result(BrokerResult),
 }
 
-/// Transport or framing failure while talking to the local `agent.sock` broker.
+/// Whether a request can change anything on a host. It decides what a broken connection means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    /// Running it twice is harmless (`list_hosts`): a lost connection means tern is not running.
+    ReadOnly,
+    /// It may have run (`run_command`, `tern exec`): a lost connection means the outcome is unknown.
+    MayChange,
+}
+
+/// One request to send to tern.
+#[derive(Debug, Clone, Copy)]
+pub struct Call<'a> {
+    /// The Agent socket.
+    pub socket: &'a Path,
+    /// Where `agents.json` is, to tell "MCP disabled" from "tern closed" when nothing listens.
+    /// `None` skips that look: any absent socket is then a closed tern that is worth waiting for.
+    pub settings_dir: Option<&'a Path>,
+    pub request: &'a BrokerRequest,
+    pub effect: Effect,
+}
+
+/// Where a connection broke after the request was sent, with the cause.
+#[derive(Debug)]
+pub enum Break {
+    /// The request could not be written.
+    Send(io::Error),
+    /// The reply could not be read.
+    Receive(FrameError),
+    /// The broker hung up before a result.
+    Closed,
+}
+
+/// What a failed exchange means.
+#[derive(Debug)]
+pub enum Failure {
+    /// Nothing listens and `agents.json` says local MCP access is off. Holds the connect error.
+    McpDisabled(String),
+    /// Tern cannot be reached, or the connection broke on a read-only request.
+    TernNotRunning {
+        detail: String,
+        /// Nothing listens and the settings (if looked at) allow it: opening tern would make this
+        /// request work.
+        waitable: bool,
+    },
+    PermissionDenied(io::Error),
+    Cancelled,
+    /// The connection broke after a command that may change something was sent.
+    OutcomeUnknown(Break),
+    /// The broker answered with something that is not a valid frame.
+    BrokenResponse(String),
+    #[cfg(not(unix))]
+    UnsupportedPlatform,
+}
+
+/// Transport or framing failure, before it is given a meaning.
 #[derive(Debug, thiserror::Error)]
-pub enum ClientError {
+enum ClientError {
     #[error("cancelled by caller")]
     Cancelled,
     #[error("permission denied connecting to tern agent.sock ({0})")]
@@ -48,6 +108,132 @@ pub enum ClientError {
     UnsupportedPlatform,
 }
 
+/// Gives a transport failure its meaning for a request with this `effect`.
+fn classify(err: ClientError, effect: Effect) -> Failure {
+    let read_only = effect == Effect::ReadOnly;
+    let not_running = |detail: String| Failure::TernNotRunning {
+        detail,
+        waitable: false,
+    };
+    match err {
+        ClientError::Cancelled => Failure::Cancelled,
+        ClientError::PermissionDenied(e) => {
+            tracing::debug!(error = %e, "mcp_broker_permission_denied");
+            Failure::PermissionDenied(e)
+        }
+        ClientError::Unavailable(e) => {
+            tracing::debug!(error = %e, "mcp_broker_unavailable");
+            Failure::TernNotRunning {
+                detail: e.to_string(),
+                waitable: matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                ),
+            }
+        }
+        ClientError::WriteFailed(e) => {
+            tracing::warn!(error = %e, read_only, "mcp_broker_write_failed");
+            if read_only {
+                not_running(e.to_string())
+            } else {
+                Failure::OutcomeUnknown(Break::Send(e))
+            }
+        }
+        ClientError::MalformedResponse(e) => {
+            tracing::warn!(error = %e, "mcp_broker_bad_frame");
+            Failure::BrokenResponse(e)
+        }
+        ClientError::ClosedUnexpectedly => {
+            tracing::warn!(read_only, "mcp_broker_closed_unexpectedly");
+            if read_only {
+                not_running("connection closed before response".to_owned())
+            } else {
+                Failure::OutcomeUnknown(Break::Closed)
+            }
+        }
+        ClientError::ReadFailed(e) => {
+            tracing::warn!(error = %e, read_only, "mcp_broker_read_failed");
+            if read_only {
+                not_running(e.to_string())
+            } else {
+                Failure::OutcomeUnknown(Break::Receive(e))
+            }
+        }
+        #[cfg(not(unix))]
+        ClientError::UnsupportedPlatform => Failure::UnsupportedPlatform,
+    }
+}
+
+/// Connects to the Agent socket and sends `call.request`.
+///
+/// # Errors
+/// Returns the [`Failure`] that connecting or writing meant. When nothing listens and
+/// `call.settings_dir` is given, `agents.json` is read: [`Failure::McpDisabled`] if local MCP access
+/// is off, and a not-waitable [`Failure::TernNotRunning`] if the file cannot be read.
+pub async fn send(
+    call: &Call<'_>,
+    cancel_rx: watch::Receiver<bool>,
+) -> Result<AgentStream, Failure> {
+    let session = match ClientSession::connect(call.socket, call.request, cancel_rx.clone()).await {
+        Ok(session) => session,
+        Err(err) => return Err(after_connect_failure(call, err, &cancel_rx).await),
+    };
+    Ok(AgentStream {
+        session,
+        effect: call.effect,
+    })
+}
+
+async fn after_connect_failure(
+    call: &Call<'_>,
+    err: ClientError,
+    cancel_rx: &watch::Receiver<bool>,
+) -> Failure {
+    let failure = classify(err, call.effect);
+    let (
+        Failure::TernNotRunning {
+            detail,
+            waitable: true,
+        },
+        Some(dir),
+    ) = (&failure, call.settings_dir)
+    else {
+        return failure;
+    };
+    let dir = dir.to_path_buf();
+    let config = tokio::task::spawn_blocking(move || store::load(&dir)).await;
+    if *cancel_rx.borrow() {
+        return Failure::Cancelled;
+    }
+    match config {
+        Ok(Ok(config)) if !config.enabled => Failure::McpDisabled(detail.clone()),
+        Ok(Ok(_)) => failure,
+        _ => Failure::TernNotRunning {
+            detail: detail.clone(),
+            waitable: false,
+        },
+    }
+}
+
+/// The frames of one exchange, ending in [`ClientFrame::Result`].
+pub struct AgentStream {
+    session: ClientSession,
+    effect: Effect,
+}
+
+impl AgentStream {
+    /// Reads the next frame, sending `BrokerRequest::Cancel` if the caller cancels.
+    ///
+    /// # Errors
+    /// Returns the [`Failure`] that a cancel, a break or a bad frame meant.
+    pub async fn next_frame(&mut self) -> Result<ClientFrame, Failure> {
+        self.session
+            .next_frame()
+            .await
+            .map_err(|err| classify(err, self.effect))
+    }
+}
+
 #[cfg(unix)]
 async fn wait_cancelled(rx: &mut watch::Receiver<bool>) {
     let _ = rx.wait_for(|&c| c).await;
@@ -55,7 +241,7 @@ async fn wait_cancelled(rx: &mut watch::Receiver<bool>) {
 
 /// Active single-request session over `agent.sock`.
 #[cfg(unix)]
-pub struct ClientSession {
+struct ClientSession {
     reader: BoundedLineReader<tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>>,
     writer: tokio::net::unix::OwnedWriteHalf,
     cancel_rx: watch::Receiver<bool>,
@@ -67,7 +253,7 @@ impl ClientSession {
     ///
     /// # Errors
     /// Returns [`ClientError`] on cancellation, connection failure, or write failure.
-    pub async fn connect(
+    async fn connect(
         socket_path: &Path,
         request: &BrokerRequest,
         mut cancel_rx: watch::Receiver<bool>,
@@ -105,7 +291,7 @@ impl ClientSession {
     ///
     /// # Errors
     /// Returns [`ClientError`] on cancellation, EOF, read error, or a malformed response.
-    pub async fn next_frame(&mut self) -> Result<ClientFrame, ClientError> {
+    async fn next_frame(&mut self) -> Result<ClientFrame, ClientError> {
         loop {
             let next = tokio::select! {
                 biased;
@@ -156,7 +342,7 @@ impl ClientSession {
 
 /// Non-Unix stub session.
 #[cfg(not(unix))]
-pub struct ClientSession;
+struct ClientSession;
 
 #[cfg(not(unix))]
 impl ClientSession {
@@ -164,7 +350,7 @@ impl ClientSession {
     ///
     /// # Errors
     /// Always returns [`ClientError::UnsupportedPlatform`].
-    pub async fn connect(
+    async fn connect(
         _socket_path: &Path,
         _request: &BrokerRequest,
         _cancel_rx: watch::Receiver<bool>,
@@ -176,291 +362,11 @@ impl ClientSession {
     ///
     /// # Errors
     /// Always returns [`ClientError::UnsupportedPlatform`].
-    pub async fn next_frame(&mut self) -> Result<ClientFrame, ClientError> {
+    async fn next_frame(&mut self) -> Result<ClientFrame, ClientError> {
         Err(ClientError::UnsupportedPlatform)
     }
 }
 
-#[cfg(all(test, unix))]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-
-    use serde_json::json;
-    use tokio::io::{AsyncBufReadExt as _, BufReader};
-    use tokio::net::UnixListener;
-
-    use super::*;
-
-    #[tokio::test]
-    async fn session_forwards_progress_and_chunks_and_returns_result() {
-        let dir = tempfile::tempdir().unwrap();
-        let sock = dir.path().join("agent.sock");
-        let listener = UnixListener::bind(&sock).unwrap();
-
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let (read_half, mut write_half) = stream.into_split();
-            let mut lines = BufReader::new(read_half).lines();
-            let req_line = lines.next_line().await.unwrap().unwrap();
-            let req: BrokerRequest = serde_json::from_str(&req_line).unwrap();
-            assert!(matches!(req, BrokerRequest::ListHosts { .. }));
-
-            write_json_line(
-                &mut write_half,
-                &BrokerMessage::Progress {
-                    message: "waiting".into(),
-                },
-            )
-            .await
-            .unwrap();
-            write_json_line(
-                &mut write_half,
-                &BrokerMessage::StdoutChunk {
-                    data_b64: base64::engine::general_purpose::STANDARD.encode(b"hi"),
-                },
-            )
-            .await
-            .unwrap();
-            write_json_line(
-                &mut write_half,
-                &BrokerMessage::Result(BrokerResult::Ok {
-                    data: json!({"ok": true}),
-                }),
-            )
-            .await
-            .unwrap();
-        });
-
-        let (_tx, rx) = watch::channel(false);
-        let mut session = ClientSession::connect(
-            &sock,
-            &BrokerRequest::ListHosts {
-                caller: Some("test".into()),
-                query: None,
-            },
-            rx,
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(
-            session.next_frame().await.unwrap(),
-            ClientFrame::Progress("waiting".into())
-        );
-        assert_eq!(
-            session.next_frame().await.unwrap(),
-            ClientFrame::Stdout(b"hi".to_vec())
-        );
-        assert_eq!(
-            session.next_frame().await.unwrap(),
-            ClientFrame::Result(BrokerResult::Ok {
-                data: json!({"ok": true})
-            })
-        );
-        server.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn session_sends_cancel_frame_when_cancelled_mid_flight() {
-        let dir = tempfile::tempdir().unwrap();
-        let sock = dir.path().join("agent.sock");
-        let listener = UnixListener::bind(&sock).unwrap();
-
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let (read_half, _write_half) = stream.into_split();
-            let mut lines = BufReader::new(read_half).lines();
-            let _req = lines.next_line().await.unwrap().unwrap();
-            let cancel_line = lines.next_line().await.unwrap().unwrap();
-            let cancel: BrokerRequest = serde_json::from_str(&cancel_line).unwrap();
-            assert_eq!(cancel, BrokerRequest::Cancel);
-        });
-
-        let (tx, rx) = watch::channel(false);
-        let cancel_task = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            tx.send_replace(true);
-        });
-
-        let mut session = ClientSession::connect(
-            &sock,
-            &BrokerRequest::ListHosts {
-                caller: None,
-                query: None,
-            },
-            rx,
-        )
-        .await
-        .unwrap();
-        let err = session.next_frame().await.unwrap_err();
-
-        cancel_task.await.unwrap();
-        server.await.unwrap();
-        assert!(matches!(err, ClientError::Cancelled));
-    }
-
-    #[tokio::test]
-    async fn session_reports_unavailable_when_socket_missing() {
-        let dir = tempfile::tempdir().unwrap();
-        let sock = dir.path().join("missing.sock");
-        let (_tx, rx) = watch::channel(false);
-        let err = ClientSession::connect(
-            &sock,
-            &BrokerRequest::ListHosts {
-                caller: None,
-                query: None,
-            },
-            rx,
-        )
-        .await
-        .err()
-        .unwrap();
-        assert!(matches!(err, ClientError::Unavailable(_)));
-    }
-
-    #[tokio::test]
-    async fn session_rejects_undecodable_stdout_chunk_as_malformed_response() {
-        let dir = tempfile::tempdir().unwrap();
-        let sock = dir.path().join("agent.sock");
-        let listener = UnixListener::bind(&sock).unwrap();
-
-        let server = tokio::spawn(async move {
-            let (stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
-                .await
-                .unwrap()
-                .unwrap();
-            let (read_half, mut write_half) = stream.into_split();
-            let mut lines = BufReader::new(read_half).lines();
-            let _req = lines.next_line().await.unwrap().unwrap();
-
-            write_json_line(
-                &mut write_half,
-                &BrokerMessage::StdoutChunk {
-                    data_b64: base64::engine::general_purpose::STANDARD.encode(b"part1"),
-                },
-            )
-            .await
-            .unwrap();
-            write_json_line(
-                &mut write_half,
-                &BrokerMessage::StdoutChunk {
-                    data_b64: "!!!not-base64!!!".into(),
-                },
-            )
-            .await
-            .unwrap();
-            write_json_line(
-                &mut write_half,
-                &BrokerMessage::StdoutChunk {
-                    data_b64: base64::engine::general_purpose::STANDARD.encode(b"part2"),
-                },
-            )
-            .await
-            .unwrap();
-            write_json_line(
-                &mut write_half,
-                &BrokerMessage::Result(BrokerResult::Ok {
-                    data: json!({"ok": true}),
-                }),
-            )
-            .await
-            .unwrap();
-        });
-
-        let (_tx, rx) = watch::channel(false);
-        let mut session = ClientSession::connect(
-            &sock,
-            &BrokerRequest::ListHosts {
-                caller: Some("test".into()),
-                query: None,
-            },
-            rx,
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(
-            session.next_frame().await.unwrap(),
-            ClientFrame::Stdout(b"part1".to_vec())
-        );
-        let err = session.next_frame().await.unwrap_err();
-        assert!(
-            matches!(err, ClientError::MalformedResponse(_)),
-            "expected MalformedResponse, got {err:?}"
-        );
-        server.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn session_rejects_undecodable_stderr_chunk_as_malformed_response() {
-        let dir = tempfile::tempdir().unwrap();
-        let sock = dir.path().join("agent.sock");
-        let listener = UnixListener::bind(&sock).unwrap();
-
-        let server = tokio::spawn(async move {
-            let (stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
-                .await
-                .unwrap()
-                .unwrap();
-            let (read_half, mut write_half) = stream.into_split();
-            let mut lines = BufReader::new(read_half).lines();
-            let _req = lines.next_line().await.unwrap().unwrap();
-
-            write_json_line(
-                &mut write_half,
-                &BrokerMessage::StderrChunk {
-                    data_b64: base64::engine::general_purpose::STANDARD.encode(b"warn1"),
-                },
-            )
-            .await
-            .unwrap();
-            write_json_line(
-                &mut write_half,
-                &BrokerMessage::StderrChunk {
-                    data_b64: "!!!not-base64!!!".into(),
-                },
-            )
-            .await
-            .unwrap();
-            write_json_line(
-                &mut write_half,
-                &BrokerMessage::StderrChunk {
-                    data_b64: base64::engine::general_purpose::STANDARD.encode(b"warn2"),
-                },
-            )
-            .await
-            .unwrap();
-            write_json_line(
-                &mut write_half,
-                &BrokerMessage::Result(BrokerResult::Ok {
-                    data: json!({"ok": true}),
-                }),
-            )
-            .await
-            .unwrap();
-        });
-
-        let (_tx, rx) = watch::channel(false);
-        let mut session = ClientSession::connect(
-            &sock,
-            &BrokerRequest::ListHosts {
-                caller: Some("test".into()),
-                query: None,
-            },
-            rx,
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(
-            session.next_frame().await.unwrap(),
-            ClientFrame::Stderr(b"warn1".to_vec())
-        );
-        let err = session.next_frame().await.unwrap_err();
-        assert!(
-            matches!(err, ClientError::MalformedResponse(_)),
-            "expected MalformedResponse, got {err:?}"
-        );
-        server.await.unwrap();
-    }
-}
+#[cfg(test)]
+#[path = "client_tests.rs"]
+mod tests;
