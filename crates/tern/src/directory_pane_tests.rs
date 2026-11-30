@@ -191,10 +191,51 @@ async fn a_row_number_counts_the_rows_shown_when_a_dotfile_is_hidden_above_it() 
 
         pane.click_row(1, false, false);
         assert_eq!(picked(&pane), ["beta.txt"], "row 1 is the second row shown");
-        pane.step(-1);
+        pane.step(-1, false);
         assert_eq!(picked(&pane), ["alpha.txt"]);
         assert_eq!(pane.row(0).unwrap().name, "alpha.txt");
         assert!(pane.row(2).is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn arrow_keys_move_the_pick_and_shift_extends_and_shrinks_it() {
+    both(async |rig| {
+        rig.touch(".hidden", 1);
+        rig.touch("a.txt", 1);
+        rig.touch("b.txt", 1);
+        rig.touch("c.txt", 1);
+        rig.touch("d.txt", 1);
+        let mut pane = rig.open(false).await;
+
+        pane.step(1, false);
+        assert_eq!(picked(&pane), ["a.txt"]);
+        pane.step(1, false);
+        assert_eq!(picked(&pane), ["b.txt"]);
+
+        pane.step(1, true);
+        assert_eq!(picked(&pane), ["b.txt", "c.txt"]);
+        pane.step(1, true);
+        assert_eq!(picked(&pane), ["b.txt", "c.txt", "d.txt"]);
+        pane.step(1, true);
+        assert_eq!(picked(&pane), ["b.txt", "c.txt", "d.txt"]);
+
+        pane.step(-1, true);
+        assert_eq!(picked(&pane), ["b.txt", "c.txt"]);
+        pane.step(-1, true);
+        assert_eq!(picked(&pane), ["b.txt"]);
+        pane.step(-1, true);
+        assert_eq!(picked(&pane), ["a.txt", "b.txt"]);
+
+        pane.step(1, false);
+        assert_eq!(picked(&pane), ["b.txt"]);
+
+        pane.unpick();
+        pane.step(1, true);
+        assert_eq!(picked(&pane), ["a.txt"]);
+        pane.step(1, true);
+        assert_eq!(picked(&pane), ["a.txt", "b.txt"]);
     })
     .await;
 }
