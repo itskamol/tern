@@ -172,6 +172,13 @@ impl Mac {
             .read(|cx| cx.global::<Keymap>().combo(id).to_owned())
     }
 
+    /// Whether the app has a key binding for `combo`.
+    fn bound(&self, combo: &str) -> bool {
+        let keystroke = gpui::Keystroke::parse(combo).unwrap();
+        self.app
+            .read(|cx| !cx.all_bindings_for_input(&[keystroke]).is_empty())
+    }
+
     fn take_told(&self) -> Vec<SyncEvent> {
         std::mem::take(&mut *self.told.borrow_mut())
     }
@@ -259,9 +266,11 @@ fn a_sync_that_changed_files_reloads_the_catalog_and_the_shortcuts_and_tells_sub
     assert_eq!(Mac::other_mac(&hub, b.path()), Ok(Outcome::Pushed));
 
     assert_ne!(a.shortcut(ShortcutId::Snippets), "cmd-shift-9");
+    assert!(!a.bound("cmd-shift-9"));
     a.sync_now();
     assert_eq!(a.hosts(), ["web"], "the catalog");
     assert_eq!(a.shortcut(ShortcutId::Snippets), "cmd-shift-9", "shortcuts");
+    assert!(a.bound("cmd-shift-9"), "and they are bound");
     assert_eq!(
         a.take_told(),
         [SyncEvent::Changed, SyncEvent::Ended { ok: true }],
@@ -270,7 +279,7 @@ fn a_sync_that_changed_files_reloads_the_catalog_and_the_shortcuts_and_tells_sub
 }
 
 #[test]
-fn a_background_sync_that_changed_nothing_here_is_quiet_and_one_that_did_says_so() {
+fn a_background_sync_is_quiet_unless_it_changed_something_here() {
     let hub = Hub::default();
     let mut a = Mac::new(&hub);
     a.sync_now();
@@ -283,6 +292,26 @@ fn a_background_sync_that_changed_nothing_here_is_quiet_and_one_that_did_says_so
     assert!(
         a.take_told().is_empty(),
         "nobody typed it, nobody is told it ended"
+    );
+
+    let b = tempfile::tempdir().unwrap();
+    assert_eq!(Mac::other_mac(&hub, b.path()), Ok(Outcome::Pulled));
+    std::fs::write(b.path().join("snippets.json"), r#"["ls"]"#).unwrap();
+    assert_eq!(Mac::other_mac(&hub, b.path()), Ok(Outcome::Pushed));
+    a.background();
+    assert_eq!(
+        a.status().as_deref(),
+        Some("Downloaded the remote's changes")
+    );
+    assert_eq!(
+        text(&a.log(), Kind::Activity).last(),
+        Some(&"Downloaded from the remote"),
+        "a change here is said"
+    );
+    assert_eq!(
+        a.take_told(),
+        [SyncEvent::Changed],
+        "and read again, with no one to focus"
     );
 }
 
