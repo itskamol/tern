@@ -213,9 +213,9 @@ impl PanelModel {
         self.pane.click_row(ix, command, shift);
     }
 
-    /// Up and down keys: move the pick by `delta` rows from the last one clicked.
-    pub fn step(&mut self, delta: isize) {
-        self.pane.step(delta);
+    /// Up and down keys: move the pick by `delta` rows, extending with Shift.
+    pub fn step(&mut self, delta: isize, extend: bool) {
+        self.pane.step(delta, extend);
     }
 
     pub fn unpick(&mut self) {
