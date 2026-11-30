@@ -267,26 +267,33 @@ const RESERVED_OTHER: [&str; 4] = [
     "ctrl-shift-f",
 ];
 
-const RESERVED: &[&str] = if cfg!(target_os = "macos") {
-    &RESERVED_MAC
-} else {
-    &RESERVED_OTHER
-};
-
-/// ⌥⌘ and a digit on macOS, Ctrl+Alt and a digit elsewhere: focus pane `n` (1–9).
+/// ⌥⌘ and a digit on macOS, Ctrl+Shift and a digit elsewhere: focus pane `n` (1–9).
 pub fn pane_slot(n: usize) -> String {
+    pane_slot_on(n, cfg!(target_os = "macos"))
+}
+
+fn pane_slot_on(n: usize, mac: bool) -> String {
     // Ctrl+Alt is AltGr on many layouts, where Ctrl+Alt+2 types "@": not taken off macOS.
-    let held = if cfg!(target_os = "macos") {
-        "alt-cmd"
-    } else {
-        "ctrl-shift"
-    };
+    let held = if mac { "alt-cmd" } else { "ctrl-shift" };
     format!("{held}-{n}")
 }
 
-/// A chord tern keeps for itself: the menu's and the clipboard's, and the pane numbers.
-fn reserved(combo: &str) -> bool {
-    RESERVED.contains(&combo) || (1..=9).any(|n| pane_slot(n) == combo)
+/// ⌘ and a digit on macOS, Alt and a digit elsewhere: activate tab `n` (1–9).
+pub fn tab_slot(n: usize) -> String {
+    tab_slot_on(n, cfg!(target_os = "macos"))
+}
+
+fn tab_slot_on(n: usize, mac: bool) -> String {
+    // Alt+1..9 off macOS: plain Ctrl+digit is the shell's, and Super is the desktop's.
+    let held = if mac { "cmd" } else { "alt" };
+    format!("{held}-{n}")
+}
+
+/// A chord tern keeps for itself: the menu's, the clipboard's, and the pane and tab slots.
+fn reserved_on(combo: &str, mac: bool) -> bool {
+    let table: &[&str] = if mac { &RESERVED_MAC } else { &RESERVED_OTHER };
+    table.contains(&combo)
+        || (1..=9).any(|n| pane_slot_on(n, mac) == combo || tab_slot_on(n, mac) == combo)
 }
 
 /// The user's overrides; an empty string unbinds. Anything absent uses its default.
@@ -297,9 +304,20 @@ impl Global for Keymap {}
 
 impl Keymap {
     pub fn combo(&self, id: ShortcutId) -> &str {
-        self.0
-            .get(&id)
-            .map_or_else(|| id.default_combo(), String::as_str)
+        self.combo_on(id, cfg!(target_os = "macos"))
+    }
+
+    fn combo_on(&self, id: ShortcutId, mac: bool) -> &str {
+        self.0.get(&id).map_or_else(
+            || {
+                if mac {
+                    id.mac_combo()
+                } else {
+                    id.other_combo()
+                }
+            },
+            String::as_str,
+        )
     }
 
     pub fn is_default(&self, id: ShortcutId) -> bool {
@@ -317,6 +335,10 @@ impl Keymap {
 
     /// Missing file → defaults; a broken one is logged and ignored.
     pub fn load(dir: &Path) -> Self {
+        Self::load_on(dir, cfg!(target_os = "macos"))
+    }
+
+    fn load_on(dir: &Path, mac: bool) -> Self {
         let mut keymap: Self = match std::fs::read_to_string(dir.join(FILE_NAME)) {
             Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
                 tracing::warn!(error = %e, "keymap_corrupt_using_defaults");
@@ -325,7 +347,7 @@ impl Keymap {
             Err(_) => Self::default(),
         };
         // A file from before a chord became fixed may give it to a shortcut; the fixed one wins.
-        keymap.0.retain(|_, combo| !reserved(combo));
+        keymap.0.retain(|_, combo| !reserved_on(combo, mac));
         keymap
     }
 
@@ -346,13 +368,20 @@ impl Keymap {
 
     /// Why `combo` cannot go to `id`, or `None` when it can.
     pub fn refusal(&self, id: ShortcutId, combo: &str) -> Option<String> {
-        if reserved(combo) {
-            return Some(format!("{} is one of tern's fixed shortcuts", badge(combo)));
+        self.refusal_on(id, combo, cfg!(target_os = "macos"))
+    }
+
+    fn refusal_on(&self, id: ShortcutId, combo: &str, mac: bool) -> Option<String> {
+        if reserved_on(combo, mac) {
+            return Some(format!(
+                "{} is one of tern's fixed shortcuts",
+                badge_for(combo, mac)
+            ));
         }
         ShortcutId::ALL
             .iter()
-            .find(|other| **other != id && self.combo(**other) == combo)
-            .map(|other| format!("{} is already “{}”", badge(combo), other.label()))
+            .find(|other| **other != id && self.combo_on(**other, mac) == combo)
+            .map(|other| format!("{} is already “{}”", badge_for(combo, mac), other.label()))
     }
 
     /// Key bindings for every bound shortcut.
@@ -573,11 +602,107 @@ mod tests {
     }
 
     #[test]
+    fn recording_cmd_1_for_a_shortcut_is_refused() {
+        let recorded = record("1", false, false, false, true);
+        assert_eq!(recorded, Record::Set("cmd-1".into()));
+        let k = Keymap::default();
+        let why = k.refusal_on(ShortcutId::Snippets, "cmd-1", true);
+        assert!(why.is_some_and(|w| w.contains("fixed")));
+        if cfg!(target_os = "macos") {
+            let host_why = k.refusal(ShortcutId::Snippets, "cmd-1");
+            assert!(host_why.is_some_and(|w| w.contains("fixed")));
+        }
+    }
+
+    #[test]
+    fn a_tab_slot_chord_cannot_be_given_to_a_shortcut() {
+        let k = Keymap::default();
+        for n in 1..=9 {
+            let digit = n.to_string();
+            let mac_chord = format!("cmd-{n}");
+            assert_eq!(
+                record(&digit, false, false, false, true),
+                Record::Set(mac_chord.clone())
+            );
+            let why_mac = k.refusal_on(ShortcutId::Snippets, &mac_chord, true);
+            assert!(
+                why_mac
+                    .as_deref()
+                    .is_some_and(|w| w.contains("fixed") && w.contains(&format!("⌘{n}"))),
+                "mac {mac_chord}: {why_mac:?}"
+            );
+
+            let other_chord = format!("alt-{n}");
+            assert_eq!(
+                record(&digit, false, true, false, false),
+                Record::Set(other_chord.clone())
+            );
+            let why_other = k.refusal_on(ShortcutId::Snippets, &other_chord, false);
+            assert!(
+                why_other
+                    .as_deref()
+                    .is_some_and(|w| w.contains("fixed") && w.contains(&format!("Alt+{n}"))),
+                "other {other_chord}: {why_other:?}"
+            );
+
+            let host_chord = tab_slot(n);
+            let why_host = k.refusal(ShortcutId::Snippets, &host_chord);
+            assert!(
+                why_host.is_some_and(|w| w.contains("fixed")),
+                "{host_chord}"
+            );
+        }
+        assert!(!reserved_on("cmd-0", true));
+        assert_eq!(k.refusal_on(ShortcutId::Snippets, "alt-0", false), None);
+        assert_eq!(k.refusal_on(ShortcutId::Snippets, "alt-1", true), None);
+        assert_eq!(k.refusal_on(ShortcutId::Snippets, "cmd-1", false), None);
+    }
+
+    #[test]
+    fn a_keymap_file_that_gave_a_tab_slot_away_loads_without_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut old = Keymap::default();
+        old.0.insert(ShortcutId::Snippets, tab_slot(1));
+        old.0.insert(ShortcutId::ZoomPane, tab_slot(9));
+        old.0.insert(ShortcutId::HostPicker, "cmd-alt-p".into());
+        old.save(dir.path()).unwrap();
+        let loaded = Keymap::load(dir.path());
+        assert!(loaded.is_default(ShortcutId::Snippets));
+        assert!(loaded.is_default(ShortcutId::ZoomPane));
+        assert_eq!(loaded.combo(ShortcutId::HostPicker), "cmd-alt-p");
+
+        let mut both = Keymap::default();
+        both.0.insert(ShortcutId::Snippets, "cmd-1".into());
+        both.0.insert(ShortcutId::ZoomPane, "alt-1".into());
+        both.0.insert(ShortcutId::HostPicker, "cmd-9".into());
+        both.0.insert(ShortcutId::CloseTab, "alt-9".into());
+        both.save(dir.path()).unwrap();
+
+        let mac_loaded = Keymap::load_on(dir.path(), true);
+        assert!(!mac_loaded.0.contains_key(&ShortcutId::Snippets));
+        assert!(!mac_loaded.0.contains_key(&ShortcutId::HostPicker));
+        assert_eq!(mac_loaded.combo_on(ShortcutId::ZoomPane, true), "alt-1");
+        assert_eq!(mac_loaded.combo_on(ShortcutId::CloseTab, true), "alt-9");
+
+        let other_loaded = Keymap::load_on(dir.path(), false);
+        assert!(!other_loaded.0.contains_key(&ShortcutId::ZoomPane));
+        assert!(!other_loaded.0.contains_key(&ShortcutId::CloseTab));
+        assert_eq!(other_loaded.combo_on(ShortcutId::Snippets, false), "cmd-1");
+        assert_eq!(
+            other_loaded.combo_on(ShortcutId::HostPicker, false),
+            "cmd-9"
+        );
+    }
+
+    #[test]
     fn no_two_defaults_share_a_chord_or_take_a_reserved_one() {
         let mut seen = std::collections::BTreeSet::new();
         for id in ShortcutId::ALL {
             assert!(seen.insert(id.default_combo()), "{id:?} repeats a chord");
-            assert!(!reserved(id.default_combo()), "{id:?} is reserved");
+            assert!(
+                !reserved_on(id.default_combo(), cfg!(target_os = "macos")),
+                "{id:?} is reserved"
+            );
         }
         let (search, snippets) = if cfg!(target_os = "macos") {
             ("cmd-shift-f", "cmd-shift-s")
@@ -590,10 +715,18 @@ mod tests {
 
     #[test]
     fn each_platform_table_has_distinct_chords() {
-        for table in [ShortcutId::mac_combo, ShortcutId::other_combo] {
+        for (mac, table) in [
+            (
+                true,
+                ShortcutId::mac_combo as fn(ShortcutId) -> &'static str,
+            ),
+            (false, ShortcutId::other_combo),
+        ] {
             let mut seen = std::collections::BTreeSet::new();
             for id in ShortcutId::ALL {
-                assert!(seen.insert(table(id)), "{} is bound twice", table(id));
+                let combo = table(id);
+                assert!(seen.insert(combo), "{combo} is bound twice");
+                assert!(!reserved_on(combo, mac), "{combo} is reserved");
             }
         }
     }
