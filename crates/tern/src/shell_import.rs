@@ -1,75 +1,72 @@
-// Adapted from zeron crates/ui/src/shell/command_palette.rs (palette card and overlay) (MIT).
-//! "Import from ~/.ssh/config…": a sheet listing the config's hosts, and a one-time copy of
-//! the checked ones into `hosts.json` as ordinary, editable connections. There is no link back:
-//! later edits to `~/.ssh/config` do not reach tern, and tern never writes that file.
+//! The shell's side of the import sheet: opening the overlay entity, reacting to its events,
+//! and keeping its theme in sync.
 
-use crate::hover::HoverFade as _;
-use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Subscription, Window,
 };
+#[cfg(test)]
 use tern_ssh::HostEntry;
 
 use super::Shell;
-use super::connections_ui::{button, note};
-use crate::connections::Connection;
-use crate::picker;
+use crate::import_sheet::{ImportSheet, ImportSheetEvent};
 
-pub(super) struct ImportSheet {
-    rows: Vec<Row>,
-    pub(super) focus: FocusHandle,
+pub(super) struct ImportHandle {
+    entity: Entity<ImportSheet>,
+    _sub: Subscription,
 }
 
-struct Row {
-    host: HostEntry,
-    checked: bool,
-    /// A connection with this name is already in tern, so importing would collide.
-    imported: bool,
-}
-
-/// The sheet's rows: every config host, ticked unless tern already has a connection by that
-/// name.
-fn rows(config: Vec<HostEntry>, connections: &[Connection]) -> Vec<Row> {
-    config
-        .into_iter()
-        .map(|host| {
-            let imported = connections.iter().any(|c| c.name == host.alias);
-            Row {
-                host,
-                checked: !imported,
-                imported,
-            }
-        })
-        .collect()
-}
-
-/// The connections the checked rows become. A host without a `User` gets the local user, as
-/// `ssh` would use it.
-fn to_import(rows: &[Row], local_user: &str) -> Vec<Connection> {
-    rows.iter()
-        .filter(|r| r.checked && !r.imported)
-        .map(|r| {
-            let mut c = Connection::from_entry(&r.host);
-            if c.user.is_empty() {
-                c.user = local_user.to_owned();
-            }
-            c
-        })
-        .collect()
+impl ImportHandle {
+    pub(super) fn focus(&self, cx: &App) -> FocusHandle {
+        self.entity.focus_handle(cx)
+    }
 }
 
 impl Shell {
     pub(crate) fn open_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let theme = self.theme;
+        self.mount_import(window, cx, |cx| ImportSheet::new(theme, cx));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_import_with_hosts(
+        &mut self,
+        config: Vec<HostEntry>,
+        local_user: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let theme = self.theme;
+        self.mount_import(window, cx, |cx| {
+            ImportSheet::with_hosts(config, local_user, theme, cx)
+        });
+    }
+
+    fn mount_import(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        build: impl FnOnce(&mut Context<ImportSheet>) -> ImportSheet,
+    ) {
         if !self.open_overlay(crate::main_area::Overlay::Import, cx) {
             return;
         }
-        let focus = cx.focus_handle();
-        self.import = Some(ImportSheet {
-            rows: rows(tern_ssh::load_ssh_config_hosts(), Self::saved(cx).list()),
-            focus,
+        let entity = cx.new(build);
+        let sub = cx.subscribe_in(&entity, window, |shell, _, event, window, cx| {
+            shell.on_import_event(event, window, cx);
         });
+        self.import = Some(ImportHandle { entity, _sub: sub });
         self.apply_focus(window, cx);
+    }
+
+    pub(super) fn import_sheet(&self) -> Option<Entity<ImportSheet>> {
+        self.import.as_ref().map(|h| h.entity.clone())
+    }
+
+    pub(super) fn retheme_import(&self, cx: &mut Context<Self>) {
+        if let Some(sheet) = self.import_sheet() {
+            let theme = self.theme;
+            sheet.update(cx, |s, cx| s.set_theme(theme, cx));
+        }
     }
 
     fn close_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -79,262 +76,115 @@ impl Shell {
         }
     }
 
-    fn submit_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sheet) = self.import.as_ref() else {
-            return;
-        };
-        let fresh = to_import(&sheet.rows, &std::env::var("USER").unwrap_or_default());
-        if fresh.is_empty() {
-            return self.close_import(window, cx);
-        }
-        let count = fresh.len();
-        // Copied from this Mac's own ~/.ssh/config, which runs these already (Origin::Local).
-        match Self::update_saved(cx, |saved, cx| {
-            saved.import(fresh, crate::saved_connections::Origin::Local, cx)
-        }) {
-            Ok(Some(_)) => {
-                let plural = if count == 1 { "" } else { "s" };
+    fn on_import_event(
+        &mut self,
+        event: &ImportSheetEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ImportSheetEvent::Close => self.close_import(window, cx),
+            ImportSheetEvent::Imported { count } => {
+                let plural = if *count == 1 { "" } else { "s" };
                 self.close_import(window, cx);
                 self.activity(format!("Imported {count} host{plural}"), cx);
             }
-            Ok(None) => self.close_import(window, cx),
-            Err(e) => self.alert_failed(e.to_string(), cx),
+            ImportSheetEvent::Failed(reason) => self.alert_failed(reason.clone(), cx),
         }
-    }
-
-    fn on_import_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "escape" => self.close_import(window, cx),
-            "enter" => self.submit_import(window, cx),
-            _ => return,
-        }
-        cx.stop_propagation();
-    }
-
-    pub(super) fn render_import(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let sheet = self.import.as_ref()?;
-        let t = &self.theme;
-        let viewport = window.viewport_size();
-        let chosen = sheet
-            .rows
-            .iter()
-            .filter(|r| r.checked && !r.imported)
-            .count();
-        let mut list = div()
-            .id("import-list")
-            .max_h(px(picker::results_height(viewport)))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .px(px(8.))
-            .py(px(8.));
-        if sheet.rows.is_empty() {
-            list = list.child(
-                div()
-                    .py(px(24.))
-                    .flex()
-                    .justify_center()
-                    .text_sm()
-                    .text_color(t.muted)
-                    .child("No hosts found in ~/.ssh/config"),
-            );
-        }
-        for (ix, r) in sheet.rows.iter().enumerate() {
-            let off = r.imported;
-            let on = r.checked && !off;
-            list = list.child(
-                div()
-                    .id(("import-row", ix))
-                    .px(px(8.))
-                    .py(px(4.))
-                    .min_h(px(30.))
-                    .rounded(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .when(!off, |el| {
-                        el.cursor_pointer()
-                            .hover_fade(
-                                format!("import-row-{ix}"),
-                                gpui::transparent_black(),
-                                t.row_hover,
-                            )
-                            .on_click(cx.listener(move |shell, _, _, cx| {
-                                if let Some(row) = shell
-                                    .import
-                                    .as_mut()
-                                    .and_then(|sheet| sheet.rows.get_mut(ix))
-                                {
-                                    row.checked = !row.checked;
-                                }
-                                cx.notify();
-                            }))
-                    })
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(14.))
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(if on { t.accent } else { t.border })
-                            .when(on, |el| el.bg(t.accent))
-                            .when(off, |el| el.opacity(0.4)),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .when(off, |el| el.text_color(t.faint))
-                            .child(SharedString::from(r.host.alias.clone())),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(t.muted)
-                            .child(SharedString::from(if off {
-                                "Already in tern".to_owned()
-                            } else {
-                                crate::sidebar::address(&r.host)
-                            })),
-                    ),
-            );
-        }
-        let label = match chosen {
-            0 => "Import".to_owned(),
-            n => format!("Import {n}"),
-        };
-        let card = div()
-            .id("import-sheet")
-            .track_focus(&sheet.focus)
-            .w(px(520.0_f32.min(f32::from(viewport.width) - 32.0)))
-            .flex()
-            .flex_col()
-            .rounded(px(16.))
-            .border_1()
-            .border_color(t.border)
-            .bg(t.popup)
-            .text_color(t.text)
-            .on_key_down(cx.listener(Self::on_import_key))
-            .child(
-                div()
-                    .px(px(16.))
-                    .py(px(12.))
-                    .border_b_1()
-                    .border_color(t.hairline)
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(div().text_size(px(14.)).child("Import from ~/.ssh/config"))
-                    .child(note(
-                        "Copies the checked Hosts into tern as Saved connections; ~/.ssh/config is never changed. Edit a Saved connection afterwards to allow systemd services for Agents.",
-                        t,
-                    )),
-            )
-            .child(list)
-            .child(
-                div()
-                    .px(px(16.))
-                    .py(px(10.))
-                    .border_t_1()
-                    .border_color(t.hairline)
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(
-                        button("import-cancel", "Cancel", false, t).on_click(cx.listener(
-                            |shell, _, window, cx| shell.close_import(window, cx),
-                        )),
-                    )
-                    .child(
-                        button("import-go", label, chosen > 0, t).on_click(cx.listener(
-                            |shell, _, window, cx| shell.submit_import(window, cx),
-                        )),
-                    ),
-            );
-        Some(
-            deferred(
-                anchored().position(point(px(0.), px(0.))).child(
-                    div()
-                        .occlude()
-                        .w(viewport.width)
-                        .h(viewport.height)
-                        .bg(t.scrim(0.35))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(card),
-                ),
-            )
-            .priority(2)
-            .into_any_element(),
-        )
     }
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
-    use super::*;
-    use std::path::PathBuf;
+    use tern_ssh::HostEntry;
+
+    use crate::activity_log::ActivityLog;
+    use crate::main_area::Overlay;
+    use crate::saved_connections::SavedConnections;
+    use crate::shell::testing::TestShell;
 
     fn entry(alias: &str, user: Option<&str>) -> HostEntry {
         HostEntry {
             alias: alias.into(),
             host_name: format!("{alias}.example.com"),
-            port: 2200,
+            port: 22,
             user: user.map(Into::into),
-            identity_files: vec![PathBuf::from("/k/id")],
-            proxy_command: Some("ssh -W %h:%p bastion".into()),
             ..Default::default()
         }
     }
 
-    fn existing(name: &str) -> Connection {
-        Connection::from_entry(&entry(name, Some("root")))
-    }
-
     #[test]
-    fn hosts_already_in_tern_are_disabled_and_the_rest_ticked() {
-        let r = rows(
-            vec![entry("web", None), entry("db", None)],
-            &[existing("db")],
-        );
-        assert!(r[0].checked && !r[0].imported);
-        assert!(!r[1].checked && r[1].imported);
-    }
+    fn import_sheet_in_shell_imports_closes_logs_activity_and_undo_reverts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = TestShell::open(dir.path());
 
-    #[test]
-    fn import_copies_the_fields_and_skips_unchecked_and_existing() {
-        let mut r = rows(
-            vec![
-                entry("web", Some("deploy")),
-                entry("db", None),
-                entry("old", None),
-            ],
-            &[existing("old")],
-        );
-        r[1].checked = false;
-        // "old" is ticked by hand but already imported: still not copied.
-        r[2].checked = true;
-        let out = to_import(&r, "me");
-        assert_eq!(out.len(), 1);
-        let c = &out[0];
+        shell.update(|s, window, cx| {
+            s.open_import_with_hosts(
+                vec![entry("web", Some("deploy")), entry("db", None)],
+                "me".into(),
+                window,
+                cx,
+            );
+        });
         assert_eq!(
-            (c.name.as_str(), c.user.as_str(), c.port),
-            ("web", "deploy", 2200)
+            shell.read(|s, _| s.main_area.overlay()),
+            Some(Overlay::Import)
         );
-        assert_eq!(c.host, "web.example.com");
-        assert_eq!(c.identity_file.as_deref(), Some("/k/id"));
-        assert_eq!(c.proxy_command.as_deref(), Some("ssh -W %h:%p bastion"));
-        // A host with no User takes the local user.
-        r[1].checked = true;
-        let out = to_import(&r, "me");
-        assert_eq!(out[1].user, "me");
+        assert!(shell.read(|s, _| s.import_sheet().is_some()));
+
+        shell.dispatch_keystroke("enter");
+
+        assert_eq!(shell.read(|s, _| s.main_area.overlay()), None);
+        assert!(shell.read(|s, _| s.import_sheet().is_none()));
+        let names: Vec<String> = shell.read(|_, cx| {
+            SavedConnections::global(cx)
+                .read(cx)
+                .list()
+                .iter()
+                .map(|c| c.name.clone())
+                .collect()
+        });
+        assert_eq!(names, ["web", "db"]);
+        let activities: Vec<String> = shell.read(|_, cx| {
+            ActivityLog::global(cx)
+                .read(cx)
+                .entries()
+                .map(|e| e.text.clone())
+                .collect()
+        });
+        assert_eq!(activities, ["Imported 2 hosts"]);
+
+        // Undo reverts the import as a single step.
+        shell.update(|s, window, cx| s.undo_hosts(window, cx));
+        let after_undo: Vec<String> = shell.read(|_, cx| {
+            SavedConnections::global(cx)
+                .read(cx)
+                .list()
+                .iter()
+                .map(|c| c.name.clone())
+                .collect()
+        });
+        assert!(after_undo.is_empty());
+    }
+
+    #[test]
+    fn escape_closes_import_sheet_in_shell_without_importing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = TestShell::open(dir.path());
+
+        shell.update(|s, window, cx| {
+            s.open_import_with_hosts(vec![entry("web", Some("deploy"))], "me".into(), window, cx);
+        });
+        assert_eq!(
+            shell.read(|s, _| s.main_area.overlay()),
+            Some(Overlay::Import)
+        );
+
+        shell.dispatch_keystroke("escape");
+
+        assert_eq!(shell.read(|s, _| s.main_area.overlay()), None);
+        assert!(shell.read(|s, _| s.import_sheet().is_none()));
+        assert!(shell.read(|_, cx| SavedConnections::global(cx).read(cx).list().is_empty()));
     }
 }
