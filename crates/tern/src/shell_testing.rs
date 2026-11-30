@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui::{App, Context, TestApp, Window, WindowHandle};
+use gpui::{App, AppContext as _, Context, TestApp, Window, WindowHandle};
 
 use super::{Shell, open_main_window_in};
 use crate::activity_log::ActivityLog;
@@ -88,6 +88,18 @@ impl TestShell {
     /// Time goes by on the app's timers.
     pub fn advance_clock(&mut self, by: std::time::Duration) {
         self.app.advance_clock(by);
+        self.app.run_until_parked();
+    }
+
+    /// Draws one frame so the window's rendered dispatch tree reflects its action handlers.
+    pub fn draw(&mut self) {
+        let handle: gpui::AnyWindowHandle = self.window.into();
+        self.app.update(|cx| {
+            cx.update_window(handle, |_, window, cx| {
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        });
         self.app.run_until_parked();
     }
 
