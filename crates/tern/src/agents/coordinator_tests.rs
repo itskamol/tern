@@ -5,6 +5,8 @@
     clippy::disallowed_methods
 )]
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::TestApp;
@@ -18,7 +20,7 @@ use crate::agents::protocol::{
 use crate::connections::Spot;
 use crate::decisions::DecisionPrompt;
 use crate::platform::SshRuntime;
-use crate::saved_connections::{Origin, SavedConnections};
+use crate::saved_connections::{CatalogChanged, Origin, SavedConnections};
 
 #[derive(Debug)]
 struct DummyAttention;
@@ -227,13 +229,21 @@ struct NoWindow {
     app: TestApp,
     coordinator: Entity<AgentCoordinator>,
     decisions: Entity<DecisionCenter>,
+    /// How many times the catalog said its list changed.
+    heard: Rc<Cell<usize>>,
 }
 
 impl NoWindow {
     fn new(dir: &Path, saved: &[Connection], granted: &[&str]) -> Self {
         let mut app = TestApp::new();
+        let heard = Rc::new(Cell::new(0));
         let (coordinator, decisions) = app.update(|cx| {
-            SavedConnections::install_seeded(dir, saved, cx);
+            let catalog = SavedConnections::install_seeded(dir, saved, cx);
+            let count = Rc::clone(&heard);
+            cx.subscribe(&catalog, move |_, _: &CatalogChanged, _| {
+                count.set(count.get() + 1);
+            })
+            .detach();
             let decisions = DecisionCenter::install(cx);
             let coordinator = AgentCoordinator::install_for_test(
                 dir.to_path_buf(),
@@ -255,7 +265,13 @@ impl NoWindow {
             app,
             coordinator,
             decisions,
+            heard,
         }
+    }
+
+    /// The catalog's change notifications so far.
+    fn catalog_changes(&self) -> usize {
+        self.heard.get()
     }
 
     /// Changes the catalog the way a caller does, then lets the notification arrive.
@@ -310,9 +326,9 @@ fn a_grant_follows_the_fingerprint_when_its_host_is_dragged_to_another_group() {
         &["alpha", "beta"],
     );
 
-    let moved = t.edit(|s, cx| s.move_to(0, &Spot::EndOf(Some("prod".into())), cx).unwrap());
+    t.edit(|s, cx| s.move_to(0, &Spot::EndOf(Some("prod".into())), cx).unwrap());
 
-    assert!(moved.is_some_and(|c| c.hosts_changed));
+    assert_eq!(t.catalog_changes(), 1, "the catalog said the list changed");
     // The fingerprint (#63) has no group in it: where a Host is listed does not revoke.
     assert_eq!(t.granted(), ["alpha", "beta"]);
 }

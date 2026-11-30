@@ -6,6 +6,7 @@
 //! `tern mcp` and `tern exec` stay reachable without a hidden window.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -127,7 +128,7 @@ impl AgentCoordinator {
                 async {}
             })
             .detach();
-            this.follow_catalog(cx);
+            this.follow_saved_connections(cx);
             if let Some(dir_path) = this.dir.clone()
                 && let Err(msg) = this.load_and_start(&dir_path, cx)
             {
@@ -412,21 +413,21 @@ impl AgentCoordinator {
         count
     }
 
-    /// Hears the app-global catalog, so a Host that changes in any way (the form, a drag, an
+    /// Hears the Saved connections, so a Host that changes in any way (the form, a drag, an
     /// import, Undo or Redo, a sync), with or without a window, is checked here.
-    fn follow_catalog(&self, cx: &mut Context<Self>) {
-        let catalog = SavedConnections::global(cx);
-        cx.subscribe(&catalog, |this, _, changed: &CatalogChanged, cx| {
+    fn follow_saved_connections(&self, cx: &mut Context<Self>) {
+        let saved = SavedConnections::global(cx);
+        cx.subscribe(&saved, |this, _, changed: &CatalogChanged, cx| {
             this.on_connections_changed(&changed.before, cx);
         })
         .detach();
     }
 
     /// Invalidates every edited, renamed, deleted, or transitively changed (`ProxyJump`) host
-    /// since `before`, comparing with the catalog as it is now: revoking both Grants AND pending
+    /// since `before`, comparing with the Saved connections as they are now: revoking both Grants AND pending
     /// Agent Decisions for each affected host.
     fn on_connections_changed(&mut self, before: &[Connection], cx: &mut Context<Self>) {
-        let next = SavedConnections::global(cx).read(cx).list().to_vec();
+        let next = Rc::clone(SavedConnections::global(cx).read(cx).list());
         let mut affected: Vec<String> = Vec::new();
         for old in before {
             let old_fp = GrantFingerprint::for_connection(old, before);
@@ -577,7 +578,7 @@ impl AgentCoordinator {
                 #[cfg(target_os = "macos")]
                 menu: None,
             };
-            this.follow_catalog(cx);
+            this.follow_saved_connections(cx);
             if start_broker
                 && let Ok(handle) = BrokerHandle::start(sock, cx.entity().downgrade(), cx)
             {
