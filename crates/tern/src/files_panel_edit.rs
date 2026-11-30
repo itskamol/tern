@@ -6,14 +6,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{AppContext as _, Context, Focusable as _, Window};
-use tern_ssh::{Call, FileEntry, FileSource, LocalFs};
+use tern_ssh::{FileEntry, FileSource, LocalFs};
 
-use crate::files_change::change_then;
+use crate::directory_pane::Change;
 use crate::files_panel::FilesPanel;
 use crate::files_panel_model::Edit;
 use crate::files_panel_send::SendTo;
 use crate::files_tab_copy::local_entry;
-use crate::files_tab_edit::plain_name;
 use crate::text_input::TextInput;
 use crate::transfers::Finished;
 
@@ -66,30 +65,12 @@ impl FilesPanel {
         window.focus(&self.focus, cx);
         match self.model.take_edit() {
             Some(Edit::Rename(from)) => {
-                let typed = input
-                    .map(|i| i.read(cx).text().trim().to_owned())
+                let name = input
+                    .map(|i| i.read(cx).text().to_owned())
                     .unwrap_or_default();
-                match plain_name(&typed) {
-                    Some(name) if name != tern_ssh::file_name(&from) => {
-                        let to = tern_ssh::join(&tern_ssh::parent(&from), name);
-                        self.change("rename", cx, move |s| {
-                            Box::pin(async move { s.rename(&from, &to).await })
-                        });
-                    }
-                    Some(_) => {}
-                    None => self.alert(&format!("{typed:?} is not a name"), cx),
-                }
+                self.change(Change::Rename { from, name }, cx);
             }
-            Some(Edit::Delete(paths)) => {
-                self.change("delete", cx, move |s| {
-                    Box::pin(async move {
-                        for path in &paths {
-                            s.delete(path).await?;
-                        }
-                        Ok(())
-                    })
-                });
-            }
+            Some(Edit::Delete(paths)) => self.change(Change::Delete { paths }, cx),
             None => {}
         }
         cx.notify();
@@ -120,28 +101,29 @@ impl FilesPanel {
         }
     }
 
-    /// Runs one change on the pane in view's source, then lists the folder again; a failure
-    /// is an Alert.
-    fn change(
-        &mut self,
-        what: &'static str,
-        cx: &mut Context<Self>,
-        work: impl FnOnce(Arc<dyn FileSource>) -> Call<'static, ()> + Send + 'static,
-    ) {
-        let Some(source) = self.source() else {
+    /// Runs one change on the pane in view's source through its directory pane, which lists the
+    /// folder again; a failure is an Alert.
+    pub(crate) fn change(&mut self, change: Change, cx: &mut Context<Self>) {
+        let (Some(source), Some(pane), Some(l)) =
+            (self.source(), self.model.focused(), self.listing.as_ref())
+        else {
             return;
         };
+        let run = match l.dir.change(change) {
+            Ok(Some(run)) => run,
+            Ok(None) => return,
+            Err(text) => return self.alert(&text, cx),
+        };
+        let epoch = self.model.epoch(pane);
         let rt = self.rt.clone();
         cx.spawn(async move |this, cx| {
-            change_then(&rt, source, what, work, |failure| {
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(text) = failure {
-                        this.alert(&text, cx);
-                    }
-                    this.refresh(cx);
-                });
-            })
-            .await;
+            let done = run.run(&rt, source.clone()).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(text) = done.failure() {
+                    this.alert(text, cx);
+                }
+                this.list_after(pane, epoch, &done, source, cx);
+            });
         })
         .detach();
     }

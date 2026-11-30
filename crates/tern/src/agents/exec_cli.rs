@@ -12,7 +12,7 @@ use std::path::Path;
 use tokio::io::{AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::watch;
 
-use super::client::{ClientError, ClientFrame, ClientSession};
+use super::client::{Break, Call, ClientFrame, Effect, Failure, send};
 use super::protocol::{BrokerRequest, BrokerResult, ExecStreamResponse};
 use super::socket_path;
 
@@ -120,9 +120,15 @@ where
         wants_progress: true,
     };
 
-    let mut session = match ClientSession::connect(socket_path, &request, cancel_rx).await {
+    let call = Call {
+        socket: socket_path,
+        settings_dir: socket_path.parent(),
+        request: &request,
+        effect: Effect::MayChange,
+    };
+    let mut session = match send(&call, cancel_rx).await {
         Ok(s) => s,
-        Err(err) => return handle_client_error(stderr, err).await,
+        Err(failure) => return report_failure(stderr, failure).await,
     };
 
     loop {
@@ -159,72 +165,46 @@ where
                 write_err_line(stderr, &format!("tern exec: {}", err.message)).await?;
                 return Ok(1);
             }
-            Err(err) => return handle_client_error(stderr, err).await,
+            Err(failure) => return report_failure(stderr, failure).await,
         }
     }
 }
 
-async fn handle_client_error<WErr: AsyncWrite + Unpin>(
+/// Says what a failed exchange means on `stderr` and gives the exit code.
+async fn report_failure<WErr: AsyncWrite + Unpin>(
     stderr: &mut WErr,
-    err: ClientError,
+    failure: Failure,
 ) -> io::Result<i32> {
-    match err {
-        ClientError::Cancelled => {
+    let line = match failure {
+        Failure::Cancelled => {
             write_err_line(
                 stderr,
                 "tern exec: interrupted (requested remote cancellation; remote process stop is not guaranteed)",
             )
             .await?;
-            Ok(EXIT_INTERRUPTED)
+            return Ok(EXIT_INTERRUPTED);
         }
-        ClientError::PermissionDenied(e) => {
-            write_err_line(
-                stderr,
-                &format!("tern exec: permission denied connecting to tern agent.sock ({e})"),
-            )
-            .await?;
-            Ok(1)
+        Failure::PermissionDenied(e) => {
+            format!("tern exec: permission denied connecting to tern agent.sock ({e})")
         }
-        ClientError::Unavailable(e) => {
-            write_err_line(
-                stderr,
-                &format!(
-                    "tern exec: tern is not running or local MCP/Agent broker is disabled ({e})"
-                ),
-            )
-            .await?;
-            Ok(1)
+        Failure::McpDisabled(detail) | Failure::TernNotRunning { detail, .. } => format!(
+            "tern exec: tern is not running or local MCP/Agent broker is disabled ({detail})"
+        ),
+        Failure::OutcomeUnknown(Break::Send(e)) => {
+            format!("tern exec: failed to send request ({e})")
         }
-        ClientError::WriteFailed(e) => {
-            write_err_line(stderr, &format!("tern exec: failed to send request ({e})")).await?;
-            Ok(1)
+        Failure::OutcomeUnknown(Break::Receive(e)) => format!("tern exec: broker read error ({e})"),
+        Failure::OutcomeUnknown(Break::Closed) => {
+            "tern exec: broker closed connection unexpectedly".to_owned()
         }
-        ClientError::ReadFailed(e) => {
-            write_err_line(stderr, &format!("tern exec: broker read error ({e})")).await?;
-            Ok(1)
-        }
-        ClientError::MalformedResponse(e) => {
-            write_err_line(
-                stderr,
-                &format!("tern exec: malformed broker response ({e})"),
-            )
-            .await?;
-            Ok(1)
-        }
-        ClientError::ClosedUnexpectedly => {
-            write_err_line(stderr, "tern exec: broker closed connection unexpectedly").await?;
-            Ok(1)
-        }
+        Failure::BrokenResponse(e) => format!("tern exec: malformed broker response ({e})"),
         #[cfg(not(unix))]
-        ClientError::UnsupportedPlatform => {
-            write_err_line(
-                stderr,
-                "tern exec: local unix socket broker is unsupported on this platform",
-            )
-            .await?;
-            Ok(1)
+        Failure::UnsupportedPlatform => {
+            "tern exec: local unix socket broker is unsupported on this platform".to_owned()
         }
-    }
+    };
+    write_err_line(stderr, &line).await?;
+    Ok(1)
 }
 
 #[cfg(all(test, unix))]
@@ -314,6 +294,95 @@ mod tests {
         assert!(
             stderr_text.contains("tern exec: malformed broker response ("),
             "unexpected stderr: {stderr_text:?}"
+        );
+    }
+
+    async fn exec_against(sock: &Path) -> (i32, String) {
+        let (_tx, rx) = watch::channel(false);
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let code = run_client(
+            sock,
+            ExecCliArgs {
+                host: "alpha".into(),
+                command: "id".into(),
+                timeout_secs: None,
+            },
+            &mut stdout,
+            &mut stderr,
+            rx,
+        )
+        .await
+        .unwrap();
+        (code, String::from_utf8(stderr).unwrap())
+    }
+
+    #[tokio::test]
+    async fn exec_says_tern_is_not_running_when_nothing_listens() {
+        let dir = tempfile::tempdir().unwrap();
+        let (code, stderr) = exec_against(&dir.path().join("agent.sock")).await;
+        assert_eq!(code, 1);
+        assert!(
+            stderr.starts_with(
+                "tern exec: tern is not running or local MCP/Agent broker is disabled ("
+            ),
+            "unexpected stderr: {stderr:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn exec_says_the_broker_closed_when_it_hangs_up_after_the_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("agent.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let broker = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (read_half, _write_half) = stream.into_split();
+            let _req = BufReader::new(read_half).lines().next_line().await.unwrap();
+        });
+        let (code, stderr) = exec_against(&sock).await;
+        broker.await.unwrap();
+        assert_eq!(code, 1);
+        assert_eq!(stderr, "tern exec: broker closed connection unexpectedly\n");
+    }
+
+    #[tokio::test]
+    async fn exec_reports_a_read_error_when_the_broker_sends_invalid_utf8() {
+        use tokio::io::AsyncWriteExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("agent.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let broker = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (read_half, mut write_half) = stream.into_split();
+            let _req = BufReader::new(read_half).lines().next_line().await.unwrap();
+            write_half.write_all(b"\xff\xfe\n").await.unwrap();
+            write_half.flush().await.unwrap();
+        });
+        let (code, stderr) = exec_against(&sock).await;
+        broker.await.unwrap();
+        assert_eq!(code, 1);
+        assert!(
+            stderr.starts_with("tern exec: broker read error ("),
+            "unexpected stderr: {stderr:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn exec_says_permission_denied_when_the_socket_refuses_the_caller() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("agent.sock");
+        let _listener = UnixListener::bind(&sock).unwrap();
+        std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let (code, stderr) = exec_against(&sock).await;
+        let _ = std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600));
+        assert_eq!(code, 1);
+        assert!(
+            stderr.starts_with("tern exec: permission denied connecting to tern agent.sock ("),
+            "unexpected stderr: {stderr:?}"
         );
     }
 }

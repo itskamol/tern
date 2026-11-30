@@ -327,17 +327,22 @@ impl FilesView {
 
     /// Lists `path` and makes it the folder shown once the source answers.
     pub fn go(&mut self, side: usize, path: String, cx: &mut Context<Self>) {
-        let p = &mut self.panels[side];
-        if p.source.is_none() {
+        if self.panels[side].source.is_none() {
             return;
         }
+        let ask = self.panels[side].model.open(path);
+        self.relist(side, ask, cx);
+    }
+
+    /// Sends panel `side`'s `ask` for a folder to its source.
+    pub(crate) fn relist(&mut self, side: usize, ask: Ask, cx: &mut Context<Self>) {
+        let p = &self.panels[side];
         // The first folder after a login still shows what the login said.
         if !p.cwd.is_empty()
             && let Some(login) = p.login.clone()
         {
             login.update(cx, |l, cx| l.clear_note(cx));
         }
-        let ask = self.panels[side].model.open(path);
         cx.notify();
         self.run(side, ask, cx);
     }

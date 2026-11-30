@@ -12,10 +12,13 @@ use std::time::{Duration, SystemTime};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global};
 
 use super::attention::{self, AgentAttention, AttentionCue};
-use super::broker::{AgentOutcome, BrokerHandle, BrokerSnapshot, DEFAULT_DECISION_TIMEOUT};
+use super::broker::{
+    AgentOutcome, BrokerHandle, BrokerSnapshot, DEFAULT_DECISION_TIMEOUT, format_activity,
+};
 use super::grants::{Grant, GrantFingerprint, GrantStore};
 use super::socket_path;
 use super::store::{self, AgentConfig, StoreError};
+use crate::activity_log::ActivityLog;
 use crate::connections::{self, Connection};
 use crate::decision_center::DecisionCenter;
 use crate::decisions::{DecisionPrompt, PendingDecision, QueueFull};
@@ -48,6 +51,7 @@ pub struct AgentSnapshot {
 /// UI notifications emitted by [`AgentCoordinator`] for any open `Shell` window.
 #[derive(Debug, Clone)]
 pub enum AgentEvent {
+    #[cfg(test)]
     Activity(AgentOutcome),
     AttentionNeeded(AttentionCue),
 }
@@ -498,6 +502,10 @@ impl AgentCoordinator {
             d.enqueue_agent_approval(host, prompt, Some(timeout), cx)
         })?;
         attention::notify_if_inactive(self.attention.as_ref(), &cue);
+        if let Some(log) = ActivityLog::try_global(cx) {
+            let title = cue.title.clone();
+            log.update(cx, |log, cx| log.activity(title, cx));
+        }
         cx.emit(AgentEvent::AttentionNeeded(cue));
         Ok(pending)
     }
@@ -517,12 +525,21 @@ impl AgentCoordinator {
             .ok()?;
         let cue = AttentionCue::for_vault_unlock(caller, host);
         attention::notify_if_inactive(self.attention.as_ref(), &cue);
+        if let Some(log) = ActivityLog::try_global(cx) {
+            let title = cue.title.clone();
+            log.update(cx, |log, cx| log.activity(title, cx));
+        }
         cx.emit(AgentEvent::AttentionNeeded(cue));
         Some(pending)
     }
 
-    pub(super) fn report_outcome(&mut self, outcome: AgentOutcome, cx: &mut Context<Self>) {
-        cx.emit(AgentEvent::Activity(outcome));
+    pub(super) fn report_outcome(&mut self, outcome: &AgentOutcome, cx: &mut Context<Self>) {
+        if let Some(log) = ActivityLog::try_global(cx) {
+            let text = format_activity(outcome);
+            log.update(cx, |log, cx| log.activity(text, cx));
+        }
+        #[cfg(test)]
+        cx.emit(AgentEvent::Activity(outcome.clone()));
     }
 
     #[cfg(test)]

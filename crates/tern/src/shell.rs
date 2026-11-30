@@ -235,8 +235,7 @@ pub(crate) fn open_main_window_in(
                 import: None,
                 frame: look::FrameState::default(),
                 system_light: false,
-                update_ready: None,
-                update_check: Default::default(),
+                update_subs: Vec::new(),
                 _clock: None,
                 config_dir,
             };
@@ -293,6 +292,7 @@ pub(crate) fn open_main_window_in(
             shell.retheme(cx);
         })
         .detach();
+        shell.attach_updates(cx);
         shell.check_for_updates(cx);
         shell.start_auto_sync(window, cx);
         shell.attach_activity_log(cx);
@@ -367,10 +367,8 @@ pub struct Shell {
     frame: look::FrameState,
     /// Whether macOS is in its light appearance; what `Appearance: System` follows.
     system_light: bool,
-    /// A downloaded, checked update; it is installed when tern quits, or on "Restart now".
-    update_ready: Option<std::rc::Rc<update_ui::Staged>>,
-    /// Whether an update check runs, and how the last one ended.
-    update_check: crate::update_outcome::CheckState,
+    /// This window's view of the app-owned [`crate::updates::Updates`].
+    update_subs: Vec<gpui::Subscription>,
     _clock: Option<gpui::Task<()>>,
 }
 

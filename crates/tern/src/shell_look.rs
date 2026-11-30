@@ -61,6 +61,7 @@ impl Shell {
         self.install_input_colors(cx);
         self.restyle_tabs(cx);
         self.retheme_files(cx);
+        self.retheme_history(cx);
         cx.notify();
         true
     }

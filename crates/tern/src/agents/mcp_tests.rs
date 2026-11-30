@@ -839,47 +839,6 @@ async fn socket_permission_denied_returns_denied_instead_of_tern_not_running() {
     server.await.unwrap().unwrap();
 }
 
-#[test]
-fn map_client_error_distinguishes_pre_connect_from_post_connect_for_run_command() {
-    use std::io;
-
-    use crate::agents::client::ClientError;
-
-    let unwrap_err = |res: Option<BrokerResult>| match res {
-        Some(BrokerResult::Error(err)) => Some(err),
-        _ => None,
-    };
-
-    // Pre-connect failure is always tern_not_running without phase for both tools.
-    for read_only in [false, true] {
-        let err = unwrap_err(map_client_error(
-            ClientError::Unavailable(io::Error::from(io::ErrorKind::NotFound)),
-            read_only,
-        ))
-        .unwrap();
-        assert_eq!(err.error, AgentErrorCode::TernNotRunning);
-        assert_eq!(err.phase, None);
-    }
-
-    // Post-connect write failure: unknown_outcome for run_command, tern_not_running for list_hosts.
-    let run_write = unwrap_err(map_client_error(
-        ClientError::WriteFailed(io::Error::from(io::ErrorKind::BrokenPipe)),
-        false,
-    ))
-    .unwrap();
-    assert_eq!(run_write.error, AgentErrorCode::UnknownOutcome);
-    assert_eq!(run_write.phase, None);
-    assert!(run_write.message.contains("do not retry blindly"));
-
-    let list_write = unwrap_err(map_client_error(
-        ClientError::WriteFailed(io::Error::from(io::ErrorKind::BrokenPipe)),
-        true,
-    ))
-    .unwrap();
-    assert_eq!(list_write.error, AgentErrorCode::TernNotRunning);
-    assert_eq!(list_write.phase, None);
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn post_connect_broker_drop_returns_unknown_outcome_for_run_command_and_tern_not_running_for_list_hosts()
