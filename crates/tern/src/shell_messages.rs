@@ -485,6 +485,11 @@ mod tests {
             Keeper::install_at(dir.path().join("vault.age"), cx);
             let log = ActivityLog::install(cx);
             SavedConnections::install(Some(dir.path().to_path_buf()), cx);
+            crate::updates::Updates::install_with(
+                Some(dir.path().to_path_buf()),
+                crate::updates::fake::Fake::new(),
+                cx,
+            );
             let decisions = DecisionCenter::install(cx);
             AgentCoordinator::install_for_test(
                 dir.path().to_path_buf(),
