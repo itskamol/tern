@@ -51,6 +51,14 @@ impl ActivityLog {
         cx.try_global::<GlobalActivityLog>().map(|g| g.0.clone())
     }
 
+    /// Raises something in the log when the app has one, from code that has only the app's
+    /// context: the one way for a module that may run with no window.
+    pub fn raise(cx: &mut App, raise: impl FnOnce(&mut Self, &mut Context<Self>)) {
+        if let Some(log) = Self::try_global(cx) {
+            log.update(cx, raise);
+        }
+    }
+
     /// An Activity: "Copied 3 files", "Synced". Quiet, in the status line or the titlebar.
     pub fn activity(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.keep(Kind::Activity, text, false, false);

@@ -92,9 +92,7 @@ impl DecisionCenter {
             );
             match self.queue.enqueue(request, now) {
                 Ok(_) => {
-                    if let Some(log) = ActivityLog::try_global(cx) {
-                        log.update(cx, |log, cx| log.keep_decision(question, cx));
-                    }
+                    ActivityLog::raise(cx, |log, cx| log.keep_decision(question, cx));
                     self.sync_tasks(cx);
                 }
                 Err(QueueFull) => tracing::warn!("decision_queue_full"),
@@ -122,9 +120,7 @@ impl DecisionCenter {
             request = request.with_timeout(timeout);
         }
         let pending = self.queue.enqueue(request, now)?;
-        if let Some(log) = ActivityLog::try_global(cx) {
-            log.update(cx, |log, cx| log.keep_decision(question, cx));
-        }
+        ActivityLog::raise(cx, |log, cx| log.keep_decision(question, cx));
         self.sync_tasks(cx);
         cx.notify();
         Ok(pending)
@@ -156,9 +152,7 @@ impl DecisionCenter {
         )
         .with_timeout(timeout);
         let pending = self.queue.enqueue(request, now)?;
-        if let Some(log) = ActivityLog::try_global(cx) {
-            log.update(cx, |log, cx| log.keep_decision(question, cx));
-        }
+        ActivityLog::raise(cx, |log, cx| log.keep_decision(question, cx));
         self.sync_tasks(cx);
         cx.notify();
         Ok(pending)

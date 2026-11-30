@@ -53,8 +53,6 @@ pub struct AgentSnapshot {
 /// UI notifications emitted by [`AgentCoordinator`] for any open `Shell` window.
 #[derive(Debug, Clone)]
 pub enum AgentEvent {
-    #[cfg(test)]
-    Activity(AgentOutcome),
     AttentionNeeded(AttentionCue),
 }
 
@@ -508,10 +506,8 @@ impl AgentCoordinator {
             d.enqueue_agent_approval(host, prompt, Some(timeout), cx)
         })?;
         attention::notify_if_inactive(self.attention.as_ref(), &cue);
-        if let Some(log) = ActivityLog::try_global(cx) {
-            let title = cue.title.clone();
-            log.update(cx, |log, cx| log.activity(title, cx));
-        }
+        let title = cue.title.clone();
+        ActivityLog::raise(cx, |log, cx| log.activity(title, cx));
         cx.emit(AgentEvent::AttentionNeeded(cue));
         Ok(pending)
     }
@@ -531,21 +527,15 @@ impl AgentCoordinator {
             .ok()?;
         let cue = AttentionCue::for_vault_unlock(caller, host);
         attention::notify_if_inactive(self.attention.as_ref(), &cue);
-        if let Some(log) = ActivityLog::try_global(cx) {
-            let title = cue.title.clone();
-            log.update(cx, |log, cx| log.activity(title, cx));
-        }
+        let title = cue.title.clone();
+        ActivityLog::raise(cx, |log, cx| log.activity(title, cx));
         cx.emit(AgentEvent::AttentionNeeded(cue));
         Some(pending)
     }
 
     pub(super) fn report_outcome(&mut self, outcome: &AgentOutcome, cx: &mut Context<Self>) {
-        if let Some(log) = ActivityLog::try_global(cx) {
-            let text = format_activity(outcome);
-            log.update(cx, |log, cx| log.activity(text, cx));
-        }
-        #[cfg(test)]
-        cx.emit(AgentEvent::Activity(outcome.clone()));
+        let text = format_activity(outcome);
+        ActivityLog::raise(cx, |log, cx| log.activity(text, cx));
     }
 
     #[cfg(test)]
