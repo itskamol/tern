@@ -239,7 +239,7 @@ impl Keeper {
     /// asked next.
     pub fn attempt(typed: Option<Typed>, cx: &mut App) -> Task<Answer> {
         let Some(typed) = typed else {
-            return Self::first_question(cx);
+            return Self::first_question(false, cx);
         };
         let (since, work) =
             Self::open_off_thread(cx, move |store, path| open_typed(typed, path, store));
@@ -255,11 +255,23 @@ impl Keeper {
         cx.spawn(async move |_| Tried::from(answer.await))
     }
 
-    fn first_question(cx: &mut App) -> Task<Answer> {
+    /// [`Keeper::attempt`] with nothing typed, for a person's own click on "Unlock with the
+    /// Keychain": a spent try is given again, so the Keychain is read once more. Only an action
+    /// of the person's may call it (ADR 0003); an Agent's request never does.
+    pub fn attempt_by_click(cx: &mut App) -> Task<Answer> {
+        Self::first_question(true, cx)
+    }
+
+    fn first_question(click: bool, cx: &mut App) -> Task<Answer> {
         let (tell, told) = oneshot::channel();
-        let waiting = Self::keychain_then(cx, move |cx, _| {
+        let ask = move |cx: &mut App, _| {
             let _ = tell.send(Self::question(cx));
-        });
+        };
+        let waiting = if click {
+            Self::unlock_with_keychain(cx, ask)
+        } else {
+            Self::keychain_then(cx, ask)
+        };
         if !waiting {
             return Task::ready(Self::question(cx));
         }
