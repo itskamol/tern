@@ -66,11 +66,7 @@ fn with_pin_set(app: &mut gpui::TestApp) {
     app.update(|cx| {
         Keeper::put(vault_with("saved"), cx);
         let task = Keeper::set_pin("1234".into(), cx).unwrap();
-        cx.spawn(async move |cx| {
-            task.await.unwrap();
-            cx.update(Keeper::pin_stored);
-        })
-        .detach();
+        cx.spawn(async move |_| task.await.unwrap()).detach();
     });
     app.run_until_parked();
     app.update(Keeper::lock);

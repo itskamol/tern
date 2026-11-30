@@ -9,13 +9,18 @@ use std::time::Duration;
 
 use gpui::{App, AppContext, Global, Task};
 use tern_ssh::SecretString;
-use tern_vault::{Key, Vault, VaultError};
+use tern_vault::{Key, Vault};
 
 pub use crate::keeper_gate::{Ask, Opening, Pending, Tried, Typed};
 use crate::keeper_gate::{Gate, Need, Read, Waiter, adopt, open_typed, store_due, tried};
 use crate::keeper_recover::{KeychainRecovery, Recovery};
 pub(crate) use crate::keeper_store::{CredentialStore, OsCredentialStore, keychain};
 use crate::vault_pin;
+
+// The operations that change the vault along with a copy of it kept elsewhere: they reach the
+// keeper's own fields, so they are its child.
+#[path = "keeper_ops.rs"]
+mod ops;
 
 /// Lifecycle transition emitted by [`Keeper`] whenever the vault opens or locks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +65,25 @@ fn ordered<T>(written: &Mutex<u64>, ticket: u64, write: impl FnOnce() -> T) -> O
     }
     *last = ticket;
     Some(write())
+}
+
+/// Waits for `work`, then runs `done` in the app, even when the caller drops the returned task
+/// (a call is never left half done); the task hands the caller what `done` returned. `lost`
+/// answers when the app ended first.
+fn carry_out<T: 'static, U: 'static>(
+    work: Task<T>,
+    done: impl FnOnce(T, &mut App) -> U + 'static,
+    lost: impl FnOnce() -> U + 'static,
+    cx: &mut App,
+) -> Task<U> {
+    let (tx, rx) = async_channel::bounded(1);
+    cx.spawn(async move |cx| {
+        let out = work.await;
+        let said = cx.update(|cx| done(out, cx));
+        let _ = tx.send(said).await;
+    })
+    .detach();
+    cx.spawn(async move |_| rx.recv().await.unwrap_or_else(|_| lost()))
 }
 
 impl Keeper {
@@ -343,23 +367,33 @@ impl Keeper {
     /// Hands an unlocked vault back. With the Keychain opt-in on, the passphrase is stored
     /// the first time (and again after it changes).
     pub fn put(vault: Vault, cx: &mut App) {
+        if let Err(e) = Self::put_keeping_copy(vault, cx) {
+            tracing::warn!(error = %e, "vault_keychain_store_failed");
+        }
+    }
+
+    /// [`Keeper::put`], saying when the Keychain item could not be written. The vault is kept
+    /// either way.
+    fn put_keeping_copy(vault: Vault, cx: &mut App) -> Result<(), String> {
         let k = cx.global_mut::<Self>();
         let was_closed = k.open.is_none();
-        if store_due(
+        let stored = if store_due(
             k.keychain,
             k.keychain_current,
             k.gate.refused,
             k.gate.busy(),
         ) {
-            match k.store.store_passphrase(vault.passphrase()) {
-                Ok(()) => k.keychain_current = true,
-                Err(e) => tracing::warn!(error = %e, "vault_keychain_store_failed"),
-            }
-        }
+            k.store
+                .store_passphrase(vault.passphrase())
+                .inspect(|()| k.keychain_current = true)
+        } else {
+            Ok(())
+        };
         k.open = Some(vault);
         if was_closed {
             Self::emit(VaultTransition::Unlocked, cx);
         }
+        stored
     }
 
     /// Keeps a vault opened or created away from the keeper (a typed passphrase, a new vault),
@@ -375,8 +409,7 @@ impl Keeper {
     /// write. The vault stays in the keeper throughout, so other tabs keep reading it instead
     /// of finding it locked while scrypt runs. `None` when the vault is locked.
     pub fn store(key: Key, secret: SecretString, cx: &mut App) -> Option<Task<Result<(), String>>> {
-        Self::edit(cx, |v| v.set(key, secret))?;
-        Self::persist(cx)
+        Self::change(cx, |v| v.set(key, secret))
     }
 
     /// A copy of the open vault for work off the UI thread that may replace it (sync).
@@ -417,9 +450,15 @@ impl Keeper {
         }
     }
 
-    /// Changes the open vault in place; the caller then calls [`Keeper::persist`].
-    pub fn edit<R>(cx: &mut App, change: impl FnOnce(&mut Vault) -> R) -> Option<R> {
-        cx.global_mut::<Self>().open.as_mut().map(change)
+    /// Changes the open vault and writes it off the UI thread, in order with every other write.
+    /// The task says whether the write reached the disk. `None`, with nothing changed, when the
+    /// vault is locked.
+    pub fn change<R>(
+        cx: &mut App,
+        change: impl FnOnce(&mut Vault) -> R,
+    ) -> Option<Task<Result<(), String>>> {
+        change(cx.global_mut::<Self>().open.as_mut()?);
+        Self::persist(cx)
     }
 
     /// The Keychain opt-in: stores the open vault's passphrase now, or removes the item.
@@ -445,48 +484,9 @@ impl Keeper {
         Ok(())
     }
 
-    /// The vault was re-sealed under a new passphrase: the Keychain item, if any, is stale,
-    /// and so is the PIN's sealed copy, which is deleted: the PIN must be set again.
-    pub fn passphrase_changed(cx: &mut App) {
-        let k = cx.global_mut::<Self>();
-        k.keychain_current = false;
-        if k.pin {
-            k.pin = false;
-            if let Some(dir) = k.dir()
-                && let Err(e) = vault_pin::clear(dir, &*k.store)
-            {
-                tracing::warn!(error = %e, "vault_pin_clear_failed");
-            }
-        }
-    }
-
     /// Unlocking asks for the PIN first: one is set and there is a vault to open.
     pub fn pin_set(cx: &App) -> bool {
         cx.global::<Self>().pin && Self::exists(cx)
-    }
-
-    /// Seals the open vault's passphrase to `pin` off the UI thread. Call
-    /// [`Keeper::pin_stored`] when the task succeeds.
-    ///
-    /// # Errors
-    /// A message for the person when the vault is locked or the PIN is not 4 to 8 digits.
-    pub fn set_pin(pin: String, cx: &mut App) -> Result<Task<Result<(), String>>, String> {
-        if let Some(problem) = tern_vault::pin::problem(&pin) {
-            return Err(problem.into());
-        }
-        let k = cx.global::<Self>();
-        let Some(vault) = k.open.as_ref() else {
-            return Err("Unlock the vault first: its passphrase is what the PIN seals.".into());
-        };
-        let passphrase = vault.passphrase().clone();
-        let store = Arc::clone(&k.store);
-        let dir = k.dir().ok_or("There is no settings folder.")?.to_owned();
-        Ok(cx.background_spawn(async move { vault_pin::set(&dir, &passphrase, &pin, &*store) }))
-    }
-
-    /// The sealed passphrase is in the Keychain.
-    pub fn pin_stored(cx: &mut App) {
-        cx.global_mut::<Self>().pin = true;
     }
 
     /// Turns the PIN off and deletes its Keychain item.
@@ -502,38 +502,24 @@ impl Keeper {
     }
 
     /// Writes a copy of the open vault off the UI thread. Writes land in the order asked.
-    pub fn persist(cx: &mut App) -> Option<Task<Result<(), String>>> {
+    fn persist(cx: &mut App) -> Option<Task<Result<(), String>>> {
         let k = cx.global_mut::<Self>();
         let path = k.path.clone()?;
         let snapshot = k.open.as_ref()?.snapshot();
         k.ticket += 1;
         let ticket = k.ticket;
         let written = Arc::clone(&k.written);
-        Some(cx.background_spawn(async move {
+        let write = cx.background_spawn(async move {
             ordered(&written, ticket, || snapshot.save(&path))
                 .unwrap_or(Ok(()))
                 .map_err(|e| e.to_string())
-        }))
-    }
-
-    /// Re-seals the vault file under a new passphrase off the UI thread, in order with other
-    /// writes. Returns the vault, now open under the new passphrase.
-    pub fn rekey(
-        current: SecretString,
-        new: SecretString,
-        cx: &mut App,
-    ) -> Option<Task<Result<Vault, VaultError>>> {
-        let k = cx.global_mut::<Self>();
-        let path = k.path.clone()?;
-        k.ticket += 1;
-        let ticket = k.ticket;
-        let written = Arc::clone(&k.written);
-        Some(cx.background_spawn(async move {
-            ordered(&written, ticket, || {
-                Vault::change_passphrase(&path, current, new)
-            })
-            .unwrap_or(Err(VaultError::WrongPassphrase))
-        }))
+        });
+        Some(carry_out(
+            write,
+            |saved, _| saved,
+            || Err("tern quit before the vault was saved".into()),
+            cx,
+        ))
     }
 }
 
@@ -722,3 +708,7 @@ mod lock_tests;
 #[cfg(test)]
 #[path = "keeper_recovery_tests.rs"]
 mod recovery_tests;
+
+#[cfg(test)]
+#[path = "keeper_ops_tests.rs"]
+mod ops_tests;
