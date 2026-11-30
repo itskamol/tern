@@ -1293,3 +1293,77 @@ fn output_schema_allows_additive_broker_fields_for_forward_compatibility() {
         &tools[1]["outputSchema"],
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn undecodable_chunk_returns_malformed_response_error_in_mcp() {
+    use crate::agents::protocol::{BrokerMessage, write_json_line};
+
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("agent.sock");
+    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+
+    let broker = tokio::spawn(async move {
+        let (stream, _) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+        let (read_half, mut write_half) = stream.into_split();
+        let mut lines = BufReader::new(read_half).lines();
+        let _req = lines.next_line().await.unwrap().unwrap();
+
+        write_json_line(
+            &mut write_half,
+            &BrokerMessage::StdoutChunk {
+                data_b64: "!!!not-base64!!!".into(),
+            },
+        )
+        .await
+        .unwrap();
+        write_json_line(
+            &mut write_half,
+            &BrokerMessage::Result(BrokerResult::Ok {
+                data: json!({
+                    "host": "alpha",
+                    "exit_code": 0,
+                    "stdout": "ok\n",
+                    "stderr": "",
+                    "stdout_truncated": false,
+                    "stderr_truncated": false,
+                    "duration_ms": 5
+                }),
+            }),
+        )
+        .await
+        .unwrap();
+    });
+
+    let (mut client_tx, server_rx) = tokio::io::duplex(64 * 1024);
+    let (server_tx, client_rx) = tokio::io::duplex(64 * 1024);
+    let mut client_rx = BufReader::new(client_rx);
+    let server = tokio::spawn(serve_stdio(BufReader::new(server_rx), server_tx, sock));
+
+    let res = exchange(
+        &mut client_tx,
+        &mut client_rx,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "run_command", "arguments": { "host": "alpha", "command": "id" } }
+        }),
+    )
+    .await;
+
+    assert_eq!(res["result"]["isError"], true);
+    assert_eq!(res["result"]["structuredContent"]["error"], "ssh_error");
+    assert_eq!(
+        res["result"]["structuredContent"]["message"],
+        "received malformed response from tern broker"
+    );
+
+    drop(client_tx);
+    broker.await.unwrap();
+    server.await.unwrap().unwrap();
+}

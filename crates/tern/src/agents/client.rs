@@ -40,7 +40,7 @@ pub enum ClientError {
     #[error("broker read error ({0})")]
     ReadFailed(FrameError),
     #[error("malformed broker response ({0})")]
-    MalformedResponse(serde_json::Error),
+    MalformedResponse(String),
     #[error("broker closed connection unexpectedly")]
     ClosedUnexpectedly,
     #[cfg(not(unix))]
@@ -104,7 +104,7 @@ impl ClientSession {
     /// Reads the next broker frame, sending `BrokerRequest::Cancel` if `cancel_rx` fires.
     ///
     /// # Errors
-    /// Returns [`ClientError`] on cancellation, EOF, read error, or malformed JSON.
+    /// Returns [`ClientError`] on cancellation, EOF, read error, or a malformed response.
     pub async fn next_frame(&mut self) -> Result<ClientFrame, ClientError> {
         loop {
             let next = tokio::select! {
@@ -130,23 +130,21 @@ impl ClientSession {
                             return Ok(ClientFrame::Progress(message));
                         }
                         Ok(BrokerMessage::StdoutChunk { data_b64 }) => {
-                            if let Ok(bytes) =
-                                base64::engine::general_purpose::STANDARD.decode(&data_b64)
-                            {
-                                return Ok(ClientFrame::Stdout(bytes));
-                            }
+                            let bytes = base64::engine::general_purpose::STANDARD
+                                .decode(&data_b64)
+                                .map_err(|e| ClientError::MalformedResponse(e.to_string()))?;
+                            return Ok(ClientFrame::Stdout(bytes));
                         }
                         Ok(BrokerMessage::StderrChunk { data_b64 }) => {
-                            if let Ok(bytes) =
-                                base64::engine::general_purpose::STANDARD.decode(&data_b64)
-                            {
-                                return Ok(ClientFrame::Stderr(bytes));
-                            }
+                            let bytes = base64::engine::general_purpose::STANDARD
+                                .decode(&data_b64)
+                                .map_err(|e| ClientError::MalformedResponse(e.to_string()))?;
+                            return Ok(ClientFrame::Stderr(bytes));
                         }
                         Ok(BrokerMessage::Result(result)) => {
                             return Ok(ClientFrame::Result(result));
                         }
-                        Err(e) => return Err(ClientError::MalformedResponse(e)),
+                        Err(e) => return Err(ClientError::MalformedResponse(e.to_string())),
                     }
                 }
                 Ok(None) => return Err(ClientError::ClosedUnexpectedly),
@@ -318,5 +316,151 @@ mod tests {
         .err()
         .unwrap();
         assert!(matches!(err, ClientError::Unavailable(_)));
+    }
+
+    #[tokio::test]
+    async fn session_rejects_undecodable_stdout_chunk_as_malformed_response() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("agent.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            let (read_half, mut write_half) = stream.into_split();
+            let mut lines = BufReader::new(read_half).lines();
+            let _req = lines.next_line().await.unwrap().unwrap();
+
+            write_json_line(
+                &mut write_half,
+                &BrokerMessage::StdoutChunk {
+                    data_b64: base64::engine::general_purpose::STANDARD.encode(b"part1"),
+                },
+            )
+            .await
+            .unwrap();
+            write_json_line(
+                &mut write_half,
+                &BrokerMessage::StdoutChunk {
+                    data_b64: "!!!not-base64!!!".into(),
+                },
+            )
+            .await
+            .unwrap();
+            write_json_line(
+                &mut write_half,
+                &BrokerMessage::StdoutChunk {
+                    data_b64: base64::engine::general_purpose::STANDARD.encode(b"part2"),
+                },
+            )
+            .await
+            .unwrap();
+            write_json_line(
+                &mut write_half,
+                &BrokerMessage::Result(BrokerResult::Ok {
+                    data: json!({"ok": true}),
+                }),
+            )
+            .await
+            .unwrap();
+        });
+
+        let (_tx, rx) = watch::channel(false);
+        let mut session = ClientSession::connect(
+            &sock,
+            &BrokerRequest::ListHosts {
+                caller: Some("test".into()),
+                query: None,
+            },
+            rx,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            session.next_frame().await.unwrap(),
+            ClientFrame::Stdout(b"part1".to_vec())
+        );
+        let err = session.next_frame().await.unwrap_err();
+        assert!(
+            matches!(err, ClientError::MalformedResponse(_)),
+            "expected MalformedResponse, got {err:?}"
+        );
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn session_rejects_undecodable_stderr_chunk_as_malformed_response() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("agent.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            let (read_half, mut write_half) = stream.into_split();
+            let mut lines = BufReader::new(read_half).lines();
+            let _req = lines.next_line().await.unwrap().unwrap();
+
+            write_json_line(
+                &mut write_half,
+                &BrokerMessage::StderrChunk {
+                    data_b64: base64::engine::general_purpose::STANDARD.encode(b"warn1"),
+                },
+            )
+            .await
+            .unwrap();
+            write_json_line(
+                &mut write_half,
+                &BrokerMessage::StderrChunk {
+                    data_b64: "!!!not-base64!!!".into(),
+                },
+            )
+            .await
+            .unwrap();
+            write_json_line(
+                &mut write_half,
+                &BrokerMessage::StderrChunk {
+                    data_b64: base64::engine::general_purpose::STANDARD.encode(b"warn2"),
+                },
+            )
+            .await
+            .unwrap();
+            write_json_line(
+                &mut write_half,
+                &BrokerMessage::Result(BrokerResult::Ok {
+                    data: json!({"ok": true}),
+                }),
+            )
+            .await
+            .unwrap();
+        });
+
+        let (_tx, rx) = watch::channel(false);
+        let mut session = ClientSession::connect(
+            &sock,
+            &BrokerRequest::ListHosts {
+                caller: Some("test".into()),
+                query: None,
+            },
+            rx,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            session.next_frame().await.unwrap(),
+            ClientFrame::Stderr(b"warn1".to_vec())
+        );
+        let err = session.next_frame().await.unwrap_err();
+        assert!(
+            matches!(err, ClientError::MalformedResponse(_)),
+            "expected MalformedResponse, got {err:?}"
+        );
+        server.await.unwrap();
     }
 }
