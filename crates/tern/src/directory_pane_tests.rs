@@ -269,3 +269,205 @@ fn sort_by_name_size_and_modified_is_stable() {
     pane.sort_by(SortKey::Modified);
     assert_eq!(shown(&pane), ["b.txt", "c.txt", "a.txt"]);
 }
+
+impl Rig {
+    /// Makes `change` in the folder the pane shows: runs it on this source, then takes the
+    /// listing the pane asks for after it. What it said about a failure comes back too.
+    async fn change(&self, pane: &mut DirectoryPane, change: Change) -> Option<String> {
+        let Ok(Some(run)) = pane.change(change) else {
+            panic!("the names are fine and it changes something");
+        };
+        let rt = tokio::runtime::Handle::current();
+        let done = run.run(&rt, self.source.clone()).await;
+        let ask = pane.after(&done);
+        let answer = ask.run(&rt, self.source.clone()).await;
+        assert!(matches!(
+            pane.accept(answer),
+            Outcome::Listed { moved: false }
+        ));
+        done.failure().map(str::to_owned)
+    }
+
+    async fn open(&self, show_hidden: bool) -> DirectoryPane {
+        let mut pane = DirectoryPane::new(show_hidden);
+        self.list(&mut pane, Place::Path(self.dir.clone())).await;
+        pane
+    }
+}
+
+#[tokio::test]
+async fn a_new_folder_is_made_and_listed() {
+    both(async |rig| {
+        rig.touch("a.txt", 1);
+        let mut pane = rig.open(false).await;
+
+        let failure = rig
+            .change(
+                &mut pane,
+                Change::NewFolder {
+                    name: " docs ".into(),
+                },
+            )
+            .await;
+
+        assert_eq!(failure, None);
+        assert!(
+            rig.disk.join("docs").is_dir(),
+            "trimmed, in the folder shown"
+        );
+        assert_eq!(shown(&pane), ["docs", "a.txt"]);
+        assert_eq!(pane.notice, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_rename_moves_the_entry_and_lists_the_folder_with_the_new_name_picked_no_more() {
+    both(async |rig| {
+        rig.touch("old.txt", 1);
+        rig.touch("keep.txt", 1);
+        let mut pane = rig.open(false).await;
+        pane.click_row(0, false, false);
+        pane.click_row(1, true, false);
+
+        let failure = rig
+            .change(
+                &mut pane,
+                Change::Rename {
+                    from: rig.at("old.txt"),
+                    name: "new.txt".into(),
+                },
+            )
+            .await;
+
+        assert_eq!(failure, None);
+        assert!(rig.disk.join("new.txt").exists() && !rig.disk.join("old.txt").exists());
+        assert_eq!(shown(&pane), ["keep.txt", "new.txt"]);
+        assert_eq!(
+            picked(&pane),
+            ["keep.txt"],
+            "the row that is gone is not picked"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_rename_to_the_name_it_has_changes_nothing() {
+    both(async |rig| {
+        rig.touch("same.txt", 1);
+        let pane = rig.open(false).await;
+        let run = pane.change(Change::Rename {
+            from: rig.at("same.txt"),
+            name: " same.txt".into(),
+        });
+        assert!(matches!(run, Ok(None)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn delete_removes_every_path_and_lists_the_folder_again() {
+    both(async |rig| {
+        rig.touch("a.txt", 1);
+        rig.touch("b.txt", 1);
+        rig.touch("c.txt", 1);
+        let mut pane = rig.open(false).await;
+
+        let failure = rig
+            .change(
+                &mut pane,
+                Change::Delete {
+                    paths: vec![rig.at("a.txt"), rig.at("c.txt")],
+                },
+            )
+            .await;
+
+        assert_eq!(failure, None);
+        assert_eq!(shown(&pane), ["b.txt"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_change_that_failed_says_why_and_the_folder_is_listed_again_all_the_same() {
+    both(async |rig| {
+        std::fs::create_dir(rig.disk.join("taken")).unwrap();
+        rig.touch("a.txt", 1);
+        let mut pane = rig.open(false).await;
+        let gone_meanwhile = rig.at("a.txt");
+        std::fs::remove_file(rig.disk.join("a.txt")).unwrap();
+        rig.touch("b.txt", 1);
+
+        let failures = [
+            rig.change(
+                &mut pane,
+                Change::NewFolder {
+                    name: "taken".into(),
+                },
+            )
+            .await,
+            rig.change(
+                &mut pane,
+                Change::Rename {
+                    from: gone_meanwhile.clone(),
+                    name: "z.txt".into(),
+                },
+            )
+            .await,
+            rig.change(
+                &mut pane,
+                Change::Delete {
+                    paths: vec![gone_meanwhile],
+                },
+            )
+            .await,
+        ];
+
+        for (failure, what) in failures.iter().zip(["make the folder", "rename", "delete"]) {
+            let text = failure.as_deref().unwrap();
+            assert!(text.starts_with(&format!("Could not {what}: ")), "{text}");
+            assert!(!text.ends_with('.'), "{text}");
+        }
+        assert_eq!(
+            pane.notice, failures[2],
+            "the notice line keeps the words once the folder is listed again"
+        );
+        assert_eq!(
+            shown(&pane),
+            ["taken", "b.txt"],
+            "listed again after a failure"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_name_that_is_not_one_is_refused_in_one_wording_before_anything_runs() {
+    both(async |rig| {
+        let pane = rig.open(false).await;
+        for bad in ["", "   ", ".", "..", "a/b", "../x", "a\0"] {
+            let made = pane.change(Change::NewFolder { name: bad.into() });
+            assert_eq!(
+                made.unwrap_err(),
+                format!("{:?} is not a folder name", bad.trim())
+            );
+            let renamed = pane.change(Change::Rename {
+                from: rig.at("x"),
+                name: bad.into(),
+            });
+            assert_eq!(
+                renamed.unwrap_err(),
+                format!("{:?} is not a name", bad.trim())
+            );
+        }
+        for fine in ["docs", ".hidden", "a b", "..x", "naïve"] {
+            assert!(matches!(
+                pane.change(Change::NewFolder { name: fine.into() }),
+                Ok(Some(_))
+            ));
+        }
+        assert_eq!(std::fs::read_dir(&rig.disk).unwrap().count(), 0);
+    })
+    .await;
+}
