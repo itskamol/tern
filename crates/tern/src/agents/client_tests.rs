@@ -369,6 +369,9 @@ async fn the_same_read_error_on_a_read_only_request_is_tern_not_running() {
     );
 }
 
+// At `classify` and not at the client's interface on purpose: a broker that hangs up cannot be
+// made to do it before the request is written, so the same failure would sometimes be seen when
+// the answer is read instead.
 #[test]
 fn a_failed_write_is_outcome_unknown_for_a_command_and_tern_not_running_when_read_only() {
     let broken_pipe = || ClientError::WriteFailed(io::Error::from(io::ErrorKind::BrokenPipe));

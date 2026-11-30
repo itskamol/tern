@@ -981,6 +981,82 @@ fn headless_login_fails_closed_on_locked_vault_unknown_host_key_and_2fa() {
     );
 }
 
+/// ADR 0003: an Agent's own request for a locked vault waits for the person; it never starts a
+/// Keychain read. The keeper sits over an in-memory store that would answer, to count the reads.
+#[cfg(unix)]
+#[test]
+fn an_agents_request_for_a_locked_vault_does_not_read_the_keychain() {
+    let dir = tempfile::tempdir().unwrap();
+    let user_key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let key_server =
+        TestSshServer::start(ServerAuth::PublicKey(user_key.public_key().clone()), |_| {
+            ExecReply::ok("vault-ok\n")
+        });
+    let known_hosts = key_server.write_known_hosts(dir.path());
+    let vault_conn = Connection {
+        name: "vault-host".into(),
+        host: "127.0.0.1".into(),
+        port: key_server.port,
+        user: "deploy".into(),
+        vault_key: Some("deploy-key".into()),
+        ..Connection::default()
+    };
+    let store = Arc::new(crate::keeper_store::MemoryStore::holding("master-pass"));
+
+    let mut app = TestApp::new();
+    app.update(|cx| {
+        SshRuntime::install(cx).unwrap();
+        let mut vault = Vault::new(SecretString::from("master-pass"));
+        vault.set(
+            Key::SshKey {
+                name: "deploy-key".into(),
+            },
+            SecretString::from("key".to_owned()),
+        );
+        let path = dir.path().join("vault.age");
+        std::fs::write(&path, b"locked fixture").unwrap();
+        Keeper::install_at_with_store(
+            path,
+            true,
+            Arc::clone(&store) as Arc<dyn crate::keeper_store::CredentialStore>,
+            cx,
+        );
+        Keeper::adopt(vault, cx);
+        Keeper::lock(cx);
+    });
+    let rig = CoordinatorRig::install(
+        &mut app,
+        dir.path().to_path_buf(),
+        known_hosts,
+        vec![vault_conn],
+    );
+    let mcp = McpHarness::start(socket_path(dir.path()), &app);
+
+    mcp.send(json!({
+        "jsonrpc": "2.0",
+        "id": "v-1",
+        "method": "tools/call",
+        "params": {
+            "name": "run_command",
+            "arguments": { "host": "vault-host", "command": "id" }
+        }
+    }));
+    let (id, _) = rig.wait_for_decision(&mut app);
+    rig.answer(&mut app, id, CHOICE_ALLOW_ONCE);
+    wait_until(&mut app, |app| rig.has_vault_unlock(app));
+    assert_eq!(store.reads(), 0, "the Agent's request waits for the person");
+    app.update(|cx| {
+        rig.decisions
+            .update(cx, |d, cx| d.cancel_agent_vault_unlocks(cx));
+    });
+    let v1 = mcp.recv_id("v-1", &app);
+    assert_eq!(
+        v1["result"]["structuredContent"]["error"],
+        "user_action_required"
+    );
+    assert_eq!(store.reads(), 0, "and giving up does not read it either");
+}
+
 #[cfg(unix)]
 #[test]
 fn list_hosts_query_ranks_exact_match_first_and_reports_grant_active() {
