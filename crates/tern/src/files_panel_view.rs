@@ -8,9 +8,9 @@ use std::time::SystemTime;
 use gpui::AppContext as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, ClickEvent, Context, ExternalPaths, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement,
-    Styled, Window, div, px, uniform_list,
+    AnyElement, ClickEvent, Context, Entity, ExternalPaths, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px, uniform_list,
 };
 
 use crate::empty_state;
@@ -22,6 +22,7 @@ use crate::files_panel_send::send_button;
 use crate::files_tab_parts::{action, icon_button};
 use crate::files_text;
 use crate::icons::{self, icon};
+use crate::text_input::TextInput;
 use crate::theme::MONO_FONT;
 
 /// Row height, header and column widths. The Files tab's row and header sizes, with Size and
@@ -169,6 +170,10 @@ impl FilesPanel {
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             )
             .child(
+                icon_button("files-panel-mkdir".into(), icons::PLUS, &t)
+                    .on_click(cx.listener(|this, _, w, cx| this.start_new_folder(w, cx))),
+            )
+            .child(
                 div()
                     .id("files-panel-dotfiles")
                     .flex_none()
@@ -287,10 +292,59 @@ impl FilesPanel {
             .into_any_element()
     }
 
+    fn edit_field(&self, input: Entity<TextInput>) -> AnyElement {
+        let t = self.theme;
+        div()
+            .flex_1()
+            .min_w_0()
+            .h(px(ROW_HEIGHT - 6.))
+            .px(px(6.))
+            .flex()
+            .items_center()
+            .rounded(px(5.))
+            .border_1()
+            .border_color(t.accent)
+            .bg(t.row_hover)
+            .overflow_hidden()
+            .child(input)
+            .into_any_element()
+    }
+
+    fn new_folder_row(&self, input: Entity<TextInput>) -> AnyElement {
+        let t = self.theme;
+        let with_modified = self.width >= MODIFIED_MIN_PANEL;
+        div()
+            .id("files-panel-new-folder")
+            .w_full()
+            .h(px(ROW_HEIGHT))
+            .flex_none()
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .bg(t.row_active)
+            .text_size(px(12.))
+            .child(
+                icon(icons::FOLDER)
+                    .size(px(ICON_WIDTH))
+                    .flex_none()
+                    .text_color(t.accent),
+            )
+            .child(self.edit_field(input))
+            .child(div().w(px(SIZE_WIDTH)).flex_none())
+            .when(with_modified, |el| {
+                el.child(div().w(px(MODIFIED_WIDTH)).flex_none())
+            })
+            .into_any_element()
+    }
+
     fn body(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let load = self.load();
         let count = self.model.dir().map_or(0, |d| d.visible_len());
+        let making = matches!(self.model.edit(), Some(Edit::NewFolder))
+            .then(|| self.edit_input.clone())
+            .flatten();
         match load {
             Load::Failed(why) => div()
                 .p(px(12.))
@@ -310,7 +364,7 @@ impl FilesPanel {
                 )
                 .into_any_element(),
             Load::Loading if count == 0 => self.note("Loading…").into_any_element(),
-            _ if count == 0 => div()
+            _ if count == 0 && making.is_none() => div()
                 .flex_1()
                 .flex()
                 .items_center()
@@ -321,14 +375,24 @@ impl FilesPanel {
                     "This folder is empty.",
                 ))
                 .into_any_element(),
-            _ => uniform_list(
-                "files-panel-rows",
-                count,
-                cx.processor(|this, range, _, cx| this.rows(range, cx)),
-            )
-            .flex_1()
-            .min_h_0()
-            .into_any_element(),
+            _ => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .children(making.map(|input| self.new_folder_row(input)))
+                .when(count > 0, |el| {
+                    el.child(
+                        uniform_list(
+                            "files-panel-rows",
+                            count,
+                            cx.processor(|this, range, _, cx| this.rows(range, cx)),
+                        )
+                        .flex_1()
+                        .min_h_0(),
+                    )
+                })
+                .into_any_element(),
         }
     }
 
@@ -352,7 +416,7 @@ impl FilesPanel {
             .map(|(ix, e)| {
                 let selected = self.model.is_picked(&e.path);
                 let renaming = matches!(&edit, Some(Edit::Rename(p)) if *p == e.path)
-                    .then(|| self.rename_input.clone())
+                    .then(|| self.edit_input.clone())
                     .flatten();
                 let renaming_none = renaming.is_none();
                 let dragged = renaming_none.then(|| self.dragged_rows(ix)).flatten();
@@ -422,20 +486,7 @@ impl FilesPanel {
                     )
                     .child(match renaming {
                         // The field in the name's place, on the Files tab's input frame.
-                        Some(input) => div()
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(ROW_HEIGHT - 6.))
-                            .px(px(6.))
-                            .flex()
-                            .items_center()
-                            .rounded(px(5.))
-                            .border_1()
-                            .border_color(t.accent)
-                            .bg(t.row_hover)
-                            .overflow_hidden()
-                            .child(input)
-                            .into_any_element(),
+                        Some(input) => self.edit_field(input),
                         None => div()
                             .flex_1()
                             .min_w_0()
@@ -517,7 +568,7 @@ impl FilesPanel {
 
 impl Render for FilesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.settle_rename(window, cx);
+        self.settle_edit(window, cx);
         let t = self.theme;
         let shown = self.model.shown();
         let header = div()
@@ -620,6 +671,7 @@ impl Render for FilesPanel {
                     EditKey::Cancel => this.cancel_edit(w, cx),
                     EditKey::Copy => this.copy_rows(cx),
                     EditKey::Paste => this.paste(cx),
+                    EditKey::Step { delta, extend } => this.step(delta, extend, cx),
                 }
                 cx.stop_propagation();
             }))

@@ -76,9 +76,10 @@ impl FilesView {
             return cx.stop_propagation();
         }
         let side = self.active;
+        let shift = e.keystroke.modifiers.shift;
         match key {
-            "down" if plain => self.step(side, 1, cx),
-            "up" if plain => self.step(side, -1, cx),
+            "down" if plain && !e.keystroke.modifiers.alt => self.step(side, 1, shift, cx),
+            "up" if plain && !e.keystroke.modifiers.alt => self.step(side, -1, shift, cx),
             "enter" if plain => {
                 if let Some(ix) = self.panels[side].anchor_row() {
                     self.open_row(side, ix, cx);
