@@ -226,3 +226,94 @@ async fn handle_client_error<WErr: AsyncWrite + Unpin>(
         }
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::time::Duration;
+
+    use base64::Engine as _;
+    use serde_json::json;
+    use tokio::io::{AsyncBufReadExt as _, BufReader};
+    use tokio::net::UnixListener;
+
+    use super::*;
+    use crate::agents::protocol::{BrokerMessage, write_json_line};
+
+    #[tokio::test]
+    async fn run_client_reports_malformed_response_and_stops_on_undecodable_chunk() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("agent.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            let (read_half, mut write_half) = stream.into_split();
+            let mut lines = BufReader::new(read_half).lines();
+            let _req = lines.next_line().await.unwrap().unwrap();
+
+            write_json_line(
+                &mut write_half,
+                &BrokerMessage::StdoutChunk {
+                    data_b64: base64::engine::general_purpose::STANDARD.encode(b"part1"),
+                },
+            )
+            .await
+            .unwrap();
+            write_json_line(
+                &mut write_half,
+                &BrokerMessage::StdoutChunk {
+                    data_b64: "!!!not-base64!!!".into(),
+                },
+            )
+            .await
+            .unwrap();
+            write_json_line(
+                &mut write_half,
+                &BrokerMessage::StdoutChunk {
+                    data_b64: base64::engine::general_purpose::STANDARD.encode(b"part2"),
+                },
+            )
+            .await
+            .unwrap();
+            write_json_line(
+                &mut write_half,
+                &BrokerMessage::Result(BrokerResult::Ok {
+                    data: json!({ "exit_code": 0 }),
+                }),
+            )
+            .await
+            .unwrap();
+        });
+
+        let (_tx, rx) = watch::channel(false);
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let code = run_client(
+            &sock,
+            ExecCliArgs {
+                host: "alpha".into(),
+                command: "cat file".into(),
+                timeout_secs: None,
+            },
+            &mut stdout,
+            &mut stderr,
+            rx,
+        )
+        .await
+        .unwrap();
+
+        server.await.unwrap();
+        assert_eq!(code, 1);
+        assert_eq!(stdout, b"part1");
+        let stderr_text = String::from_utf8(stderr).unwrap();
+        assert!(
+            stderr_text.contains("tern exec: malformed broker response ("),
+            "unexpected stderr: {stderr_text:?}"
+        );
+    }
+}
