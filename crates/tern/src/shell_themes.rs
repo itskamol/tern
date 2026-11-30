@@ -1,7 +1,7 @@
 //! The shell's side of the theme picker: opening the overlay entity, previewing schemes on open
 //! tabs, saving or reverting settings, and handing the entity handle to the overlay slot.
 
-use gpui::{AppContext as _, Context, Entity, Window};
+use gpui::{Context, Entity, Window};
 
 use super::Shell;
 use crate::theme_picker::{ThemePicker, ThemePickerEvent, ThemeTarget};
@@ -13,21 +13,20 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.open_overlay(crate::main_area::Overlay::Theme, cx) {
-            return;
-        }
         let saved = self.theme_value(&target);
         let theme = self.theme;
-        let handle = cx.new(|cx| ThemePicker::new(target, saved, theme, cx));
-        let sub = cx.subscribe_in(&handle, window, |shell, _, event, window, cx| {
-            shell.on_theme_picker_event(event, window, cx);
-        });
-        self.theme_picker = Some((handle, sub));
-        self.apply_focus(window, cx);
+        self.mount_overlay(
+            crate::main_area::Overlay::Theme,
+            window,
+            cx,
+            |cx| ThemePicker::new(target, saved, theme, cx),
+            Self::on_theme_picker_event,
+            |shell, mounted| shell.theme_picker = Some(mounted),
+        );
     }
 
     pub(super) fn theme_picker(&self) -> Option<Entity<ThemePicker>> {
-        self.theme_picker.as_ref().map(|(p, _)| p.clone())
+        self.theme_picker.as_ref().map(|m| m.entity.clone())
     }
 
     pub(super) fn retheme_theme_picker(&self, cx: &mut Context<Self>) {
@@ -105,8 +104,8 @@ impl Shell {
 
     /// Drops the theme picker when replaced by another overlay, reverting any unsaved preview.
     pub(super) fn discard_theme_picker(&mut self, cx: &mut Context<Self>) {
-        if let Some((picker, _)) = self.theme_picker.take() {
-            let (target, saved) = picker.read(cx).revert_state();
+        if let Some(mounted) = self.theme_picker.take() {
+            let (target, saved) = mounted.entity.read(cx).revert_state();
             self.set_theme_value(&target, saved.as_deref(), false, cx);
         }
     }

@@ -1,25 +1,12 @@
 //! The shell's side of the import sheet: opening the overlay entity, reacting to its events,
 //! and keeping its theme in sync.
 
-use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Subscription, Window,
-};
+use gpui::{Context, Entity, Window};
 #[cfg(test)]
 use tern_ssh::HostEntry;
 
 use super::Shell;
 use crate::import_sheet::{ImportSheet, ImportSheetEvent};
-
-pub(super) struct ImportHandle {
-    entity: Entity<ImportSheet>,
-    _sub: Subscription,
-}
-
-impl ImportHandle {
-    pub(super) fn focus(&self, cx: &App) -> FocusHandle {
-        self.entity.focus_handle(cx)
-    }
-}
 
 impl Shell {
     pub(crate) fn open_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -47,19 +34,18 @@ impl Shell {
         cx: &mut Context<Self>,
         build: impl FnOnce(&mut Context<ImportSheet>) -> ImportSheet,
     ) {
-        if !self.open_overlay(crate::main_area::Overlay::Import, cx) {
-            return;
-        }
-        let entity = cx.new(build);
-        let sub = cx.subscribe_in(&entity, window, |shell, _, event, window, cx| {
-            shell.on_import_event(event, window, cx);
-        });
-        self.import = Some(ImportHandle { entity, _sub: sub });
-        self.apply_focus(window, cx);
+        self.mount_overlay(
+            crate::main_area::Overlay::Import,
+            window,
+            cx,
+            build,
+            Self::on_import_event,
+            |shell, mounted| shell.import = Some(mounted),
+        );
     }
 
     pub(super) fn import_sheet(&self) -> Option<Entity<ImportSheet>> {
-        self.import.as_ref().map(|h| h.entity.clone())
+        self.import.as_ref().map(|m| m.entity.clone())
     }
 
     pub(super) fn retheme_import(&self, cx: &mut Context<Self>) {
