@@ -10,6 +10,7 @@ use super::hostlist::Recent;
 use super::testing::TestShell;
 use crate::connections::{self, Connection};
 use crate::keymap::ShortcutId;
+use crate::saved_connections::{Origin, SavedConnections};
 use crate::settings::Settings;
 use crate::snippets::{self, Snippet};
 use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
@@ -187,4 +188,37 @@ fn the_window_leaves_every_other_folder_alone() {
     assert!(out.status.success(), "child failed:\n{log}");
     assert!(log.contains("1 passed"), "child did not run:\n{log}");
     assert_eq!(contents(decoy.path()), before, "the decoy folder changed");
+}
+
+/// Whatever changes the catalog, the open Files tab lists the new hosts: no caller has to say so.
+#[test]
+fn an_open_files_tab_lists_a_host_the_catalog_just_gained() {
+    let dir = tempfile::tempdir().unwrap();
+    seed(dir.path(), "given", 300.0);
+    let mut shell = TestShell::open(dir.path());
+    shell.update(|s, window, cx| s.open_files_tab(None, window, cx));
+    shell.update(|_, _, cx| {
+        SavedConnections::global(cx).update(cx, |saved, cx| {
+            saved
+                .save(None, host("later-host"), Origin::Local, cx)
+                .unwrap();
+        });
+    });
+
+    let listed = shell.read(|s, cx| {
+        s.tabs
+            .iter()
+            .flat_map(|t| t.panes())
+            .find_map(|p| match &p.content {
+                super::Content::Files(view) => Some(
+                    view.read(cx)
+                        .hosts
+                        .iter()
+                        .map(|h| h.alias.clone())
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            })
+    });
+    assert_eq!(listed, Some(names(&["given-host", "later-host"])));
 }
