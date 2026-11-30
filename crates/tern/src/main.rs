@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(target_os = "macos")]
+mod activity_log;
 mod agent_menu;
 mod agents;
 mod alloc;
@@ -256,6 +257,7 @@ fn main() {
                 cx.quit();
                 return;
             }
+            activity_log::ActivityLog::install(cx);
             let decisions = decision_center::DecisionCenter::install(cx);
             let coordinator =
                 agents::coordinator::AgentCoordinator::install(settings::dir(), decisions, cx);
@@ -275,7 +277,8 @@ fn main() {
                 }
             };
             if let Some(err) = coordinator.update(cx, |c, _| c.take_startup_error()) {
-                let _ = window.update(cx, |shell, _, cx| shell.alert_failed(err, cx));
+                activity_log::ActivityLog::global(cx)
+                    .update(cx, |log, cx| log.alert_failed(err, cx));
             }
             if let Some(target) = target {
                 let _ = window.update(cx, |shell, window, cx| {

@@ -297,6 +297,7 @@ pub(crate) fn open_main_window_in(
         .detach();
         shell.check_for_updates(cx);
         shell.start_auto_sync(window, cx);
+        shell.attach_activity_log(cx);
         shell.attach_agents(cx);
     })?;
     // With no tab open nothing else holds focus, and gpui only dispatches key bindings along

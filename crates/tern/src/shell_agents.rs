@@ -36,8 +36,8 @@ impl Shell {
                 }
                 cx.notify();
             }),
-            cx.subscribe(&decisions, |s, _, event: &DecisionEvent, _| {
-                s.record_decision_message(&event.question);
+            cx.subscribe(&decisions, |s, _, event: &DecisionEvent, cx| {
+                s.record_decision_message(&event.question, cx);
             }),
             cx.observe(&coordinator, |_, _, cx| cx.notify()),
             cx.subscribe(&coordinator, |s, _, event: &AgentEvent, cx| {

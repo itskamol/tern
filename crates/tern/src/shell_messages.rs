@@ -6,9 +6,9 @@ use std::time::{Instant, SystemTime};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Anchor, AnyElement, Context, Entity, InteractiveElement, IntoElement, MouseDownEvent,
-    ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Task, Window,
-    anchored, deferred, div, point, px,
+    Anchor, AnyElement, App, Context, Entity, InteractiveElement, IntoElement, MouseDownEvent,
+    ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    Task, Window, anchored, deferred, div, point, px,
 };
 
 #[path = "shell_decision_card.rs"]
@@ -20,10 +20,11 @@ use decision_card::ChoiceCard;
 pub(crate) use toast::{Alert, CubicBezier};
 
 use super::Shell;
+use crate::activity_log::{ActivityLog, LogEvent};
 use crate::clipboard::Answer;
 use crate::decision_center::{DecisionCenter, DecisionKind};
 use crate::decisions::{DecisionChoice, DecisionId};
-use crate::messages::{Kind, Messages, Place, SHOWN_FOR, Work};
+use crate::messages::{Entry, Place, SHOWN_FOR, Work};
 use crate::session::Session;
 use crate::theme::{SPACE_SM, TITLEBAR_HEIGHT};
 
@@ -80,66 +81,72 @@ pub(super) struct ActivityUi {
     snackbars: toast::Snackbars,
     /// Which Decision currently has its full multi-line command expanded.
     expanded_decision: Option<DecisionId>,
-    messages: Messages,
     list_state: ListState,
     /// The one wake-up for when the newest Activity's time is up; a newer one replaces it.
     wake: Option<Task<()>>,
+    /// This window's view of the app-owned [`ActivityLog`].
+    _subs: Vec<Subscription>,
 }
 
 impl Shell {
-    /// An Activity: "Copied 3 files", "Synced". Quiet, in the status line or the titlebar.
-    pub(crate) fn activity(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.activity.messages.raise(
-            Kind::Activity,
-            text,
-            false,
-            false,
-            SystemTime::now(),
-            Instant::now(),
-        );
-        // Only the newest Activity shows, so only its time needs a repaint: replacing the task
-        // drops the older wait.
+    /// Watches the app-owned [`ActivityLog`]: it repaints with the log and shows what is raised
+    /// from now on. What was raised while no window was open is in the list, not replayed.
+    pub(super) fn attach_activity_log(&mut self, cx: &mut Context<Self>) {
+        let log = ActivityLog::global(cx);
+        self.activity._subs = vec![
+            cx.observe(&log, |_, _, cx| cx.notify()),
+            cx.subscribe(&log, |s, _, event: &LogEvent, cx| match event {
+                LogEvent::Activity => s.wake_when_activity_ends(cx),
+                LogEvent::Failure(text) => s.show_snackbar(Alert::failure(text.clone()), cx),
+            }),
+        ];
+        if log.read(cx).showing(Instant::now(), true).is_some() {
+            self.wake_when_activity_ends(cx);
+        }
+    }
+
+    /// Only the newest Activity shows, so only its time needs a repaint: replacing the task
+    /// drops the older wait.
+    fn wake_when_activity_ends(&mut self, cx: &mut Context<Self>) {
         self.activity.wake = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SHOWN_FOR).await;
             this.update(cx, |_, cx| cx.notify()).ok();
         }));
-        cx.notify();
+    }
+
+    /// An Activity: "Copied 3 files", "Synced". Quiet, in the status line or the titlebar.
+    /// Forwards to the [`ActivityLog`].
+    pub(crate) fn activity(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        ActivityLog::global(cx).update(cx, |log, cx| log.activity(text, cx));
     }
 
     /// Work in progress shown as an Activity ("Downloading\u{2026}"), replaced in place until
-    /// [`Self::end_progress_activity`]. Repaints only when what shows changed.
+    /// [`Self::end_progress_activity`].
     pub(crate) fn progress_activity(
         &mut self,
         work: Work,
         text: impl Into<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.activity.messages.set_progress(work, text) {
-            cx.notify();
-        }
+        ActivityLog::global(cx).update(cx, |log, cx| log.set_progress(work, text, cx));
     }
 
     pub(crate) fn end_progress_activity(&mut self, work: Work, cx: &mut Context<Self>) {
-        if self.activity.messages.end_progress(work) {
-            cx.notify();
-        }
+        ActivityLog::global(cx).update(cx, |log, cx| log.end_progress(work, cx));
     }
 
     /// An Alert for something that did not work, with no action.
     pub(crate) fn alert_failed(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.alert(Alert::failure(text), cx);
+        let text: SharedString = text.into();
+        ActivityLog::global(cx).update(cx, |log, cx| log.alert_failed(text.to_string(), cx));
     }
 
     /// An Alert: a failure, or a message with one action. The snackbar, kept in the list too.
+    /// Its action needs this window, so the log is only told to keep the entry.
     pub(crate) fn alert(&mut self, alert: Alert, cx: &mut Context<Self>) {
-        self.activity.messages.raise(
-            Kind::Alert,
-            alert.text(),
-            alert.has_action(),
-            alert.failed(),
-            SystemTime::now(),
-            Instant::now(),
-        );
+        ActivityLog::global(cx).update(cx, |log, cx| {
+            log.keep_alert(alert.text(), alert.has_action(), alert.failed(), cx);
+        });
         self.show_snackbar(alert, cx);
     }
 
@@ -152,24 +159,17 @@ impl Shell {
     }
 
     /// The Activity on screen now and where it goes.
-    fn activity_now(&self) -> Option<(Place, SharedString)> {
+    fn activity_now(&self, cx: &App) -> Option<(Place, SharedString)> {
         let status_line = self.status_line_showing();
-        self.activity
-            .messages
+        ActivityLog::global(cx)
+            .read(cx)
             .showing(Instant::now(), status_line)
             .map(|(place, text)| (place, SharedString::from(text.to_owned())))
     }
 
-    /// Records a newly enqueued Decision in the window's Activity history.
-    pub(super) fn record_decision_message(&mut self, question: &str) {
-        self.activity.messages.raise(
-            Kind::Decision,
-            question,
-            false,
-            false,
-            SystemTime::now(),
-            Instant::now(),
-        );
+    /// Records a newly enqueued Decision in the Activity list.
+    pub(super) fn record_decision_message(&mut self, question: &str, cx: &mut Context<Self>) {
+        ActivityLog::global(cx).update(cx, |log, cx| log.keep_decision(question, cx));
     }
 
     /// A session holds a clipboard write (the setting is Ask): its Decision waits in line. A
@@ -290,8 +290,8 @@ impl Shell {
     }
 
     /// The Activity on screen now, for the status line and for the titlebar: at most one is set.
-    pub(super) fn activity_slots(&self) -> (Option<SharedString>, Option<SharedString>) {
-        match self.activity_now() {
+    pub(super) fn activity_slots(&self, cx: &App) -> (Option<SharedString>, Option<SharedString>) {
+        match self.activity_now(cx) {
             Some((Place::StatusLine, text)) => (Some(text), None),
             Some((Place::Titlebar, text)) => (None, Some(text)),
             Some((Place::Snackbar | Place::Card, _)) | None => (None, None),
@@ -336,9 +336,14 @@ impl Shell {
         }
         let t = self.theme;
         let now = SystemTime::now();
-        let entries = self.activity.messages.list();
-        let empty = entries.len() == 0;
-        let rows = entries.rev().enumerate().map(|(ix, e)| {
+        let entries: Vec<Entry> = ActivityLog::global(cx)
+            .read(cx)
+            .entries()
+            .rev()
+            .cloned()
+            .collect();
+        let empty = entries.is_empty();
+        let rows = entries.into_iter().enumerate().map(|(ix, e)| {
             div()
                 .id(("activity-row", ix))
                 .px(px(8.))
@@ -352,7 +357,7 @@ impl Shell {
                         .flex_1()
                         .min_w_0()
                         .when(e.failed, |el| el.text_color(t.danger))
-                        .child(SharedString::from(e.text.clone())),
+                        .child(SharedString::from(e.text)),
                 )
                 .child(
                     div()
