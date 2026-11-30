@@ -535,6 +535,91 @@ mod tests {
         assert_eq!(k2.bindings().len(), expected_count - 1);
     }
 
+    /// The fixed chords of each platform as they were before the command table listed them:
+    /// the menu's, the clipboard's and the terminal's.
+    const FIXED_BEFORE_TABLE_MAC: [&str; 10] = [
+        "cmd-q",
+        "cmd-h",
+        "alt-cmd-h",
+        "cmd-m",
+        "cmd-c",
+        "cmd-v",
+        "cmd-a",
+        "ctrl-cmd-f",
+        "cmd-z",
+        "shift-cmd-z",
+    ];
+    const FIXED_BEFORE_TABLE_OTHER: [&str; 4] = [
+        "ctrl-shift-q",
+        "ctrl-shift-c",
+        "ctrl-shift-v",
+        "ctrl-shift-f",
+    ];
+
+    #[test]
+    fn the_fixed_chords_are_what_they_were_before_the_command_table() {
+        for (mac, fixed, free) in [
+            (
+                true,
+                FIXED_BEFORE_TABLE_MAC.as_slice(),
+                ["", "cmd-x", "cmd-f", "ctrl-tab", "ctrl-shift-tab", "cmd-0"].as_slice(),
+            ),
+            (
+                false,
+                FIXED_BEFORE_TABLE_OTHER.as_slice(),
+                [
+                    "",
+                    "ctrl-c",
+                    "ctrl-v",
+                    "ctrl-a",
+                    "ctrl-x",
+                    "alt-0",
+                    "ctrl-shift-x",
+                ]
+                .as_slice(),
+            ),
+        ] {
+            for chord in fixed {
+                assert!(reserved_on(chord, mac), "{chord} (mac: {mac})");
+            }
+            for chord in free {
+                assert!(!reserved_on(chord, mac), "{chord:?} (mac: {mac})");
+            }
+            for n in 1..=9 {
+                assert!(reserved_on(&pane_slot_on(n, mac), mac));
+                assert!(reserved_on(&tab_slot_on(n, mac), mac));
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_fixed_bindings_are_what_they_were_before_the_command_table() {
+        let actual: Vec<(String, &str, bool)> = crate::chrome::menu_bindings()
+            .iter()
+            .map(|b| {
+                (
+                    b.keystrokes()[0].unparse(),
+                    b.action().name(),
+                    b.predicate().is_some(),
+                )
+            })
+            .collect();
+        let expected = [
+            ("cmd-q", "tern::Quit", false),
+            ("cmd-h", "tern::Hide", false),
+            ("alt-cmd-h", "tern::HideOthers", false),
+            ("cmd-m", "tern::Minimize", false),
+            ("ctrl-cmd-f", "tern::ToggleFullScreen", false),
+            ("cmd-z", "tern::UndoHosts", true),
+            ("cmd-shift-z", "tern::RedoHosts", true),
+        ];
+        assert_eq!(
+            actual,
+            expected.map(|(c, a, p)| (c.to_owned(), a, p)).to_vec()
+        );
+    }
+
     #[test]
     fn keymap_round_trips_through_its_file() {
         let dir = tempfile::tempdir().unwrap();

@@ -385,6 +385,165 @@ mod tests {
         assert!(tween.sample(tween.started + TWEEN).is_none());
     }
 
+    /// The macOS app menu as it was before the command table built it: every item with its
+    /// action, OS role and the chord the installed bindings give it.
+    #[cfg(target_os = "macos")]
+    const MENU_BEFORE_TABLE: &[(&str, &[&str])] = &[
+        (
+            "tern",
+            &[
+                "About tern | tern::ShowAbout |  | -",
+                "Check for Updates… | tern::CheckForUpdates |  | -",
+                "-",
+                "Settings… | tern::OpenSettings | cmd-, | -",
+                "-",
+                "Services",
+                "-",
+                "Hide tern | tern::Hide | cmd-h | -",
+                "Hide Others | tern::HideOthers | alt-cmd-h | -",
+                "Show All | tern::ShowAll |  | -",
+                "-",
+                "Quit tern | tern::Quit | cmd-q | -",
+            ],
+        ),
+        (
+            "File",
+            &[
+                "New Connection… | tern::NewConnection | cmd-n | -",
+                "New Tab… | tern::ToggleHostPicker | cmd-t | -",
+                "-",
+                "Close Tab | tern::CloseTab | cmd-w | -",
+            ],
+        ),
+        (
+            "Edit",
+            &[
+                "Undo | tern::UndoHosts | cmd-z | undo",
+                "Redo | tern::RedoHosts | cmd-shift-z | redo",
+                "-",
+                "Cut | text_input::Cut | cmd-x | cut",
+                "Copy | text_input::Copy | cmd-c | copy",
+                "Paste | text_input::Paste | cmd-v | paste",
+                "Select All | text_input::SelectAll | cmd-a | select-all",
+                "-",
+                "Clear Scrollback | tern::ClearTerminal | cmd-k | -",
+                "Find Host… | tern::FocusHostSearch | cmd-shift-f | -",
+                "Command History… | tern::ToggleCommandHistory | cmd-r | -",
+            ],
+        ),
+        (
+            "View",
+            &[
+                "Show or Hide Sidebar | tern::ToggleSidebar | cmd-b | -",
+                "Files Panel | tern::ToggleFilesPanel | cmd-shift-o | -",
+                "Files Tab | tern::OpenFiles | alt-cmd-o | -",
+                "-",
+                "Bigger Text | tern::IncreaseFontSize | cmd-= | -",
+                "Smaller Text | tern::DecreaseFontSize | cmd-- | -",
+                "Actual Size | tern::ResetFontSize | cmd-0 | -",
+                "-",
+                "Enter Full Screen | tern::ToggleFullScreen | ctrl-cmd-f | -",
+            ],
+        ),
+        (
+            "Shell",
+            &[
+                "Split Right | tern::SplitRight | cmd-d | -",
+                "Split Down | tern::SplitDown | cmd-shift-d | -",
+                "Split Right with Host… | tern::SplitRightWithHost | alt-cmd-d | -",
+                "Split Down with Host… | tern::SplitDownWithHost |  | -",
+                "-",
+                "Focus Pane Left | tern::FocusPaneLeft | alt-cmd-left | -",
+                "Focus Pane Right | tern::FocusPaneRight | alt-cmd-right | -",
+                "Focus Pane Up | tern::FocusPaneUp | alt-cmd-up | -",
+                "Focus Pane Down | tern::FocusPaneDown | alt-cmd-down | -",
+                "Close Pane | tern::ClosePane |  | -",
+                "Equalize Panes | tern::EqualizePanes |  | -",
+                "Zoom Pane | tern::ZoomPane | cmd-shift-enter | -",
+                "-",
+                "Snippets… | tern::ToggleSnippets | cmd-shift-s | -",
+                "Fill Password | tern::FillPassword | cmd-\\ | -",
+            ],
+        ),
+        (
+            "Window",
+            &[
+                "Minimize | tern::Minimize | cmd-m | -",
+                "Zoom | tern::Zoom |  | -",
+                "-",
+                "Show Next Tab | tern::NextTab | cmd-shift-] | -",
+                "Show Previous Tab | tern::PrevTab | cmd-shift-[ | -",
+                "-",
+                "Bring All to Front | tern::BringAllToFront |  | -",
+            ],
+        ),
+        ("Help", &["tern Help | tern::OpenHelp |  | -"]),
+    ];
+
+    #[cfg(target_os = "macos")]
+    fn first_chord(action: &str) -> String {
+        let installed = menu_bindings()
+            .into_iter()
+            .chain(crate::keymap::Keymap::default().bindings())
+            .chain(crate::text_input::bindings());
+        for binding in installed {
+            if binding.action().name() == action {
+                return binding.keystrokes()[0].unparse();
+            }
+        }
+        String::new()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_app_menu_is_what_it_was_before_the_command_table() {
+        let os = |role: Option<OsAction>| match role {
+            None => "-",
+            Some(OsAction::Cut) => "cut",
+            Some(OsAction::Copy) => "copy",
+            Some(OsAction::Paste) => "paste",
+            Some(OsAction::SelectAll) => "select-all",
+            Some(OsAction::Undo) => "undo",
+            Some(OsAction::Redo) => "redo",
+        };
+        let actual: Vec<(String, Vec<String>)> = app_menus()
+            .into_iter()
+            .map(|menu| {
+                let items = menu
+                    .items
+                    .into_iter()
+                    .map(|item| match item {
+                        MenuItem::Separator => "-".to_owned(),
+                        MenuItem::SystemMenu(os_menu) => os_menu.name.to_string(),
+                        MenuItem::Action {
+                            name,
+                            action,
+                            os_action,
+                            ..
+                        } => format!(
+                            "{name} | {} | {} | {}",
+                            action.name(),
+                            first_chord(action.name()),
+                            os(os_action)
+                        ),
+                        MenuItem::Submenu(_) => "submenu".to_owned(),
+                    })
+                    .collect();
+                (menu.name.to_string(), items)
+            })
+            .collect();
+        let expected: Vec<(String, Vec<String>)> = MENU_BEFORE_TABLE
+            .iter()
+            .map(|(name, items)| {
+                (
+                    (*name).to_owned(),
+                    items.iter().map(|i| (*i).to_owned()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(actual, expected);
+    }
+
     #[test]
     fn drag_is_clamped_to_the_sidebar_range() {
         assert_eq!(dragged_width(50.0), SIDEBAR_MIN);
