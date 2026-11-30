@@ -12,7 +12,7 @@ use tern_vault::keys::{self, KeyInfo};
 use tern_vault::{ExposeSecret, Key, Vault, VaultError};
 
 use super::{Alert, Shell};
-use crate::keeper::{self, Ask, Keeper, Tried, Typed};
+use crate::keeper::{self, Answer, Ask, Keeper, Tried, Typed, nothing_typed};
 use crate::lock_on_sleep::{self, Cause};
 use crate::text_input::{InputColors, TextInput};
 
@@ -66,8 +66,7 @@ impl VaultUnlockFields {
         let (ask, input) = self.selected(cx);
         let text = input.read(cx).text();
         let typed = match ask {
-            Ask::Pin if text.is_empty() => return Err("Enter the vault PIN."),
-            Ask::Passphrase if text.is_empty() => return Err("Enter the vault passphrase."),
+            _ if text.is_empty() => return Err(nothing_typed(ask)),
             Ask::Pin => Typed::Pin(text.to_owned()),
             Ask::Passphrase => Typed::Passphrase(secret(text)),
         };
@@ -78,14 +77,17 @@ impl VaultUnlockFields {
         self.use_passphrase = !self.use_passphrase;
     }
 
-    pub(super) fn follow(&mut self, result: &Tried) {
-        self.use_passphrase |= matches!(
-            result,
-            Tried::Again {
-                ask: Ask::Passphrase,
-                ..
-            }
-        );
+    /// Moves to the passphrase field when an attempt asks for the passphrase next.
+    pub(super) fn follow(&mut self, next: Option<Ask>) {
+        self.use_passphrase |= next == Some(Ask::Passphrase);
+    }
+
+    /// [`Self::follow`] for the Agent unlock card, which still reads a [`Tried`].
+    pub(super) fn follow_tried(&mut self, result: &Tried) {
+        self.follow(match result {
+            Tried::Again { ask, .. } => Some(*ask),
+            Tried::Opened | Tried::Failed(_) => None,
+        });
     }
 }
 
@@ -189,10 +191,12 @@ impl Shell {
     /// The first need for the vault outside a session (the connection form, the Vault page): the
     /// Keychain's one try this run. The fields show as before when it cannot open the vault.
     pub(super) fn unlock_from_keychain(&mut self, cx: &mut Context<Self>) {
-        let this = cx.weak_entity();
-        let _ = Keeper::need_vault(cx, (), move |_, (), cx| {
+        let first = Keeper::attempt(None, cx);
+        cx.spawn(async move |this, cx| {
+            first.await;
             let _ = this.update(cx, |_, cx| cx.notify());
-        });
+        })
+        .detach();
     }
 
     fn vault_message(&mut self, ok: bool, text: impl Into<String>, cx: &mut Context<Self>) {
@@ -225,22 +229,19 @@ impl Shell {
         };
         ui.busy = true;
         ui.message = None;
-        let work = Keeper::try_unlock(typed, cx);
+        let work = Keeper::attempt(Some(typed), cx);
         cx.spawn(async move |this, cx| {
-            let tried = work.await;
+            let answer = work.await;
             let _ = this.update(cx, |s, cx| {
                 if let Some(ui) = s.vault_ui.as_mut() {
                     ui.busy = false;
-                    ui.unlock.follow(&tried);
+                    ui.unlock.follow(answer.ask());
                 }
-                match tried {
-                    Tried::Opened => {
-                        s.clear_inputs(&[&input], cx);
-                        s.vault_unlock_succeeded(cx);
-                    }
-                    Tried::Again { message, .. } | Tried::Failed(message) => {
-                        s.vault_message(false, message, cx);
-                    }
+                if answer == Answer::Opened {
+                    s.clear_inputs(&[&input], cx);
+                    s.vault_unlock_succeeded(cx);
+                } else if let Some(message) = answer.message() {
+                    s.vault_message(false, message, cx);
                 }
                 cx.notify();
             });

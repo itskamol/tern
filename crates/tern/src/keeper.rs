@@ -8,14 +8,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{App, AppContext, Global, Task};
-use tern_ssh::SecretString;
+use tern_ssh::{SecretString, oneshot};
 use tern_vault::{Key, Vault, VaultError};
 
 pub use crate::keeper_gate::{Ask, Opening, Pending, Tried, Typed};
-use crate::keeper_gate::{Gate, Need, Read, Waiter, adopt, open_typed, store_due, tried};
+use crate::keeper_gate::{Gate, Need, Read, Waiter, adopt, open_typed, store_due};
 use crate::keeper_recover::{KeychainRecovery, Recovery};
 pub(crate) use crate::keeper_store::{CredentialStore, OsCredentialStore, keychain};
-use crate::vault_pin;
+pub use crate::keeper_unlock::{Answer, nothing_typed};
+use crate::{keeper_unlock, vault_pin};
 
 /// Lifecycle transition emitted by [`Keeper`] whenever the vault opens or locks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -207,10 +208,15 @@ impl Keeper {
         (since, work)
     }
 
-    /// Tries a typed PIN or passphrase off the UI thread and takes the result in. The vault it
-    /// opens is kept, unless one is open already (it may hold edits) or a lock came since. A PIN
-    /// that was wiped or is gone is forgotten, so the passphrase is asked next.
-    pub fn try_unlock(typed: Typed, cx: &mut App) -> Task<Tried> {
+    /// The unlock attempt: opens the vault with what the person typed, or with nothing typed
+    /// yet asks what comes next (the Keychain gets its one try this run first). Scrypt runs off
+    /// the UI thread. The vault it opens is kept, unless one is open already (it may hold edits)
+    /// or a lock came since. A PIN that was wiped or is gone is forgotten, so the passphrase is
+    /// asked next.
+    pub fn attempt(typed: Option<Typed>, cx: &mut App) -> Task<Answer> {
+        let Some(typed) = typed else {
+            return Self::first_question(cx);
+        };
         let (since, work) =
             Self::open_off_thread(cx, move |store, path| open_typed(typed, path, store));
         cx.spawn(async move |cx| {
@@ -219,18 +225,44 @@ impl Keeper {
         })
     }
 
-    fn unlock_done(outcome: vault_pin::Outcome, since: u64, cx: &mut App) -> Tried {
+    /// [`Keeper::attempt`] for a caller that has not moved to [`Answer`] yet.
+    pub fn try_unlock(typed: Typed, cx: &mut App) -> Task<Tried> {
+        let answer = Self::attempt(Some(typed), cx);
+        cx.spawn(async move |_| Tried::from(answer.await))
+    }
+
+    fn first_question(cx: &mut App) -> Task<Answer> {
+        let (tell, told) = oneshot::channel();
+        let waiting = Self::keychain_then(cx, move |cx, _| {
+            let _ = tell.send(Self::question(cx));
+        });
+        if !waiting {
+            return Task::ready(Self::question(cx));
+        }
+        // The gate always runs what waits on it; tern's own question is the safe answer if not.
+        cx.spawn(async move |_| told.await.unwrap_or(Answer::AskPassphrase { why: None }))
+    }
+
+    /// What is asked of a person who has typed nothing yet, without reading the Keychain.
+    fn question(cx: &App) -> Answer {
+        let k = cx.global::<Self>();
+        let left =
+            Self::pin_set(cx).then(|| k.dir().map_or(vault_pin::MAX_WRONG, vault_pin::tries_left));
+        keeper_unlock::asking(k.open.is_some(), left, k.gate.refused)
+    }
+
+    fn unlock_done(outcome: vault_pin::Outcome, since: u64, cx: &mut App) -> Answer {
         if matches!(
             outcome,
             vault_pin::Outcome::Wiped | vault_pin::Outcome::Gone
         ) {
             cx.global_mut::<Self>().pin = false;
         }
-        let (tried, vault) = tried(outcome, cx.global::<Self>().locks != since);
+        let (answer, vault) = keeper_unlock::typed(outcome, cx.global::<Self>().locks != since);
         if let Some(vault) = vault {
             Self::adopt(vault, cx);
         }
-        tried
+        answer
     }
 
     pub fn keychain_enabled(cx: &App) -> bool {
