@@ -597,9 +597,15 @@ impl Shell {
         self.picker.as_mut()
     }
 
+    pub(super) const COULD_NOT_OPEN: &str = "Could not open that";
+
     fn fail(&mut self, error: String, cx: &mut Context<Self>) {
         tracing::warn!(error = %error, "connect_target_invalid");
-        self.error = Some(error);
-        cx.notify();
+        if self.tabs.active_tab().is_some() || self.in_settings() {
+            self.alert_failed(format!("{}: {error}", Self::COULD_NOT_OPEN), cx);
+        } else {
+            self.error = Some(error);
+            cx.notify();
+        }
     }
 }
