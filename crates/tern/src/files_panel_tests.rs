@@ -116,7 +116,7 @@ fn focus_change_follows_other_pane_shell_folder_and_refresh_keeps_selection() {
 }
 
 #[test]
-fn focus_change_keeps_folder_sort_dotfiles_and_picked_rows_without_relisting() {
+fn coming_back_to_a_pane_lists_its_folder_again_and_keeps_its_sort_dotfiles_and_picked_rows() {
     let dir_a = tempfile::tempdir().unwrap();
     let dir_b = tempfile::tempdir().unwrap();
     std::fs::write(dir_a.path().join(".env"), b"12").unwrap();
@@ -187,26 +187,66 @@ fn focus_change_keeps_folder_sort_dotfiles_and_picked_rows_without_relisting() {
         assert!(p.picked_entries().is_empty());
     });
 
-    // Come back to pane 1: its directory pane is kept intact immediately without re-listing.
+    // While away, the folder changed behind the panel's back: one row went, one came.
+    std::fs::remove_file(dir_a.path().join("large.txt")).unwrap();
+    std::fs::write(dir_a.path().join("medium.txt"), b"123").unwrap();
+
+    // Come back to pane 1: its folder is listed again, and its directory pane keeps the sort,
+    // the dotfiles choice and the rows still there that were picked.
     app.update(|cx| {
         panel.update(cx, |p, cx| {
-            p.model.focus(Some(1));
+            p.focus_pane(Some(1));
             p.update_listing(cx);
         });
     });
+    settle(&mut app, &panel, |p| {
+        p.load() == Load::Ready
+            && p.model.dir().is_some_and(|d| {
+                d.cwd == path_a
+                    && (0..d.visible_len())
+                        .any(|i| d.row(i).is_some_and(|e| e.name == "medium.txt"))
+            })
+    });
     app.read(|cx| {
         let p = panel.read(cx);
-        assert_eq!(p.load(), Load::Ready);
         let d = p.model.dir().unwrap();
-        assert_eq!(d.cwd, path_a);
         assert_eq!(d.sort.key, SortKey::Size);
         assert!(d.show_hidden());
         let names: Vec<&str> = (0..d.visible_len())
             .map(|i| d.row(i).unwrap().name.as_str())
             .collect();
-        assert_eq!(names, vec!["small.txt", ".env", "large.txt"]);
+        assert_eq!(names, vec!["small.txt", ".env", "medium.txt"]);
         let picked: Vec<String> = p.picked_entries().into_iter().map(|e| e.name).collect();
         assert_eq!(picked, vec!["small.txt", ".env"]);
+    });
+
+    // An unfinished rename in pane 1 survives leaving it and coming back too.
+    app.update(|cx| {
+        panel.update(cx, |p, cx| {
+            p.click_row(0, false, false, cx);
+            assert!(p.model.start_rename().is_some());
+            p.focus_pane(Some(2));
+            p.update_listing(cx);
+        });
+    });
+    settle(&mut app, &panel, |p| {
+        p.load() == Load::Ready && p.model.dir().is_some_and(|d| d.cwd == path_b)
+    });
+    app.update(|cx| {
+        panel.update(cx, |p, cx| {
+            p.focus_pane(Some(1));
+            p.update_listing(cx);
+        });
+    });
+    settle(&mut app, &panel, |p| {
+        p.load() == Load::Ready && p.model.dir().is_some_and(|d| d.cwd == path_a)
+    });
+    app.read(|cx| {
+        let rename = panel.read(cx).model.edit().cloned();
+        assert!(
+            matches!(rename, Some(crate::files_panel_model::Edit::Rename(path)) if path.ends_with("small.txt")),
+            "the rename is still open on its row"
+        );
     });
 
     // Closing pane 1 drops its directory pane and load state.
