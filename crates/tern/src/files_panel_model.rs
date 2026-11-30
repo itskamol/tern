@@ -85,10 +85,11 @@ impl Shown {
     }
 }
 
-/// A change to the pane's rows waiting for the person: the row whose name is being edited, or
-/// the rows a delete would remove, asked in the rows themselves.
+/// A change to the pane's rows waiting for the person: a new folder's name being typed, the row
+/// whose name is being edited, or the rows a delete would remove, asked in the rows themselves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Edit {
+    NewFolder,
     Rename(String),
     Delete(Vec<String>),
 }
@@ -144,6 +145,7 @@ impl PaneState {
         let Some(edit) = &self.edit else { return };
         let valid = self.dir.paths();
         let intact = match edit {
+            Edit::NewFolder => true,
             Edit::Rename(path) => valid.contains(path),
             Edit::Delete(paths) => paths.iter().all(|path| valid.contains(path)),
         };
@@ -425,6 +427,14 @@ impl FilesPanelModel {
         }
     }
 
+    /// Up and down keys: move the pick by `delta` visible rows, extending with Shift.
+    pub fn step(&mut self, delta: isize, extend: bool) {
+        if let Some(p) = self.view() {
+            p.dir.step(delta, extend);
+            p.edit = None;
+        }
+    }
+
     pub fn sort(&self) -> Sort {
         self.dir().map_or_else(Sort::default, |d| d.sort)
     }
@@ -440,6 +450,16 @@ impl FilesPanelModel {
 
     pub fn is_picked(&self, path: &str) -> bool {
         self.dir().is_some_and(|d| d.selection.contains(path))
+    }
+
+    /// The New folder control: a row opens for the new folder's name. False when no folder is
+    /// listed yet.
+    pub fn start_new_folder(&mut self) -> bool {
+        let Some(p) = self.view().filter(|p| !p.dir.cwd.is_empty()) else {
+            return false;
+        };
+        p.edit = Some(Edit::NewFolder);
+        true
     }
 
     /// F2 or the row's Rename: the one picked row's name becomes editable. `None` unless exactly

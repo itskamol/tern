@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 pub struct Picked {
     paths: BTreeSet<String>,
     anchor: Option<String>,
+    /// The row last moved to by a click or an arrow key; Shift+arrow moves this end.
+    head: Option<String>,
 }
 
 impl Picked {
@@ -27,29 +29,41 @@ impl Picked {
                 }
                 let (lo, hi) = (from.min(ix), from.max(ix));
                 self.paths.extend(rows[lo..=hi].iter().cloned());
+                self.head = Some(row.clone());
             }
             (true, _, _) => {
                 if !self.paths.remove(row) {
                     self.paths.insert(row.clone());
                 }
                 self.anchor = Some(row.clone());
+                self.head = Some(row.clone());
             }
             _ => {
                 self.paths.clear();
                 self.paths.insert(row.clone());
                 self.anchor = Some(row.clone());
+                self.head = Some(row.clone());
             }
         }
     }
 
-    /// The row at `ix` alone, as an arrow key picks it.
-    pub fn only(&mut self, rows: &[String], ix: usize) {
-        self.click(rows, ix, false, false);
+    /// Up and down keys: move by `delta` rows from the last row moved to; `extend` keeps the
+    /// anchor and selects the range between it and the new row.
+    pub fn step(&mut self, rows: &[String], delta: isize, extend: bool) {
+        let current = self
+            .head
+            .as_ref()
+            .or(self.anchor.as_ref())
+            .and_then(|p| rows.iter().position(|r| r == p));
+        if let Some(next) = crate::files_text::step(current, delta, rows.len()) {
+            self.click(rows, next, false, extend);
+        }
     }
 
     pub fn clear(&mut self) {
         self.paths.clear();
         self.anchor = None;
+        self.head = None;
     }
 
     /// A new listing: what is no longer among `rows` is no longer picked.
@@ -58,6 +72,9 @@ impl Picked {
         self.paths.retain(|p| here.contains(p));
         if self.anchor.as_ref().is_some_and(|a| !here.contains(a)) {
             self.anchor = None;
+        }
+        if self.head.as_ref().is_some_and(|h| !here.contains(h)) {
+            self.head = None;
         }
     }
 

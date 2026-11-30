@@ -12,7 +12,7 @@ use std::path::Path;
 use tokio::io::{AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::watch;
 
-use super::client::{Break, Call, ClientFrame, Effect, Failure, send};
+use super::client::{Break, Call, ClientFrame, Effect, Failure, Wait, send};
 use super::protocol::{BrokerRequest, BrokerResult, ExecStreamResponse};
 use super::socket_path;
 
@@ -122,9 +122,12 @@ where
 
     let call = Call {
         socket: socket_path,
-        settings_dir: socket_path.parent(),
+        // `tern exec` says the same thing when MCP is off as when tern is closed, so it does not
+        // look at the settings. It does not wait for tern either.
+        settings_dir: None,
         request: &request,
         effect: Effect::MayChange,
+        wait: Wait::Never,
     };
     let mut session = match send(&call, cancel_rx).await {
         Ok(s) => s,

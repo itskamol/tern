@@ -386,9 +386,9 @@ impl FilesView {
         cx.notify();
     }
 
-    /// Up and down keys: move the pick by `delta` rows from the last one clicked.
-    pub fn step(&mut self, side: usize, delta: isize, cx: &mut Context<Self>) {
-        self.panels[side].model.step(delta);
+    /// Up and down keys: move the pick by `delta` rows, extending with Shift.
+    pub fn step(&mut self, side: usize, delta: isize, extend: bool, cx: &mut Context<Self>) {
+        self.panels[side].model.step(delta, extend);
         cx.notify();
     }
 

@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, Context, Empty, InteractiveElement, IntoElement, KeyBinding, MouseButton, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Window, WindowControlArea, actions, div, px,
+    App, Context, Empty, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Window, WindowControlArea, actions, div, px,
 };
 #[cfg(target_os = "macos")]
 use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
@@ -68,136 +68,37 @@ pub fn init_menus(cx: &mut App) {
 }
 
 /// The menus every Mac app has (HIG: Menus), so each shortcut can be found where people look
-/// for it. An item whose action nothing in focus handles is shown disabled.
+/// for it. They are the command table's, in its order. An item whose action nothing in focus
+/// handles is shown disabled.
 #[cfg(target_os = "macos")]
 fn app_menus() -> Vec<Menu> {
-    use crate::shell::{
-        CheckForUpdates, ClosePane, DecreaseFontSize, EqualizePanes, FocusPaneDown, FocusPaneLeft,
-        FocusPaneRight, FocusPaneUp, IncreaseFontSize, NewConnection, OpenFiles, OpenSettings,
-        ResetFontSize, ShowAbout, SplitDown, SplitDownWithHost, SplitRight, SplitRightWithHost,
-        ToggleFilesPanel, ToggleSidebar, ToggleSnippets, ZoomPane,
+    use crate::commands::{MenuEntry, OsRole};
+    let menu_item = |entry: MenuEntry| match entry {
+        MenuEntry::Separator => Some(MenuItem::separator()),
+        MenuEntry::Services => Some(MenuItem::os_submenu("Services", SystemMenuType::Services)),
+        MenuEntry::Item(cmd) => Some(MenuItem::Action {
+            name: cmd.menu_label().into(),
+            action: (cmd.action?)(),
+            os_action: cmd.os_role.map(|role| match role {
+                OsRole::Undo => OsAction::Undo,
+                OsRole::Redo => OsAction::Redo,
+                OsRole::Cut => OsAction::Cut,
+                OsRole::Copy => OsAction::Copy,
+                OsRole::Paste => OsAction::Paste,
+                OsRole::SelectAll => OsAction::SelectAll,
+            }),
+            checked: false,
+            disabled: false,
+        }),
     };
-    use crate::shell::{RedoHosts, UndoHosts};
-    use crate::tabs::{CloseTab, NextTab, PrevTab};
-    use crate::text_input::{Copy, Cut, Paste, SelectAll};
-    let menu = |name: &str, items| Menu {
-        name: name.to_owned().into(),
-        items,
-        disabled: false,
-    };
-    vec![
-        menu(
-            "tern",
-            vec![
-                MenuItem::action("About tern", ShowAbout),
-                MenuItem::action("Check for Updates…", CheckForUpdates),
-                MenuItem::separator(),
-                MenuItem::action("Settings…", OpenSettings),
-                MenuItem::separator(),
-                MenuItem::os_submenu("Services", SystemMenuType::Services),
-                MenuItem::separator(),
-                MenuItem::action("Hide tern", Hide),
-                MenuItem::action("Hide Others", HideOthers),
-                MenuItem::action("Show All", ShowAll),
-                MenuItem::separator(),
-                MenuItem::action("Quit tern", Quit),
-            ],
-        ),
-        menu(
-            "File",
-            vec![
-                MenuItem::action("New Connection…", NewConnection),
-                MenuItem::action("New Tab…", crate::picker::ToggleHostPicker),
-                MenuItem::separator(),
-                MenuItem::action("Close Tab", CloseTab),
-            ],
-        ),
-        menu(
-            "Edit",
-            vec![
-                MenuItem::os_action("Undo", UndoHosts, OsAction::Undo),
-                MenuItem::os_action("Redo", RedoHosts, OsAction::Redo),
-                MenuItem::separator(),
-                MenuItem::os_action("Cut", Cut, OsAction::Cut),
-                MenuItem::os_action("Copy", Copy, OsAction::Copy),
-                MenuItem::os_action("Paste", Paste, OsAction::Paste),
-                MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
-                MenuItem::separator(),
-                MenuItem::action("Clear Scrollback", crate::shell::ClearTerminal),
-                MenuItem::action("Find Host…", crate::shell::FocusHostSearch),
-                MenuItem::action("Command History…", crate::shell::ToggleCommandHistory),
-            ],
-        ),
-        menu(
-            "View",
-            vec![
-                MenuItem::action("Show or Hide Sidebar", ToggleSidebar),
-                MenuItem::action("Files Panel", ToggleFilesPanel),
-                MenuItem::action("Files Tab", OpenFiles),
-                MenuItem::separator(),
-                MenuItem::action("Bigger Text", IncreaseFontSize),
-                MenuItem::action("Smaller Text", DecreaseFontSize),
-                MenuItem::action("Actual Size", ResetFontSize),
-                MenuItem::separator(),
-                MenuItem::action("Enter Full Screen", ToggleFullScreen),
-            ],
-        ),
-        menu(
-            "Shell",
-            vec![
-                MenuItem::action("Split Right", SplitRight),
-                MenuItem::action("Split Down", SplitDown),
-                MenuItem::action("Split Right with Host…", SplitRightWithHost),
-                MenuItem::action("Split Down with Host…", SplitDownWithHost),
-                MenuItem::separator(),
-                MenuItem::action("Focus Pane Left", FocusPaneLeft),
-                MenuItem::action("Focus Pane Right", FocusPaneRight),
-                MenuItem::action("Focus Pane Up", FocusPaneUp),
-                MenuItem::action("Focus Pane Down", FocusPaneDown),
-                MenuItem::action("Close Pane", ClosePane),
-                MenuItem::action("Equalize Panes", EqualizePanes),
-                MenuItem::action("Zoom Pane", ZoomPane),
-                MenuItem::separator(),
-                MenuItem::action("Snippets…", ToggleSnippets),
-                MenuItem::action("Fill Password", crate::shell::FillPassword),
-            ],
-        ),
-        menu(
-            "Window",
-            vec![
-                MenuItem::action("Minimize", Minimize),
-                MenuItem::action("Zoom", Zoom),
-                MenuItem::separator(),
-                MenuItem::action("Show Next Tab", NextTab),
-                MenuItem::action("Show Previous Tab", PrevTab),
-                MenuItem::separator(),
-                MenuItem::action("Bring All to Front", BringAllToFront),
-            ],
-        ),
-        menu("Help", vec![MenuItem::action("tern Help", OpenHelp)]),
-    ]
-}
-
-/// The menu's own chords; not rebindable, as in every macOS app. Windows and Linux have only
-/// Quit (Ctrl+Shift+Q); there is no Hide, and the window manager minimises.
-#[cfg(not(target_os = "macos"))]
-pub fn menu_bindings() -> Vec<KeyBinding> {
-    vec![KeyBinding::new("ctrl-shift-q", Quit, None)]
-}
-
-/// The menu's own chords; not rebindable, as in every macOS app.
-#[cfg(target_os = "macos")]
-pub fn menu_bindings() -> Vec<KeyBinding> {
-    vec![
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-h", Hide, None),
-        KeyBinding::new("alt-cmd-h", HideOthers, None),
-        KeyBinding::new("cmd-m", Minimize, None),
-        KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
-        // A text field has no history of its own yet; ⌘Z there must not undo a host.
-        KeyBinding::new("cmd-z", crate::shell::UndoHosts, Some("!TextInput")),
-        KeyBinding::new("shift-cmd-z", crate::shell::RedoHosts, Some("!TextInput")),
-    ]
+    crate::commands::menu_layout()
+        .into_iter()
+        .map(|(menu, entries)| Menu {
+            name: menu.name().into(),
+            items: entries.into_iter().filter_map(menu_item).collect(),
+            disabled: false,
+        })
+        .collect()
 }
 
 fn with_active_window(cx: &mut App, f: impl FnOnce(&mut Window)) {
@@ -383,6 +284,165 @@ mod tests {
         let tween = WidthTween::new(0.0, 256.0);
         assert!(tween.sample(tween.started).is_some());
         assert!(tween.sample(tween.started + TWEEN).is_none());
+    }
+
+    /// The macOS app menu as it was before the command table built it: every item with its
+    /// action, OS role and the chord the installed bindings give it.
+    #[cfg(target_os = "macos")]
+    const MENU_BEFORE_TABLE: &[(&str, &[&str])] = &[
+        (
+            "tern",
+            &[
+                "About tern | tern::ShowAbout |  | -",
+                "Check for Updates… | tern::CheckForUpdates |  | -",
+                "-",
+                "Settings… | tern::OpenSettings | cmd-, | -",
+                "-",
+                "Services",
+                "-",
+                "Hide tern | tern::Hide | cmd-h | -",
+                "Hide Others | tern::HideOthers | alt-cmd-h | -",
+                "Show All | tern::ShowAll |  | -",
+                "-",
+                "Quit tern | tern::Quit | cmd-q | -",
+            ],
+        ),
+        (
+            "File",
+            &[
+                "New Connection… | tern::NewConnection | cmd-n | -",
+                "New Tab… | tern::ToggleHostPicker | cmd-t | -",
+                "-",
+                "Close Tab | tern::CloseTab | cmd-w | -",
+            ],
+        ),
+        (
+            "Edit",
+            &[
+                "Undo | tern::UndoHosts | cmd-z | undo",
+                "Redo | tern::RedoHosts | cmd-shift-z | redo",
+                "-",
+                "Cut | text_input::Cut | cmd-x | cut",
+                "Copy | text_input::Copy | cmd-c | copy",
+                "Paste | text_input::Paste | cmd-v | paste",
+                "Select All | text_input::SelectAll | cmd-a | select-all",
+                "-",
+                "Clear Scrollback | tern::ClearTerminal | cmd-k | -",
+                "Find Host… | tern::FocusHostSearch | cmd-shift-f | -",
+                "Command History… | tern::ToggleCommandHistory | cmd-r | -",
+            ],
+        ),
+        (
+            "View",
+            &[
+                "Show or Hide Sidebar | tern::ToggleSidebar | cmd-b | -",
+                "Files Panel | tern::ToggleFilesPanel | cmd-shift-o | -",
+                "Files Tab | tern::OpenFiles | alt-cmd-o | -",
+                "-",
+                "Bigger Text | tern::IncreaseFontSize | cmd-= | -",
+                "Smaller Text | tern::DecreaseFontSize | cmd-- | -",
+                "Actual Size | tern::ResetFontSize | cmd-0 | -",
+                "-",
+                "Enter Full Screen | tern::ToggleFullScreen | ctrl-cmd-f | -",
+            ],
+        ),
+        (
+            "Shell",
+            &[
+                "Split Right | tern::SplitRight | cmd-d | -",
+                "Split Down | tern::SplitDown | cmd-shift-d | -",
+                "Split Right with Host… | tern::SplitRightWithHost | alt-cmd-d | -",
+                "Split Down with Host… | tern::SplitDownWithHost |  | -",
+                "-",
+                "Focus Pane Left | tern::FocusPaneLeft | alt-cmd-left | -",
+                "Focus Pane Right | tern::FocusPaneRight | alt-cmd-right | -",
+                "Focus Pane Up | tern::FocusPaneUp | alt-cmd-up | -",
+                "Focus Pane Down | tern::FocusPaneDown | alt-cmd-down | -",
+                "Close Pane | tern::ClosePane |  | -",
+                "Equalize Panes | tern::EqualizePanes |  | -",
+                "Zoom Pane | tern::ZoomPane | cmd-shift-enter | -",
+                "-",
+                "Snippets… | tern::ToggleSnippets | cmd-shift-s | -",
+                "Fill Password | tern::FillPassword | cmd-\\ | -",
+            ],
+        ),
+        (
+            "Window",
+            &[
+                "Minimize | tern::Minimize | cmd-m | -",
+                "Zoom | tern::Zoom |  | -",
+                "-",
+                "Show Next Tab | tern::NextTab | cmd-shift-] | -",
+                "Show Previous Tab | tern::PrevTab | cmd-shift-[ | -",
+                "-",
+                "Bring All to Front | tern::BringAllToFront |  | -",
+            ],
+        ),
+        ("Help", &["tern Help | tern::OpenHelp |  | -"]),
+    ];
+
+    #[cfg(target_os = "macos")]
+    fn first_chord(action: &str) -> String {
+        let installed = crate::commands::fixed_bindings()
+            .into_iter()
+            .chain(crate::keymap::Keymap::default().bindings())
+            .chain(crate::text_input::bindings());
+        for binding in installed {
+            if binding.action().name() == action {
+                return binding.keystrokes()[0].unparse();
+            }
+        }
+        String::new()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_app_menu_is_what_it_was_before_the_command_table() {
+        let os = |role: Option<OsAction>| match role {
+            None => "-",
+            Some(OsAction::Cut) => "cut",
+            Some(OsAction::Copy) => "copy",
+            Some(OsAction::Paste) => "paste",
+            Some(OsAction::SelectAll) => "select-all",
+            Some(OsAction::Undo) => "undo",
+            Some(OsAction::Redo) => "redo",
+        };
+        let actual: Vec<(String, Vec<String>)> = app_menus()
+            .into_iter()
+            .map(|menu| {
+                let items = menu
+                    .items
+                    .into_iter()
+                    .map(|item| match item {
+                        MenuItem::Separator => "-".to_owned(),
+                        MenuItem::SystemMenu(os_menu) => os_menu.name.to_string(),
+                        MenuItem::Action {
+                            name,
+                            action,
+                            os_action,
+                            ..
+                        } => format!(
+                            "{name} | {} | {} | {}",
+                            action.name(),
+                            first_chord(action.name()),
+                            os(os_action)
+                        ),
+                        MenuItem::Submenu(_) => "submenu".to_owned(),
+                    })
+                    .collect();
+                (menu.name.to_string(), items)
+            })
+            .collect();
+        let expected: Vec<(String, Vec<String>)> = MENU_BEFORE_TABLE
+            .iter()
+            .map(|(name, items)| {
+                (
+                    (*name).to_owned(),
+                    items.iter().map(|i| (*i).to_owned()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(actual, expected);
     }
 
     #[test]

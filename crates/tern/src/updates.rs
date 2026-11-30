@@ -5,17 +5,20 @@
 //! One entity in an app global, beside the Activity log, so the sequence runs and reports with
 //! no window. What it does is reported through the [`ActivityLog`]; an open window draws its
 //! state, offers "Restart now", and shows the snackbar for an outcome with an action
-//! ([`UpdateEvent`]). What starts the install at quit and the daily check stays with the
-//! window. The network, the download and the swap sit behind [`Steps`], so tests fake them.
+//! ([`UpdateEvent`]). The module installs the staged update when tern quits and keeps the daily
+//! check's schedule, with or without a window; the window only tells it whether the setting is
+//! on. The network, the download, the swap and the clock sit behind [`Steps`], so tests fake
+//! them.
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
 
 use crate::activity_log::ActivityLog;
 use crate::messages::{Kind, Work};
-use crate::update_feed::{Live, due, last_check, now_secs, write_stamp};
+use crate::update_feed::{DAY, Live, check_in, due, last_check, write_stamp};
 use crate::update_outcome::{CheckState, Found, Outcome, Trouble, reason, version_row};
 
 /// The running version.
@@ -37,6 +40,13 @@ pub trait Installable: std::fmt::Debug + Send {
 pub trait Steps: std::fmt::Debug + Send + Sync {
     /// Whether this build knows where releases come from.
     fn has_feed(&self) -> bool;
+
+    /// Seconds since the epoch: the daily stamp and when the next check is due.
+    fn now(&self) -> u64;
+
+    /// How the daily check runs on this build: `None` never (no feed, or a debug build against
+    /// GitHub), `Some(true)` on every launch (a test feed), `Some(false)` once a day.
+    fn daily(&self) -> Option<bool>;
 
     /// Asks the feed for a release newer than the running one. Blocking; runs on the
     /// background executor.
@@ -68,6 +78,8 @@ pub struct Updates {
     config_dir: Option<PathBuf>,
     check: CheckState,
     staged: Option<Box<dyn Installable>>,
+    /// The daily check's timer, while the setting is on: one wake a day at most.
+    schedule: Option<Task<()>>,
 }
 
 impl EventEmitter<UpdateEvent> for Updates {}
@@ -84,11 +96,21 @@ impl Updates {
         steps: Arc<dyn Steps>,
         cx: &mut App,
     ) -> Entity<Self> {
-        let entity = cx.new(|_| Self {
-            steps,
-            config_dir,
-            check: CheckState::default(),
-            staged: None,
+        let entity = cx.new(|cx| {
+            // The install at quit belongs here, not to a window: tern quits with none open
+            // while Agents keep it running. Failures are logged inside; tern is quitting.
+            cx.on_app_quit(|u: &mut Self, _| {
+                let _ = u.install_staged();
+                async {}
+            })
+            .detach();
+            Self {
+                steps,
+                config_dir,
+                check: CheckState::default(),
+                staged: None,
+                schedule: None,
+            }
         });
         cx.set_global(GlobalUpdates(entity.clone()));
         entity
@@ -123,15 +145,58 @@ impl Updates {
         self.start(true, cx);
     }
 
-    /// The daily check, once the window has decided it may run: quiet unless it finds something
-    /// to act on. It runs when no check was made in the last day, or at once with
-    /// `every_launch` (a test feed). Does nothing without a configuration folder to keep the
-    /// stamp in.
-    pub fn daily_check(&mut self, every_launch: bool, cx: &mut Context<Self>) {
+    /// Told by the window, which owns the settings, at launch and whenever "Check for updates"
+    /// changes. While it is on the daily check keeps its schedule, window or no window: a check
+    /// now when one is due, then one a day after the last (a manual check counts), with one
+    /// timer that wakes once a day. Telling it the same again changes nothing.
+    pub fn set_daily_check(&mut self, on: bool, cx: &mut Context<Self>) {
+        let every_launch = self
+            .steps
+            .daily()
+            .filter(|_| on && self.config_dir.is_some());
+        let Some(every_launch) = every_launch else {
+            self.schedule = None;
+            return;
+        };
+        if self.schedule.is_some() {
+            return;
+        }
+        self.schedule = Some(cx.spawn(async move |this, cx| {
+            let mut wait = if every_launch {
+                Duration::ZERO
+            } else {
+                this.read_with(cx, |u, _| u.until_due()).unwrap_or(DAY)
+            };
+            loop {
+                cx.background_executor().timer(wait).await;
+                let Ok(next) = this.update(cx, |u, cx| {
+                    u.daily_check(every_launch, cx);
+                    u.until_due()
+                }) else {
+                    return;
+                };
+                // Still due right after a try that did not start (a check ran, one is staged):
+                // wait a day rather than ask again at once.
+                wait = if next.is_zero() { DAY } else { next };
+            }
+        }));
+    }
+
+    fn until_due(&self) -> Duration {
+        let last = self.config_dir.as_deref().and_then(last_check);
+        check_in(last, self.steps.now())
+    }
+
+    /// The daily check: quiet unless it finds something to act on. It runs when no check was
+    /// made in the last day, or at once with `every_launch` (a test feed). Does nothing without
+    /// a configuration folder to keep the stamp in, or while an update already waits to be
+    /// installed (it was announced; the feed would only announce it again).
+    fn daily_check(&mut self, every_launch: bool, cx: &mut Context<Self>) {
         let Some(dir) = self.config_dir.as_deref() else {
             return;
         };
-        if !self.steps.has_feed() || !(every_launch || due(last_check(dir), now_secs())) {
+        let due_now = every_launch || due(last_check(dir), self.steps.now());
+        if !self.steps.has_feed() || !due_now || self.staged.is_some() {
             return;
         }
         self.start(false, cx);
@@ -166,7 +231,7 @@ impl Updates {
         cx.notify();
         let steps = self.steps.clone();
         let dir = self.config_dir.clone();
-        let now = now_secs();
+        let now = self.steps.now();
         let work = cx.background_spawn(async move {
             if let Some(dir) = dir.as_deref() {
                 write_stamp(dir, now);

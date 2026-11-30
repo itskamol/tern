@@ -14,6 +14,8 @@ use crate::updates::{CURRENT, Installable, Steps};
 const PAGE_PREFIX: &str = "https://github.com/";
 const STAMP_FILE: &str = "update-check";
 const INTERVAL_SECS: u64 = 24 * 60 * 60;
+/// How long the daily check rests between two checks.
+pub(crate) const DAY: Duration = Duration::from_secs(INTERVAL_SECS);
 
 /// Where releases come from: this build's repository on GitHub, or `TERN_UPDATE_FEED`, a URL
 /// serving `latest` (GitHub's release JSON) and the zips side by side, for trying an update
@@ -114,6 +116,14 @@ pub(crate) fn due(last: Option<u64>, now: u64) -> bool {
     }
 }
 
+/// How long until a check is due: none when it is due now (the same rule as [`due`]).
+pub(crate) fn check_in(last: Option<u64>, now: u64) -> Duration {
+    match last {
+        Some(last) if last <= now => Duration::from_secs(INTERVAL_SECS.saturating_sub(now - last)),
+        _ => Duration::ZERO,
+    }
+}
+
 pub(crate) fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -203,6 +213,17 @@ impl Live {
 impl Steps for Live {
     fn has_feed(&self) -> bool {
         self.feed.is_some()
+    }
+
+    fn now(&self) -> u64 {
+        now_secs()
+    }
+
+    /// A debug build is a test instance, started many times a day: it calls GitHub never, only
+    /// a test feed (`TERN_UPDATE_FEED`), which is checked on every launch.
+    fn daily(&self) -> Option<bool> {
+        let feed = self.feed.as_ref()?;
+        (feed.is_custom() || !cfg!(debug_assertions)).then(|| feed.is_custom())
     }
 
     fn check(&self) -> Result<Option<Found>, Trouble> {
