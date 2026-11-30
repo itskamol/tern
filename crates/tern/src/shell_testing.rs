@@ -17,6 +17,7 @@ use crate::keeper::Keeper;
 use crate::keymap::Keymap;
 use crate::platform::SshRuntime;
 use crate::saved_connections::SavedConnections;
+use crate::sync_module::SyncModule;
 use crate::tabs_store::DiskTabs;
 use crate::updates::Updates;
 use crate::updates::fake::Fake;
@@ -56,6 +57,7 @@ impl TestShell {
             ActivityLog::install(cx);
             Updates::install_with(Some(dir.to_path_buf()), updates.clone(), cx);
             SavedConnections::install(Some(dir.to_path_buf()), cx);
+            SyncModule::install(Some(dir.to_path_buf()), cx);
             let decisions = DecisionCenter::install(cx);
             AgentCoordinator::install_for_test(
                 dir.to_path_buf(),

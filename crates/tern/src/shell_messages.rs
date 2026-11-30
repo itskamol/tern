@@ -485,6 +485,7 @@ mod tests {
             Keeper::install_at(dir.path().join("vault.age"), cx);
             let log = ActivityLog::install(cx);
             SavedConnections::install(Some(dir.path().to_path_buf()), cx);
+            crate::sync_module::SyncModule::install(Some(dir.path().to_path_buf()), cx);
             crate::updates::Updates::install_with(
                 Some(dir.path().to_path_buf()),
                 crate::updates::fake::Fake::new(),

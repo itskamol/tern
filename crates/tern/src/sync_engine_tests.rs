@@ -26,8 +26,12 @@ fn a_new_vault_syncs_to_a_second_mac_that_types_its_passphrase() {
     std::fs::create_dir_all(&b).unwrap();
     std::fs::write(a.join("hosts.json"), br#"{"version":1,"connections":[]}"#).unwrap();
     let none = Resolutions::new();
+    let remote = |dir: &Path| {
+        let (dir, url) = (dir.to_owned(), url.clone());
+        move || bundle::remote_for(&dir, Some(&url))
+    };
 
-    let (kept, out) = run(&a, Some(&url), None, Some("pw"), None, &none);
+    let (kept, out) = run(&a, &remote(&a), None, Some("pw"), None, &none);
     assert!(matches!(out, Ok(Outcome::Pushed)), "{:?}", out.err());
     assert!(
         a.join(VAULT_FILE).exists(),
@@ -44,20 +48,20 @@ fn a_new_vault_syncs_to_a_second_mac_that_types_its_passphrase() {
     );
     // What travels is the file, which the keeper writes after every change.
     ours.save(&a.join(VAULT_FILE)).unwrap();
-    let (ours, out) = run(&a, Some(&url), Some(ours), None, Some(Plan::Push), &none);
+    let (ours, out) = run(&a, &remote(&a), Some(ours), None, Some(Plan::Push), &none);
     assert!(matches!(out, Ok(Outcome::Pushed)));
     assert_eq!(ours.unwrap().len(), 1);
 
     // A mistyped passphrase on a Mac with no vault yet takes nothing and leaves nothing, so
     // the right one works next.
-    let (_, wrong) = run(&b, Some(&url), None, Some("nope"), None, &none);
+    let (_, wrong) = run(&b, &remote(&b), None, Some("nope"), None, &none);
     assert!(wrong.unwrap_err().contains("another passphrase"));
     assert!(!b.join("hosts.json").exists(), "nothing was taken");
     assert!(
         !b.join(VAULT_FILE).exists(),
         "no vault under the wrong passphrase"
     );
-    let (pulled, out) = run(&b, Some(&url), None, Some("pw"), None, &none);
+    let (pulled, out) = run(&b, &remote(&b), None, Some("pw"), None, &none);
     assert!(matches!(out, Ok(Outcome::Pulled)), "{out:?}");
     assert_eq!(pulled.unwrap().len(), 1, "B holds A's vault");
     assert!(b.join("hosts.json").exists());

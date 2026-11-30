@@ -57,5 +57,5 @@ impl Watcher {
 }
 
 #[cfg(test)]
-#[path = "shell_sync_watch_tests.rs"]
+#[path = "sync_watch_tests.rs"]
 mod tests;

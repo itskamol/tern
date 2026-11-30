@@ -1913,6 +1913,7 @@ fn agent_command_run_with_no_window_is_recorded_in_activity_log() {
         cx.set_global(crate::keymap::Keymap::load(dir.path()));
         crate::keeper::Keeper::install_at(dir.path().join("vault.age"), cx);
         crate::saved_connections::SavedConnections::install(Some(dir.path().to_path_buf()), cx);
+        crate::sync_module::SyncModule::install(Some(dir.path().to_path_buf()), cx);
         crate::updates::Updates::install_with(
             Some(dir.path().to_path_buf()),
             crate::updates::fake::Fake::new(),

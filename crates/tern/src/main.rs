@@ -70,6 +70,7 @@ mod single_instance;
 mod snippets;
 mod split;
 mod statusline;
+mod sync_module;
 mod tab_set;
 mod tabs;
 mod tabs_store;
@@ -267,6 +268,7 @@ fn main() {
             activity_log::ActivityLog::install(cx);
             updates::Updates::install(settings::dir(), cx);
             saved_connections::SavedConnections::install(settings::dir(), cx);
+            sync_module::SyncModule::install(settings::dir(), cx);
             let decisions = decision_center::DecisionCenter::install(cx);
             let coordinator =
                 agents::coordinator::AgentCoordinator::install(settings::dir(), decisions, cx);

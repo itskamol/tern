@@ -108,7 +108,7 @@ impl Shell {
         self.settings = self.settings.clone().clamped();
         self.save_settings();
         self.reapply(old.reapply(&self.settings), cx);
-        self.sync_watch(cx);
+        self.tell_sync(cx);
         self.tell_daily_check(cx);
         cx.notify();
     }

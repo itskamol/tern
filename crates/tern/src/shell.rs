@@ -222,7 +222,6 @@ pub(crate) fn open_main_window_in(
                 record_notice: None,
                 record_interceptor: None,
                 sync_ui: None,
-                auto_sync: sync_ui::AutoSync::default(),
                 vault_ui: None,
                 last_input: std::time::Instant::now(),
                 activity: messages_ui::ActivityUi::default(),
@@ -354,7 +353,6 @@ pub struct Shell {
     record_notice: Option<String>,
     record_interceptor: Option<Subscription>,
     sync_ui: Option<sync_ui::SyncUi>,
-    auto_sync: sync_ui::AutoSync,
     vault_ui: Option<vault_ui::VaultUi>,
     /// The last key or mouse input to the window, for the vault's idle lock.
     last_input: std::time::Instant,
