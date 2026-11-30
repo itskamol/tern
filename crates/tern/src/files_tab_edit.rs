@@ -1,12 +1,9 @@
 //! The Files tab's changes to a panel's folder: new folder, rename and delete, each asked in a
 //! dialog and run on the panel's source.
 
-use std::sync::Arc;
-
 use gpui::{AppContext, Context, Entity, Focusable, Window};
-use tern_ssh::{Call, FileSource};
 
-use crate::files_change::change_then;
+use crate::directory_pane::Change;
 use crate::files_tab::{Dialog, FilesView, State};
 use crate::text_input::TextInput;
 
@@ -73,80 +70,47 @@ impl FilesView {
         window.focus(&self.focus, cx);
         match dialog {
             Dialog::NewFolder { side, input } => {
-                let name = input.read(cx).text().trim().to_owned();
-                if let Some(name) = plain_name(&name) {
-                    let path = tern_ssh::join(&self.panels[side].cwd, name);
-                    self.change(side, "make the folder", cx, move |s| {
-                        Box::pin(async move { s.mkdir(&path).await })
-                    });
-                } else {
-                    self.panels[side]
-                        .model
-                        .set_notice(format!("{name:?} is not a folder name."));
-                }
+                let name = input.read(cx).text().to_owned();
+                self.change(side, Change::NewFolder { name }, cx);
             }
             Dialog::Rename { side, entry, input } => {
-                let name = input.read(cx).text().trim().to_owned();
-                match plain_name(&name) {
-                    Some(name) if name != entry.name => {
-                        let to = tern_ssh::join(&tern_ssh::parent(&entry.path), name);
-                        self.change(side, "rename", cx, move |s| {
-                            Box::pin(async move { s.rename(&entry.path, &to).await })
-                        });
-                    }
-                    Some(_) => {}
-                    None => self.panels[side]
-                        .model
-                        .set_notice(format!("{name:?} is not a name.")),
-                }
+                let name = input.read(cx).text().to_owned();
+                let from = entry.path;
+                self.change(side, Change::Rename { from, name }, cx);
             }
             Dialog::Delete { side, entries } => {
-                self.change(side, "delete", cx, move |s| {
-                    Box::pin(async move {
-                        for e in &entries {
-                            s.delete(&e.path).await?;
-                        }
-                        Ok(())
-                    })
-                });
+                let paths = entries.into_iter().map(|e| e.path).collect();
+                self.change(side, Change::Delete { paths }, cx);
             }
         }
         cx.notify();
     }
 
-    /// Runs one change on panel `side`'s source, then lists the folder again.
-    fn change(
-        &mut self,
-        side: usize,
-        what: &'static str,
-        cx: &mut Context<Self>,
-        work: impl FnOnce(Arc<dyn FileSource>) -> Call<'static, ()> + Send + 'static,
-    ) {
+    /// Runs one change on panel `side`'s source through its directory pane, which lists the
+    /// folder again; a failure is the panel's notice line, and an Alert.
+    fn change(&mut self, side: usize, change: Change, cx: &mut Context<Self>) {
         let Some(source) = self.panels[side].source.clone() else {
             return;
         };
+        let run = match self.panels[side].model.pane.change(change) {
+            Ok(Some(run)) => run,
+            Ok(None) => return,
+            Err(text) => return self.panels[side].model.set_notice(text),
+        };
         let rt = self.rt.clone();
         cx.spawn(async move |this, cx| {
-            change_then(&rt, source, what, work, |failure| {
-                let _ = this.update(cx, |this, cx| {
-                    this.refresh(side, cx);
-                    // After the refresh, which clears the notice line as listing starts.
-                    if let Some(text) = failure {
-                        this.panels[side].model.set_notice(text.clone());
-                        crate::activity_log::ActivityLog::global(cx)
-                            .update(cx, |log, cx| log.alert_failed(text, cx));
-                    }
-                });
-            })
-            .await;
+            let done = run.run(&rt, source).await;
+            let _ = this.update(cx, |this, cx| {
+                let ask = this.panels[side].model.changed(&done);
+                this.relist(side, ask, cx);
+                if let Some(text) = done.failure() {
+                    crate::activity_log::ActivityLog::global(cx)
+                        .update(cx, |log, cx| log.alert_failed(text, cx));
+                }
+            });
         })
         .detach();
     }
-}
-
-/// A name for something in a folder: no empty names, no paths.
-pub(crate) fn plain_name(name: &str) -> Option<&str> {
-    (!matches!(name, "" | "." | "..") && !name.contains(['/', '\0'])).then_some(name)
 }
 
 #[cfg(test)]
@@ -166,11 +130,14 @@ mod tests {
         let mut tab = Tab::new();
         tab.update(|v, cx| v.go(0, cwd.clone(), cx));
         tab.settle(|v| v.panels[0].state == State::Ready && v.panels[0].cwd == cwd);
-        let path = taken.to_string_lossy().into_owned();
         tab.update(|v, cx| {
-            v.change(0, "make the folder", cx, move |s| {
-                Box::pin(async move { s.mkdir(&path).await })
-            });
+            v.change(
+                0,
+                Change::NewFolder {
+                    name: "taken".into(),
+                },
+                cx,
+            );
         });
         // The notice is set once the change has failed and the folder is asked for again; the
         // listing that follows must not clear it.
@@ -185,13 +152,5 @@ mod tests {
             matches!(raised.as_slice(), [(Kind::Alert, text, true)] if text.starts_with("Could not make the folder: ")),
             "and kept as an Alert in the Activity list: {raised:?}"
         );
-    }
-
-    #[test]
-    fn a_new_name_is_one_plain_name() {
-        assert_eq!(plain_name("docs"), Some("docs"));
-        for bad in ["", ".", "..", "a/b", "../x", "a\0"] {
-            assert_eq!(plain_name(bad), None, "{bad:?}");
-        }
     }
 }

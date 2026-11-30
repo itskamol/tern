@@ -233,7 +233,7 @@ impl Render for Shell {
             .on_action(cx.listener(|s, _: &NewConnection, w, cx| s.open_form(None, None, w, cx)))
             .on_action(cx.listener(|s, _: &OpenSettings, w, cx| s.toggle_settings(w, cx)))
             .on_action(cx.listener(|s, _: &ShowAbout, w, cx| s.open_settings_at_about(w, cx)))
-            .when(!self.update_check_running(), |d| {
+            .when(!self.update_check_running(cx), |d| {
                 d.on_action(cx.listener(|s, _: &CheckForUpdates, _, cx| s.check_now(cx)))
             })
             .on_action(cx.listener(|s, _: &UndoHosts, w, cx| s.undo_hosts(w, cx)))
@@ -314,7 +314,7 @@ impl Render for Shell {
             .when_some(form, |el, form| el.child(form))
             .when_some(import, |el, i| el.child(i))
             .when_some(snippet_picker, |el, p| el.child(p))
-            .when_some(self.render_command_history(window, cx), |el, p| el.child(p))
+            .when_some(self.history_window(), |el, p| el.child(p))
             .when_some(snippet_form, |el, f| el.child(f))
             .when_some(theme_picker, |el, p| el.child(p))
             .when_some(context_menu, |el, m| el.child(m))

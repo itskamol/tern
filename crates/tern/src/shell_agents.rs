@@ -10,10 +10,9 @@ use gpui::{Context, Subscription};
 use super::Shell;
 use super::agent_vault_ui::AgentVaultPromptUi;
 use crate::agents::attention::AttentionKind;
-use crate::agents::broker::format_activity;
 use crate::agents::coordinator::{AgentCoordinator, AgentEvent, AgentSnapshot, InvalidationCount};
 use crate::agents::store::StoreError;
-use crate::decision_center::{DecisionCenter, DecisionEvent};
+use crate::decision_center::DecisionCenter;
 use crate::keeper::{Keeper, VaultTransition};
 
 /// Window-local Agent UI state owned by [`Shell`].
@@ -35,9 +34,6 @@ impl Shell {
                     s.clear_agent_vault_prompt(cx);
                 }
                 cx.notify();
-            }),
-            cx.subscribe(&decisions, |s, _, event: &DecisionEvent, cx| {
-                s.record_decision_message(&event.question, cx);
             }),
             cx.observe(&coordinator, |_, _, cx| cx.notify()),
             cx.subscribe(&coordinator, |s, _, event: &AgentEvent, cx| {
@@ -77,9 +73,9 @@ impl Shell {
 
     fn on_agent_event(&mut self, event: &AgentEvent, cx: &mut Context<Self>) {
         match event {
-            AgentEvent::Activity(outcome) => self.activity(format_activity(outcome), cx),
+            #[cfg(test)]
+            AgentEvent::Activity(_) => {}
             AgentEvent::AttentionNeeded(cue) => {
-                self.activity(cue.title.clone(), cx);
                 if cue.kind == AttentionKind::Vault {
                     self.prepare_agent_vault_prompt(cx);
                 }

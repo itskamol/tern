@@ -15,7 +15,7 @@ use gpui::{ClipboardItem, Context, Entity, FocusHandle, Subscription, WeakEntity
 use tern_ssh::{FileEntry, FileError, FileSource, SftpFiles};
 
 use crate::activity_log::ActivityLog;
-use crate::directory_pane::{Answer, DirectoryPane, Outcome};
+use crate::directory_pane::{Answer, Ask, DirectoryPane, Done, Outcome};
 use crate::files_model::SortKey;
 use crate::files_panel_clip::Carried;
 use crate::files_panel_model::{FilesPanelModel, Link, Place, SNIPPET, Shown};
@@ -311,7 +311,18 @@ impl FilesPanel {
         };
         let ask = l.dir.ask(place.clone());
         l.asked = Some((epoch, place));
-        if !l.dir.has_entries() {
+        self.ask_source(pane, ask, source, cx);
+    }
+
+    /// Asks `source` what `ask` names, and shows `pane`'s folder once it answers.
+    fn ask_source(
+        &mut self,
+        pane: PaneId,
+        ask: Ask,
+        source: Arc<dyn FileSource>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(l) = self.listing.as_mut().filter(|l| !l.dir.has_entries()) {
             l.load = Load::Loading;
         }
         cx.notify();
@@ -321,6 +332,27 @@ impl FilesPanel {
             let _ = this.update(cx, |this, cx| this.listed(pane, answer, cx));
         })
         .detach();
+    }
+
+    /// Lists `pane`'s folder again after a change, unless the pane was left or reconnected
+    /// meanwhile: that lists afresh anyway.
+    pub(crate) fn list_after(
+        &mut self,
+        pane: PaneId,
+        epoch: u64,
+        done: &Done,
+        source: Arc<dyn FileSource>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.model.epoch(pane) != epoch {
+            return;
+        }
+        let Some(l) = self.listing.as_mut().filter(|l| l.pane == pane) else {
+            return;
+        };
+        let ask = l.dir.after(done);
+        l.asked = Some((epoch, Place::Path(l.dir.cwd.clone())));
+        self.ask_source(pane, ask, source, cx);
     }
 
     fn listed(&mut self, pane: PaneId, answer: Answer, cx: &mut Context<Self>) {
@@ -505,6 +537,7 @@ mod tests {
     use tern_term::ShellFolder;
 
     use super::*;
+    use crate::directory_pane::Change;
 
     fn settle(
         app: &mut gpui::TestApp,
@@ -615,5 +648,86 @@ mod tests {
                 .collect()
         });
         assert_eq!(sorted_names, vec!["small.txt", "large.txt"]);
+    }
+
+    #[test]
+    fn a_change_lists_the_folder_again_and_a_failed_one_is_an_alert() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), b"a").unwrap();
+        std::fs::write(dir.path().join("b.txt"), b"b").unwrap();
+        let path = dir.path().to_string_lossy().into_owned();
+        let at = |name: &str| format!("{path}/{name}");
+        let folder = ShellFolder {
+            host: "web".into(),
+            path: path.clone(),
+        };
+        let mut app = gpui::TestApp::new();
+        let panel = app.update(|cx| {
+            crate::platform::SshRuntime::install(cx).unwrap();
+            crate::activity_log::ActivityLog::install(cx);
+            let rt = crate::platform::SshRuntime::handle(cx);
+            let transfers = cx.new(|cx| Transfers::new(rt, cx));
+            cx.new(|cx| FilesPanel::new(transfers, Theme::zeron_dark(), 300.0, cx))
+        });
+        app.update(|cx| {
+            panel.update(cx, |p, cx| {
+                p.model.pane(1, "web", Link::Connected, Some(&folder));
+                let e = p.model.epoch(1);
+                p.sources.insert(1, (e, Arc::new(LocalFs::new())));
+                p.model.focus(Some(1));
+                p.update_listing(cx);
+            });
+        });
+        let names = |p: &FilesPanel| -> Vec<String> {
+            p.listing.as_ref().map_or_else(Vec::new, |l| {
+                (0..l.dir.visible_len())
+                    .filter_map(|i| l.row(i).map(|e| e.name.clone()))
+                    .collect()
+            })
+        };
+        settle(&mut app, &panel, |p| names(p).len() == 2);
+
+        let gone = Change::Delete {
+            paths: vec![at("a.txt")],
+        };
+        app.update(|cx| panel.update(cx, |p, cx| p.change(gone, cx)));
+        settle(&mut app, &panel, |p| names(p) == ["b.txt"]);
+        let raised = |app: &mut gpui::TestApp| -> Vec<(String, bool)> {
+            app.read(|cx| {
+                ActivityLog::global(cx)
+                    .read(cx)
+                    .entries()
+                    .map(|e| (e.text.clone(), e.failed))
+                    .collect()
+            })
+        };
+        assert!(
+            raised(&mut app).is_empty(),
+            "a change that worked says nothing"
+        );
+
+        // The folder changed behind the panel's back, so the delete fails, and the listing that
+        // follows still shows what is there.
+        std::fs::write(dir.path().join("c.txt"), b"c").unwrap();
+        let missing = Change::Delete {
+            paths: vec![at("a.txt")],
+        };
+        app.update(|cx| panel.update(cx, |p, cx| p.change(missing, cx)));
+        settle(&mut app, &panel, |p| names(p) == ["b.txt", "c.txt"]);
+        let alerts = raised(&mut app);
+        assert!(
+            matches!(alerts.as_slice(), [(text, true)] if text.starts_with("Could not delete: ")),
+            "{alerts:?}"
+        );
+
+        let bad = Change::Rename {
+            from: at("b.txt"),
+            name: "x/y".into(),
+        };
+        app.update(|cx| panel.update(cx, |p, cx| p.change(bad, cx)));
+        let alerts = raised(&mut app);
+        assert_eq!(alerts.len(), 2);
+        assert_eq!(alerts[1], ("\"x/y\" is not a name".to_owned(), true));
+        assert_eq!(app.read(|cx| names(panel.read(cx))), ["b.txt", "c.txt"]);
     }
 }
