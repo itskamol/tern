@@ -175,6 +175,7 @@ pub(crate) enum Need {
 pub(crate) struct Gate<W> {
     tried: bool,
     in_flight: bool,
+    /// What the last read came to: the store refused.
     pub(crate) refused: bool,
     waiting: Vec<W>,
 }
@@ -226,7 +227,7 @@ impl<W> Gate<W> {
     /// The attempt resolved; hands back everything that waited, in order.
     pub(crate) fn finish(&mut self, refused: bool) -> Vec<W> {
         self.in_flight = false;
-        self.refused |= refused;
+        self.refused = refused;
         std::mem::take(&mut self.waiting)
     }
 }
