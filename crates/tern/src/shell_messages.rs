@@ -495,7 +495,6 @@ mod tests {
             AgentCoordinator::install_for_test(
                 dir.path().to_path_buf(),
                 None,
-                Vec::new(),
                 decisions,
                 Arc::new(Silent),
                 false,

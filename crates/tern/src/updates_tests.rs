@@ -4,6 +4,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{Entity, TestApp};
 
@@ -36,9 +37,26 @@ impl Harness {
         self.act(|u, cx| u.daily_check(every_launch, cx));
     }
 
+    /// The window tells the module whether "Check for updates" is on.
+    fn tell_daily_check(&mut self, on: bool) {
+        self.act(|u, cx| u.set_daily_check(on, cx));
+    }
+
+    /// Time goes by on the timers and on the clock the module reads.
+    fn pass(&mut self, fake: &Fake, by: Duration) {
+        fake.pass(by);
+        self.app.advance_clock(by);
+        self.app.run_until_parked();
+    }
+
     fn act(&mut self, f: impl FnOnce(&mut Updates, &mut Context<Updates>)) {
         self.app.update(|cx| self.updates.update(cx, f));
         self.app.run_until_parked();
+    }
+
+    /// tern quits: the app runs its quit handlers, with no window left.
+    fn quit(&mut self) {
+        self.app.update(|cx| cx.shutdown());
     }
 
     fn install_staged(&mut self) -> Result<bool, String> {
@@ -75,6 +93,40 @@ fn restart_now_installs_the_staged_update_once() {
     assert_eq!(h.install_staged(), Ok(false), "a second click");
     assert_eq!(h.install_staged(), Ok(false), "the install at quit");
     assert_eq!(fake.installs(), 1);
+}
+
+#[test]
+fn a_staged_update_is_installed_when_tern_quits_with_no_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    fake.offer("0.9.0");
+    let mut h = harness(dir.path(), &fake);
+    h.check_now();
+    assert_eq!(fake.installs(), 0, "nothing is installed before tern quits");
+    h.quit();
+    assert_eq!(fake.installs(), 1);
+}
+
+#[test]
+fn quitting_after_restart_now_does_not_install_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    fake.offer("0.9.0");
+    let mut h = harness(dir.path(), &fake);
+    h.check_now();
+    assert_eq!(h.install_staged(), Ok(true), "Restart now");
+    h.quit();
+    assert_eq!(fake.installs(), 1);
+}
+
+#[test]
+fn nothing_is_installed_at_quit_when_nothing_is_staged() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let mut h = harness(dir.path(), &fake);
+    h.check_now();
+    h.quit();
+    assert_eq!(fake.installs(), 0);
 }
 
 #[test]
@@ -218,4 +270,105 @@ fn with_no_configuration_folder_the_daily_check_does_not_run() {
     app.update(|cx| updates.update(cx, |u, cx| u.daily_check(true, cx)));
     app.run_until_parked();
     assert_eq!(fake.checks(), 0);
+}
+
+const HOUR: Duration = Duration::from_secs(60 * 60);
+
+#[test]
+fn with_only_the_menu_bar_item_left_the_daily_check_keeps_its_schedule() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let mut h = harness(dir.path(), &fake);
+    h.tell_daily_check(true);
+    assert_eq!(fake.checks(), 1, "one is due at launch");
+    for _ in 0..23 {
+        h.pass(&fake, HOUR);
+    }
+    assert_eq!(fake.checks(), 1, "nothing before a day has passed");
+    h.pass(&fake, HOUR);
+    assert_eq!(fake.checks(), 2, "a day after the last");
+    for _ in 0..48 {
+        h.pass(&fake, HOUR);
+    }
+    assert_eq!(fake.checks(), 4, "and a check a day after that, no more");
+}
+
+#[test]
+fn the_daily_schedule_wakes_the_module_about_once_a_day_and_no_more_often() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let mut h = harness(dir.path(), &fake);
+    h.tell_daily_check(true);
+    for _ in 0..72 {
+        h.pass(&fake, HOUR);
+    }
+    // Four wakes in three days (launch, then one a day), a few looks at the clock each.
+    assert!(fake.clock_looks() < 24, "{} looks", fake.clock_looks());
+}
+
+#[test]
+fn a_check_made_by_hand_moves_the_next_daily_check_a_day_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let mut h = harness(dir.path(), &fake);
+    h.tell_daily_check(true);
+    h.pass(&fake, 10 * HOUR);
+    h.check_now();
+    assert_eq!(fake.checks(), 2);
+    h.pass(&fake, 14 * HOUR);
+    assert_eq!(
+        fake.checks(),
+        2,
+        "a day after the first is not a day after the last"
+    );
+    h.pass(&fake, 10 * HOUR);
+    assert_eq!(fake.checks(), 3, "a day after the one made by hand");
+}
+
+#[test]
+fn telling_the_module_again_does_not_start_a_second_schedule() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let mut h = harness(dir.path(), &fake);
+    h.tell_daily_check(true);
+    h.tell_daily_check(true);
+    h.pass(&fake, 24 * HOUR);
+    assert_eq!(fake.checks(), 2, "one at launch, one a day later");
+}
+
+#[test]
+fn with_the_setting_off_no_daily_check_runs_and_turning_it_on_starts_the_schedule() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let mut h = harness(dir.path(), &fake);
+    h.tell_daily_check(false);
+    h.pass(&fake, 72 * HOUR);
+    assert_eq!(fake.checks(), 0);
+    h.tell_daily_check(true);
+    assert_eq!(fake.checks(), 1);
+    h.tell_daily_check(false);
+    h.pass(&fake, 72 * HOUR);
+    assert_eq!(fake.checks(), 1, "turned off again: the timer is gone");
+}
+
+#[test]
+fn a_build_that_never_checks_on_its_own_does_not_even_with_the_setting_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::without_daily_check();
+    let mut h = harness(dir.path(), &fake);
+    h.tell_daily_check(true);
+    h.pass(&fake, 72 * HOUR);
+    assert_eq!(fake.checks(), 0);
+}
+
+#[test]
+fn a_waiting_update_is_not_announced_again_by_the_daily_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    fake.offer("0.9.0");
+    let mut h = harness(dir.path(), &fake);
+    h.tell_daily_check(true);
+    h.pass(&fake, 48 * HOUR);
+    assert_eq!(fake.checks(), 1);
+    assert_eq!(h.list(), [(Kind::Alert, READY.to_owned())]);
 }

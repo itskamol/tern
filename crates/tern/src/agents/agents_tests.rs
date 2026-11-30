@@ -46,6 +46,7 @@ use crate::keeper::Keeper;
 use crate::lock_on_sleep::Cause;
 use crate::password_command::Approved;
 use crate::platform::SshRuntime;
+use crate::saved_connections::{Origin, SavedConnections};
 
 const TEST_PASSWORD: &str = "hunter2";
 
@@ -323,12 +324,29 @@ struct CoordinatorRig {
     activities: Rc<RefCell<Vec<String>>>,
 }
 
+/// Edits the Saved connections, through the catalog's one write path, until they are `next`
+/// (the same names in the same order).
+fn edit_saved(app: &mut TestApp, next: &[Connection]) {
+    app.update(|cx| {
+        SavedConnections::global(cx).update(cx, |saved, cx| {
+            for (ix, conn) in next.iter().enumerate() {
+                if saved.list()[ix] != *conn {
+                    saved
+                        .save(Some(ix), conn.clone(), Origin::Local, cx)
+                        .unwrap();
+                }
+            }
+        });
+    });
+    app.run_until_parked();
+}
+
 impl CoordinatorRig {
     fn install(
         app: &mut TestApp,
         dir: PathBuf,
         known_hosts: PathBuf,
-        connections: Vec<Connection>,
+        connections: impl AsRef<[Connection]>,
     ) -> Self {
         let attention = SpyAttention::new(false);
         let outcomes = Rc::new(RefCell::new(Vec::new()));
@@ -337,11 +355,11 @@ impl CoordinatorRig {
         let activities_sub = Rc::clone(&activities);
         let attention_for_coord: Arc<dyn AgentAttention> = attention.clone();
         let (decisions, coordinator) = app.update(|cx| {
+            SavedConnections::install_seeded(&dir, connections.as_ref(), cx);
             let decisions = DecisionCenter::install(cx);
             let coordinator = AgentCoordinator::install_for_test(
                 dir,
                 Some(known_hosts),
-                connections,
                 decisions.clone(),
                 attention_for_coord,
                 true,
@@ -1083,10 +1101,7 @@ fn list_hosts_query_ranks_exact_match_first_and_reports_grant_active() {
     // 3. Editing "alpha" via on_connections_changed invalidates its Grant so grant_active drops to false.
     let mut edited = connections.clone();
     edited.iter_mut().find(|c| c.name == "alpha").unwrap().host = "10.0.0.99".into();
-    app.update(|cx| {
-        rig.coordinator
-            .update(cx, |c, cx| c.on_connections_changed(&edited, cx));
-    });
+    edit_saved(&mut app, &edited);
     mcp.send(json!({
         "jsonrpc": "2.0",
         "id": "q-3",
@@ -1683,10 +1698,7 @@ fn host_edit_cancels_pending_decision_and_invalidates_grant_without_touching_oth
 
     app_host.host = "10.0.0.99".into();
     let edited = vec![bastion.clone(), app_host.clone(), other.clone()];
-    app.update(|cx| {
-        rig.coordinator
-            .update(cx, |c, cx| c.on_connections_changed(&edited, cx));
-    });
+    edit_saved(&mut app, &edited);
     let r1 = mcp.recv_id("edit-1", &app);
     assert_eq!(r1["result"]["isError"], true);
     assert_eq!(r1["result"]["structuredContent"]["error"], "denied");
@@ -1709,10 +1721,7 @@ fn host_edit_cancels_pending_decision_and_invalidates_grant_without_touching_oth
     let mut bastion2 = bastion;
     bastion2.port = 2222;
     let edited2 = vec![bastion2, app_host, other];
-    app.update(|cx| {
-        rig.coordinator
-            .update(cx, |c, cx| c.on_connections_changed(&edited2, cx));
-    });
+    edit_saved(&mut app, &edited2);
     let r2 = mcp.recv_id("edit-2", &app);
     assert_eq!(r2["result"]["isError"], true);
     assert_eq!(r2["result"]["structuredContent"]["error"], "denied");

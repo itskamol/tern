@@ -227,8 +227,8 @@ impl Shell {
     }
 
     /// After a pull: what the window owns of it, the settings and the snippets, is re-read and
-    /// applied, and open Files tabs + `AgentCoordinator` get the refreshed host list. The module
-    /// has already reloaded the shortcuts and the catalog.
+    /// applied. The module has already reloaded the shortcuts and the catalog, which tells its
+    /// subscribers if the hosts changed.
     pub(super) fn reload_synced(&mut self, cx: &mut Context<Self>) {
         let Some(dir) = self.config_dir.clone() else {
             return;
@@ -236,7 +236,6 @@ impl Shell {
         let old = std::mem::replace(&mut self.settings, crate::settings::Settings::load(&dir));
         self.reapply(old.reapply(&self.settings), cx);
         self.snippets.reload(&dir);
-        self.after_hosts_changed(cx);
         self.tell_sync(cx);
     }
 

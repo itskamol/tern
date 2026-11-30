@@ -89,13 +89,10 @@ impl Shell {
         }
         let count = fresh.len();
         // Copied from this Mac's own ~/.ssh/config, which runs these already (Origin::Local).
-        match Self::update_saved(cx, |saved| {
-            saved.import(fresh, crate::saved_connections::Origin::Local)
+        match Self::update_saved(cx, |saved, cx| {
+            saved.import(fresh, crate::saved_connections::Origin::Local, cx)
         }) {
-            Ok(Some(change)) => {
-                if change.hosts_changed {
-                    self.after_hosts_changed(cx);
-                }
+            Ok(Some(_)) => {
                 let plural = if count == 1 { "" } else { "s" };
                 self.close_import(window, cx);
                 self.activity(format!("Imported {count} host{plural}"), cx);

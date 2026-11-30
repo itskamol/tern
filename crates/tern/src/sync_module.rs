@@ -4,7 +4,7 @@
 //! One entity in an app global, beside the Activity log and the catalog, so a sync runs the same
 //! with Settings closed. It reports through the Activity log, reloads what a sync changed that
 //! the app owns (shortcuts, Saved connections) and tells subscribers, so an open window can
-//! re-read what it owns (settings, snippets, the host list). The window tells the module what it
+//! re-read what it owns (settings, snippets). The window tells the module what it
 //! needs from the settings it owns ([`SyncModule::configure`]) and starts the automatic sync
 //! ([`SyncModule::start_auto`]).
 
@@ -43,8 +43,8 @@ pub(crate) struct Ask {
 /// What a subscriber is told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SyncEvent {
-    /// A sync replaced synced files: whatever the subscriber keeps of settings, snippets and
-    /// the host list is to be read again. Shortcuts and the catalog are already.
+    /// A sync replaced synced files: whatever the subscriber keeps of settings and snippets is
+    /// to be read again. Shortcuts and the catalog are already, and the catalog says so itself.
     Changed,
     /// A sync the person started has ended; `ok` when it did not fail.
     Ended { ok: bool },
@@ -402,7 +402,7 @@ impl SyncModule {
             cx.set_global(crate::keymap::Keymap::load(dir));
             crate::keymap::apply(cx);
         }
-        SavedConnections::global(cx).update(cx, |saved, _| saved.reload());
+        SavedConnections::global(cx).update(cx, |saved, cx| saved.reload(cx));
         cx.emit(SyncEvent::Changed);
     }
 }
