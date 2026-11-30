@@ -376,7 +376,7 @@ fn failed_open_with_no_tab_shows_the_empty_window_text() {
 }
 
 #[test]
-fn failed_open_while_settings_is_open_raises_an_alert() {
+fn failed_open_with_no_tab_while_settings_is_open_is_kept_for_the_empty_window() {
     let dir = tempfile::tempdir().unwrap();
     let mut shell = TestShell::open(dir.path());
     shell.update(|s, window, cx| s.toggle_settings(window, cx));
@@ -384,23 +384,18 @@ fn failed_open_while_settings_is_open_raises_an_alert() {
 
     shell.update(|s, window, cx| s.connect_target("deploy@example.com:notaport", window, cx));
 
-    let expected = "Could not open that: invalid port in connection target: notaport";
-    let entries: Vec<_> = shell.read(|_, cx| {
+    let kept = shell.read(|_, cx| {
         crate::activity_log::ActivityLog::global(cx)
             .read(cx)
             .entries()
-            .map(|e| (e.kind, e.text.clone(), e.failed))
-            .collect()
+            .count()
     });
+    assert_eq!(kept, 0, "nothing is raised for the Activity list");
     assert_eq!(
-        entries,
-        [(crate::messages::Kind::Alert, expected.to_owned(), true)]
+        shell.read(|s, _| s.error.clone()),
+        Some("invalid port in connection target: notaport".to_owned()),
+        "the empty window shows it when Settings closes"
     );
-    assert_eq!(
-        shell.read(|s, _| s.snackbar_text().map(str::to_owned)),
-        Some(expected.to_owned())
-    );
-    assert_eq!(shell.read(|s, _| s.error.clone()), None);
 }
 
 #[test]
