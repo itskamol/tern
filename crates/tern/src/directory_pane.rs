@@ -3,10 +3,12 @@
 //!
 //! Owns driving a listing: [`DirectoryPane::ask`] names what to ask a file source, [`Ask::run`]
 //! asks it, and [`DirectoryPane::accept`] takes the answer or drops it when the person has moved
-//! on. Also owns sorting, dotfile filtering, selection retention across same-folder listings
-//! (`Picked::keep_only`) and the notice line. A row number at its interface counts the rows
-//! shown, never the dotfiles hidden above them. Where the asking is spawned and how a failure is
-//! worded stay with each view.
+//! on. Owns the changes too (New folder, rename, delete: `directory_pane_change.rs`): the name
+//! rules, the run on the source, the failure wording, and listing the folder again after a change
+//! that worked and after one that failed. Also owns sorting, dotfile filtering, selection
+//! retention across same-folder listings (`Picked::keep_only`) and the notice line. A row number
+//! at its interface counts the rows shown, never the dotfiles hidden above them. Where the asking
+//! is spawned and where a failure is shown stay with each view.
 
 use std::sync::Arc;
 
@@ -14,6 +16,10 @@ use tern_ssh::{FileEntry, FileError, FileSource};
 
 use crate::files_model::{Sort, SortKey, order};
 use crate::files_pick::Picked;
+
+#[path = "directory_pane_change.rs"]
+mod change;
+pub use change::{Change, Done};
 
 /// Monotonic token naming one in-flight request to a [`FileSource`].
 ///
@@ -250,6 +256,11 @@ impl DirectoryPane {
         self.rebuild_visible();
         let visible_paths = self.paths();
         self.selection.keep_only(&visible_paths);
+    }
+
+    #[must_use]
+    pub fn show_hidden(&self) -> bool {
+        self.show_hidden
     }
 
     #[must_use]

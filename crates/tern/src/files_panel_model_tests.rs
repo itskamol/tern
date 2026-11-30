@@ -1,4 +1,8 @@
 //! The Files panel's per-pane state, driven as the window drives it.
+#![allow(clippy::unwrap_used)]
+
+use tern_ssh::FileEntry;
+
 use super::*;
 
 fn folder(host: &str, path: &str) -> ShellFolder {
@@ -6,6 +10,24 @@ fn folder(host: &str, path: &str) -> ShellFolder {
         host: host.into(),
         path: path.into(),
     }
+}
+
+fn file_entry(dir: &str, name: &str) -> FileEntry {
+    FileEntry {
+        name: name.into(),
+        path: tern_ssh::join(dir, name),
+        is_dir: false,
+        is_symlink: false,
+        size: 1,
+        modified: None,
+    }
+}
+
+/// Lists `names` inside `dir` for `pane` through its [`DirectoryPane`].
+fn list_rows(m: &mut FilesPanelModel, pane: PaneId, dir: &str, names: &[&str]) {
+    let ask = m.ask(pane, Place::Path(dir.into())).unwrap();
+    let entries = names.iter().map(|n| file_entry(dir, n)).collect();
+    m.accept(pane, Answer::listed(ask.ticket(), dir, entries));
 }
 
 /// A panel with pane 1 on `web`, connected, in view.
@@ -122,8 +144,8 @@ fn each_pane_keeps_its_own_folder_selection_and_browsing_when_focus_moves() {
     m.pane(2, "db", Link::Connected, Some(&folder("db", "/var/lib")));
     m.focus(Some(1));
     m.open_folder("/etc");
-    let rows = vec!["/etc/a".to_owned(), "/etc/b".to_owned()];
-    m.click_row(&rows, 1, false, false);
+    list_rows(&mut m, 1, "/etc", &["a", "b"]);
+    m.click_row(1, false, false);
     m.focus(Some(2));
     assert_eq!(m.shown(), Some(following("/var/lib")));
     assert!(m.picked().is_empty());
@@ -162,8 +184,8 @@ fn a_reconnect_starts_over_with_nothing_of_the_old_shell() {
     let before = m.epoch(1);
     m.pane(1, "web", Link::Connected, Some(&folder("web", "/srv")));
     m.open_folder("/etc");
-    let rows = vec!["/etc/a".to_owned()];
-    m.click_row(&rows, 0, false, false);
+    list_rows(&mut m, 1, "/etc", &["a"]);
+    m.click_row(0, false, false);
     m.pane(1, "web", Link::Dropped, Some(&folder("web", "/srv")));
     m.pane(1, "web", Link::Waiting, None);
     assert_eq!(m.shown(), Some(Shown::Waiting));
@@ -293,21 +315,23 @@ fn two_addresses_are_the_same_host_only_when_equal() {
 fn a_closed_pane_is_forgotten_and_cannot_be_in_view() {
     let mut m = one_pane();
     assert_eq!(m.focused(), Some(1));
+    assert!(m.dir_for(1).is_some());
     m.keep_only(&[]);
     m.focus(Some(1));
     assert_eq!(m.shown(), None);
     assert_eq!(m.focused(), None);
+    assert!(m.dir_for(1).is_none());
 }
 
 #[test]
 fn picking_keeps_surviving_rows_on_refresh_and_clears_when_changing_folder() {
     let mut m = one_pane();
-    let rows: Vec<String> = ["a", "b"].map(|n| format!("/x/{n}")).to_vec();
-    m.click_row(&rows, 0, false, false);
-    m.click_row(&rows, 1, true, false);
+    list_rows(&mut m, 1, "/x", &["a", "b"]);
+    m.click_row(0, false, false);
+    m.click_row(1, true, false);
     assert_eq!(m.picked(), ["/x/a", "/x/b"]);
     // Same-folder refresh where `/x/b` disappeared keeps `/x/a` picked.
-    m.keep_picked(&["/x/a".to_owned(), "/x/c".to_owned()]);
+    list_rows(&mut m, 1, "/x", &["a", "c"]);
     assert_eq!(m.picked(), ["/x/a"]);
     assert!(m.is_picked("/x/a"));
     m.open_folder("/y");
@@ -315,19 +339,24 @@ fn picking_keeps_surviving_rows_on_refresh_and_clears_when_changing_folder() {
 }
 
 #[test]
-fn showing_dotfiles_is_kept_per_pane_and_drops_what_was_picked() {
+fn showing_dotfiles_is_kept_per_pane_and_trims_hidden_picks() {
     let mut m = FilesPanelModel::default();
     m.pane(1, "web", Link::Connected, None);
     m.pane(2, "db", Link::Connected, None);
     m.focus(Some(1));
-    let rows = vec!["/a".to_owned()];
-    m.click_row(&rows, 0, false, false);
+    list_rows(&mut m, 1, "/x", &[".env", "a"]);
     m.toggle_hidden();
-    assert!(m.picked().is_empty());
     assert!(matches!(
         m.shown(),
         Some(Shown::Folder { hidden: true, .. })
     ));
+    // Pick both `.env` and `a`, then hide dotfiles: `.env` is trimmed, `a` stays.
+    m.click_row(0, false, false);
+    m.click_row(1, true, false);
+    assert_eq!(m.picked(), ["/x/.env", "/x/a"]);
+    m.toggle_hidden();
+    assert_eq!(m.picked(), ["/x/a"]);
+    m.toggle_hidden();
     m.focus(Some(2));
     assert!(matches!(
         m.shown(),
@@ -365,33 +394,33 @@ fn downloads_go_to_the_downloads_folder_of_the_mac_home() {
 }
 
 /// Pane 1 in `/srv`, with `rows` listed and `picked` (indexes) picked.
-fn picking(rows: &[&str], picked: &[usize]) -> (FilesPanelModel, Vec<String>) {
+fn picking(rows: &[&str], picked: &[usize]) -> FilesPanelModel {
     let mut m = one_pane();
     m.pane(1, "web", Link::Connected, Some(&folder("web", "/srv")));
-    let rows: Vec<String> = rows.iter().map(|r| format!("/srv/{r}")).collect();
+    list_rows(&mut m, 1, "/srv", rows);
     for (n, ix) in picked.iter().enumerate() {
-        m.click_row(&rows, *ix, n > 0, false);
+        m.click_row(*ix, n > 0, false);
     }
-    (m, rows)
+    m
 }
 
 #[test]
 fn rename_is_for_exactly_one_picked_row() {
-    let (mut m, _) = picking(&["a", "b"], &[]);
+    let mut m = picking(&["a", "b"], &[]);
     assert_eq!(m.start_rename(), None);
-    let (mut m, _) = picking(&["a", "b"], &[0, 1]);
+    let mut m = picking(&["a", "b"], &[0, 1]);
     assert_eq!(m.start_rename(), None, "two rows have no one name");
     assert_eq!(m.edit(), None);
-    let (mut m, _) = picking(&["a", "b"], &[1]);
+    let mut m = picking(&["a", "b"], &[1]);
     assert_eq!(m.start_rename().as_deref(), Some("/srv/b"));
     assert_eq!(m.edit(), Some(&Edit::Rename("/srv/b".into())));
 }
 
 #[test]
 fn delete_asks_about_what_is_picked_and_cancel_leaves_it_all_alone() {
-    let (mut m, _) = picking(&["a", "b", "c"], &[]);
+    let mut m = picking(&["a", "b", "c"], &[]);
     assert!(!m.start_delete(), "nothing picked, nothing to ask");
-    let (mut m, _) = picking(&["a", "b", "c"], &[0, 2]);
+    let mut m = picking(&["a", "b", "c"], &[0, 2]);
     assert!(m.start_delete());
     assert_eq!(
         m.edit(),
@@ -405,7 +434,7 @@ fn delete_asks_about_what_is_picked_and_cancel_leaves_it_all_alone() {
 
 #[test]
 fn confirming_hands_the_edit_over_once() {
-    let (mut m, _) = picking(&["a"], &[0]);
+    let mut m = picking(&["a"], &[0]);
     m.start_delete();
     assert_eq!(m.take_edit(), Some(Edit::Delete(vec!["/srv/a".into()])));
     assert_eq!(m.take_edit(), None);
@@ -413,17 +442,17 @@ fn confirming_hands_the_edit_over_once() {
 
 #[test]
 fn a_new_folder_a_click_elsewhere_or_a_new_connection_ends_the_edit() {
-    let (mut m, _) = picking(&["a", "b"], &[0]);
+    let mut m = picking(&["a", "b"], &[0]);
     m.start_rename();
     m.open_folder("/tmp");
     assert_eq!(m.edit(), None);
 
-    let (mut m, rows) = picking(&["a", "b"], &[0]);
+    let mut m = picking(&["a", "b"], &[0]);
     m.start_delete();
-    m.click_row(&rows, 1, false, false);
+    m.click_row(1, false, false);
     assert_eq!(m.edit(), None);
 
-    let (mut m, _) = picking(&["a", "b"], &[0]);
+    let mut m = picking(&["a", "b"], &[0]);
     m.start_rename();
     m.pane(1, "web", Link::Dropped, None);
     m.pane(1, "web", Link::Connected, None);
@@ -432,7 +461,7 @@ fn a_new_folder_a_click_elsewhere_or_a_new_connection_ends_the_edit() {
 
 #[test]
 fn each_pane_keeps_its_own_edit_when_focus_moves() {
-    let (mut m, _) = picking(&["a"], &[0]);
+    let mut m = picking(&["a"], &[0]);
     m.pane(2, "db", Link::Connected, None);
     m.start_rename();
     m.focus(Some(2));

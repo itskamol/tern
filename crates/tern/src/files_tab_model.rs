@@ -8,7 +8,7 @@
 
 use tern_ssh::FileError;
 
-pub use crate::directory_pane::{Answer, Ask, DirectoryPane, Outcome, Place, Ticket};
+pub use crate::directory_pane::{Answer, Ask, DirectoryPane, Done, Outcome, Place, Ticket};
 use crate::files_model::SortKey;
 
 /// What a panel shows.
@@ -155,6 +155,16 @@ impl PanelModel {
 
     fn ask(&mut self, place: Place) -> Ask {
         let ask = self.pane.ask(place);
+        if !self.pane.has_entries() {
+            self.state = State::Loading;
+        }
+        ask
+    }
+
+    /// The folder is listed again after a change, whether it worked or not; a failure stays in
+    /// the notice line.
+    pub fn changed(&mut self, done: &Done) -> Ask {
+        let ask = self.pane.after(done);
         if !self.pane.has_entries() {
             self.state = State::Loading;
         }

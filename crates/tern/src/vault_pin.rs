@@ -89,6 +89,11 @@ fn store(dir: &Path, n: u32) {
     }
 }
 
+/// How many wrong PINs are left before the sealed passphrase is deleted.
+pub fn tries_left(dir: &Path) -> u32 {
+    MAX_WRONG.saturating_sub(count(dir))
+}
+
 /// Starts counting from zero: a new PIN, or the item is gone.
 pub fn reset(dir: &Path) {
     let _ = std::fs::remove_file(dir.join(FILE));
@@ -131,14 +136,7 @@ pub fn check(dir: &Path, blob: &[u8], entered: &str, wipe: impl FnOnce()) -> Che
     }
 }
 
-/// Where the sealed passphrase is kept: the OS credential store, or memory in tests.
-pub trait Store {
-    fn load(&self) -> Option<Vec<u8>>;
-    fn save(&self, blob: &[u8]) -> Result<(), String>;
-    fn delete(&self) -> Result<(), String>;
-}
-
-/// What a PIN unlock did.
+/// What recovering the passphrase came to, by PIN or from the Keychain.
 #[derive(Debug)]
 pub enum Outcome {
     Opened(Vault),
@@ -146,18 +144,23 @@ pub enum Outcome {
         left: u32,
     },
     Wiped,
-    /// No sealed passphrase any more, or it no longer opens the vault: PIN unlock is off.
+    /// No sealed passphrase any more, or it no longer opens the vault: PIN unlock is off. From
+    /// the Keychain: no item, or one that no longer opens the vault.
     Gone,
+    /// The Keychain refused to give the passphrase, as when the person denies the dialog.
+    Refused,
+    /// The passphrase typed does not open the vault.
+    WrongPassphrase,
     Failed(String),
 }
 
 /// Unlocks the vault at `vault` with `entered`. Runs scrypt twice, so call it off the UI thread.
-pub fn unlock(dir: &Path, vault: &Path, entered: &str, store: &impl Store) -> Outcome {
-    let Some(blob) = store.load() else {
+pub fn unlock(dir: &Path, vault: &Path, entered: &str, store: &dyn CredentialStore) -> Outcome {
+    let Some(blob) = store.load_pin_blob() else {
         return Outcome::Gone;
     };
     let wipe = || {
-        if let Err(e) = store.delete() {
+        if let Err(e) = store.delete_pin_blob() {
             tracing::warn!(error = %e, "vault_pin_wipe_failed");
         }
     };
@@ -191,13 +194,13 @@ pub fn set(
     dir: &Path,
     passphrase: &SecretString,
     entered: &str,
-    store: &impl Store,
+    store: &dyn CredentialStore,
 ) -> Result<(), String> {
     if let Some(problem) = pin::problem(entered) {
         return Err(problem.into());
     }
     let blob = pin::wrap(passphrase, entered).map_err(|e| e.to_string())?;
-    store.save(&blob)?;
+    store.store_pin_blob(&blob)?;
     reset(dir);
     mark(dir, true);
     Ok(())
@@ -208,24 +211,10 @@ pub fn set(
 ///
 /// # Errors
 /// A message when the store refuses.
-pub fn clear(dir: &Path, store: &impl Store) -> Result<(), String> {
+pub fn clear(dir: &Path, store: &dyn CredentialStore) -> Result<(), String> {
     reset(dir);
     mark(dir, false);
-    store.delete()
-}
-
-/// What to tell the person after `outcome`; `None` when the vault opened.
-pub fn message(outcome: &Outcome) -> Option<String> {
-    match outcome {
-        Outcome::Opened(_) => None,
-        Outcome::Wrong { left } => Some(format!(
-            "Wrong PIN, {left} {} left.",
-            if *left == 1 { "try" } else { "tries" }
-        )),
-        Outcome::Wiped => Some(WIPED.into()),
-        Outcome::Gone => Some("PIN unlock is off; use your passphrase.".into()),
-        Outcome::Failed(e) => Some(e.clone()),
-    }
+    store.delete_pin_blob()
 }
 
 /// Shown when the fifth wrong PIN deleted the sealed passphrase.
@@ -245,7 +234,7 @@ pub fn init(input: impl BufRead) -> Result<String, String> {
 fn init_in(
     dir: &Path,
     input: impl BufRead,
-    pins: &impl Store,
+    pins: &dyn CredentialStore,
     unlock: &dyn Fn(&SecretString) -> Result<(), String>,
 ) -> Result<String, String> {
     let path = dir.join("vault.age");
@@ -290,6 +279,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     use super::*;
+    use crate::keeper_store::MemoryStore;
     use tern_vault::ExposeSecret;
 
     fn blob(pass: &str, pin_text: &str) -> Vec<u8> {
@@ -374,25 +364,13 @@ mod tests {
         assert_eq!(verdict(5, true), Attempt::Right);
     }
 
-    #[derive(Default)]
-    struct Mem(RefCell<Option<Vec<u8>>>);
-
-    impl Store for Mem {
-        fn load(&self) -> Option<Vec<u8>> {
-            self.0.borrow().clone()
-        }
-        fn save(&self, blob: &[u8]) -> Result<(), String> {
-            *self.0.borrow_mut() = Some(blob.to_vec());
-            Ok(())
-        }
-        fn delete(&self) -> Result<(), String> {
-            *self.0.borrow_mut() = None;
-            Ok(())
-        }
-    }
-
     /// A saved vault under `pass` holding one password, and a PIN sealed to it.
-    fn vault_with_pin(dir: &Path, pass: &str, pin_text: &str, store: &Mem) -> std::path::PathBuf {
+    fn vault_with_pin(
+        dir: &Path,
+        pass: &str,
+        pin_text: &str,
+        store: &MemoryStore,
+    ) -> std::path::PathBuf {
         let path = dir.join("vault.age");
         let mut vault = Vault::new(SecretString::from(pass.to_owned()));
         vault.set(
@@ -411,7 +389,7 @@ mod tests {
     #[test]
     fn the_pin_opens_the_vault_and_a_wrong_one_does_not() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Mem::default();
+        let store = MemoryStore::default();
         let path = vault_with_pin(dir.path(), "long passphrase", "4821", &store);
         let Outcome::Opened(v) = unlock(dir.path(), &path, "4821", &store) else {
             panic!("the right PIN must open it");
@@ -422,7 +400,7 @@ mod tests {
             Outcome::Wrong { left: 4 }
         ));
         // Nothing sealed, nothing opens: the PIN alone never reaches the vault file.
-        store.delete().unwrap();
+        store.delete_pin_blob().unwrap();
         assert!(matches!(
             unlock(dir.path(), &path, "4821", &store),
             Outcome::Gone
@@ -432,7 +410,7 @@ mod tests {
     #[test]
     fn five_wrong_pins_delete_the_item_and_even_the_right_pin_then_fails() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Mem::default();
+        let store = MemoryStore::default();
         let path = vault_with_pin(dir.path(), "long passphrase", "4821", &store);
         for _ in 0..4 {
             assert!(matches!(
@@ -440,12 +418,15 @@ mod tests {
                 Outcome::Wrong { .. }
             ));
         }
-        assert!(store.load().is_some());
+        assert!(store.load_pin_blob().is_some());
         assert!(matches!(
             unlock(dir.path(), &path, "0000", &store),
             Outcome::Wiped
         ));
-        assert!(store.load().is_none(), "the sealed passphrase is deleted");
+        assert!(
+            store.load_pin_blob().is_none(),
+            "the sealed passphrase is deleted"
+        );
         assert!(matches!(
             unlock(dir.path(), &path, "4821", &store),
             Outcome::Gone
@@ -455,7 +436,7 @@ mod tests {
     #[test]
     fn changing_the_vault_passphrase_clears_the_pin() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Mem::default();
+        let store = MemoryStore::default();
         let path = vault_with_pin(dir.path(), "old passphrase", "4821", &store);
         super::store(dir.path(), 3);
         Vault::change_passphrase(
@@ -465,7 +446,7 @@ mod tests {
         )
         .unwrap();
         clear(dir.path(), &store).unwrap();
-        assert!(store.load().is_none());
+        assert!(store.load_pin_blob().is_none());
         assert_eq!(count(dir.path()), 0);
         assert!(matches!(
             unlock(dir.path(), &path, "4821", &store),
@@ -477,7 +458,7 @@ mod tests {
     fn a_sealed_passphrase_the_vault_no_longer_takes_is_dropped_not_retried() {
         // The vault was re-sealed elsewhere (sync) without going through the app's change.
         let dir = tempfile::tempdir().unwrap();
-        let store = Mem::default();
+        let store = MemoryStore::default();
         let path = vault_with_pin(dir.path(), "old passphrase", "4821", &store);
         Vault::change_passphrase(
             &path,
@@ -489,45 +470,29 @@ mod tests {
             unlock(dir.path(), &path, "4821", &store),
             Outcome::Gone
         ));
-        assert!(store.load().is_none());
+        assert!(store.load_pin_blob().is_none());
     }
 
     #[test]
     fn a_pin_that_is_not_digits_is_refused_before_anything_is_stored() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Mem::default();
+        let store = MemoryStore::default();
         let pass = SecretString::from("p".to_owned());
         for bad in ["12", "abcd", "123456789", ""] {
             assert!(set(dir.path(), &pass, bad, &store).is_err(), "{bad:?}");
-            assert!(store.load().is_none());
+            assert!(store.load_pin_blob().is_none());
         }
-    }
-
-    #[test]
-    fn messages_say_how_many_tries_are_left() {
-        assert_eq!(
-            message(&Outcome::Wrong { left: 4 }).unwrap(),
-            "Wrong PIN, 4 tries left."
-        );
-        assert_eq!(
-            message(&Outcome::Wrong { left: 1 }).unwrap(),
-            "Wrong PIN, 1 try left."
-        );
-        assert_eq!(
-            message(&Outcome::Wiped).unwrap(),
-            "Too many wrong PINs — PIN unlock is off; use your passphrase"
-        );
     }
 
     #[test]
     fn the_mark_follows_set_wipe_and_clear_without_reading_the_store() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Mem::default();
+        let store = MemoryStore::default();
         let pass = SecretString::from("vault passphrase".to_owned());
         assert!(!marked(dir.path()));
         set(dir.path(), &pass, "1112", &store).unwrap();
         assert!(marked(dir.path()), "a set PIN is marked");
-        let blob = store.load().unwrap();
+        let blob = store.load_pin_blob().unwrap();
         for _ in 0..5 {
             let _ = check(dir.path(), &blob, "0000", || {});
         }
@@ -540,7 +505,7 @@ mod tests {
     #[test]
     fn creates_a_vault_the_passphrase_opens_and_seals_it_to_the_pin() {
         let dir = tempfile::tempdir().unwrap();
-        let pins = Mem::default();
+        let pins = MemoryStore::default();
         let unlocked = RefCell::new(None);
         let out = init_in(
             dir.path(),
@@ -561,7 +526,7 @@ mod tests {
             .is_ok()
         );
         assert!(Vault::unlock(&path, SecretString::from("1112".to_owned())).is_err());
-        let blob = pins.load().unwrap();
+        let blob = pins.load_pin_blob().unwrap();
         let back = tern_vault::pin::unwrap(&blob, "1112").unwrap();
         assert_eq!(back.expose_secret(), "correct horse battery");
         assert_eq!(unlocked.borrow().as_deref(), Some("correct horse battery"));
@@ -573,10 +538,26 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ok = |_: &SecretString| Ok(());
         std::fs::write(dir.path().join("vault.age"), b"x").unwrap();
-        assert!(init_in(dir.path(), "p\n1112\n".as_bytes(), &Mem::default(), &ok).is_err());
+        assert!(
+            init_in(
+                dir.path(),
+                "p\n1112\n".as_bytes(),
+                &MemoryStore::default(),
+                &ok
+            )
+            .is_err()
+        );
         let fresh = tempfile::tempdir().unwrap();
-        assert!(init_in(fresh.path(), "p\n12\n".as_bytes(), &Mem::default(), &ok).is_err());
-        assert!(init_in(fresh.path(), "p\n".as_bytes(), &Mem::default(), &ok).is_err());
+        assert!(
+            init_in(
+                fresh.path(),
+                "p\n12\n".as_bytes(),
+                &MemoryStore::default(),
+                &ok
+            )
+            .is_err()
+        );
+        assert!(init_in(fresh.path(), "p\n".as_bytes(), &MemoryStore::default(), &ok).is_err());
         assert!(
             !fresh.path().join("vault.age").exists(),
             "nothing written on bad input"

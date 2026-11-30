@@ -9,6 +9,8 @@ mod alloc;
 mod chrome;
 mod clipboard;
 mod command_history;
+mod command_history_window;
+mod commands;
 mod connections;
 mod decision_center;
 mod decisions;
@@ -17,7 +19,6 @@ mod devkeys;
 mod directory_pane;
 mod drawables;
 mod empty_state;
-mod files_change;
 mod files_model;
 mod files_panel;
 mod files_panel_clip;
@@ -41,7 +42,9 @@ mod icons;
 mod indicator;
 mod keeper;
 mod keeper_gate;
+mod keeper_recover;
 mod keeper_store;
+mod keeper_unlock;
 mod keymap;
 mod lifecycle;
 mod lock_on_sleep;
@@ -73,9 +76,11 @@ mod text_input;
 mod theme;
 mod transfer_rows;
 mod transfers;
+mod update_feed;
 mod update_outcome;
 #[cfg(target_os = "macos")]
 mod updater;
+mod updates;
 mod vault_pin;
 
 use gpui::App;
@@ -259,6 +264,7 @@ fn main() {
                 return;
             }
             activity_log::ActivityLog::install(cx);
+            updates::Updates::install(settings::dir(), cx);
             saved_connections::SavedConnections::install(settings::dir(), cx);
             sync_module::SyncModule::install(settings::dir(), cx);
             let decisions = decision_center::DecisionCenter::install(cx);
