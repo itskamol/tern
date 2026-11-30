@@ -44,13 +44,7 @@ impl Link {
     }
 }
 
-/// A folder to list.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Place {
-    Path(String),
-    /// Wherever the host says home is; only the connection knows.
-    Home,
-}
+pub use crate::directory_pane::Place;
 
 /// How the shown folder was chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

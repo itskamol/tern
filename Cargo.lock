@@ -7568,6 +7568,7 @@ dependencies = [
  "rand 0.10.3",
  "raw-window-handle",
  "russh",
+ "russh-sftp",
  "security-framework 3.7.0",
  "serde",
  "serde_json",
