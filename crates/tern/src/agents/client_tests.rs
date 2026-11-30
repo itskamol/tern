@@ -570,7 +570,10 @@ async fn a_waiting_request_is_told_to_open_tern_then_goes_through_once_tern_list
 
     let listener = UnixListener::bind(&socket).unwrap();
     let broker = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
+        let (stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
         let (read_half, mut write_half) = stream.into_split();
         let mut line = String::new();
         BufReader::new(read_half)
@@ -594,7 +597,7 @@ async fn a_waiting_request_is_told_to_open_tern_then_goes_through_once_tern_list
     broker.await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_wait_that_reaches_its_limit_fails_as_tern_not_running_worth_retrying() {
     let dir = tempfile::tempdir().unwrap();
     write_agents_json(dir.path(), true);
@@ -653,7 +656,7 @@ async fn a_request_that_waits_but_finds_local_mcp_access_off_fails_at_once_witho
     assert!(matches!(failure, Failure::McpDisabled(_)), "{failure:?}");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_waiting_request_does_not_read_the_settings_again_while_it_waits() {
     let dir = tempfile::tempdir().unwrap();
     write_agents_json(dir.path(), true);
