@@ -222,3 +222,21 @@ fn an_open_files_tab_lists_a_host_the_catalog_just_gained() {
     });
     assert_eq!(listed, Some(names(&["given-host", "later-host"])));
 }
+
+#[test]
+fn a_check_for_updates_in_the_window_leaves_one_entry_in_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    shell.updates.offer("0.9.0");
+    shell.update(|s, _, cx| s.check_now(cx));
+    let kept = shell.read(|_, cx| {
+        crate::activity_log::ActivityLog::global(cx)
+            .read(cx)
+            .entries()
+            .map(|e| e.text.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(kept, ["tern 0.9.0 is ready; it installs when tern quits"]);
+    assert!(shell.read(|s, cx| s.update_waiting(cx)));
+    assert_eq!(shell.updates.installs(), 0);
+}

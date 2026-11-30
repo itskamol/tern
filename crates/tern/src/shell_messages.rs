@@ -167,11 +167,6 @@ impl Shell {
             .map(|(place, text)| (place, SharedString::from(text.to_owned())))
     }
 
-    /// Records a newly enqueued Decision in the Activity list.
-    pub(super) fn record_decision_message(&mut self, question: &str, cx: &mut Context<Self>) {
-        ActivityLog::global(cx).update(cx, |log, cx| log.keep_decision(question, cx));
-    }
-
     /// A session holds a clipboard write (the setting is Ask): its Decision waits in line. A
     /// second write from the same session replaces the held text, not the question.
     pub(super) fn ask_clipboard(
@@ -290,12 +285,17 @@ impl Shell {
     }
 
     /// The Activity on screen now, for the status line and for the titlebar: at most one is set.
-    pub(super) fn activity_slots(&self, cx: &App) -> (Option<SharedString>, Option<SharedString>) {
+    pub(crate) fn activity_slots(&self, cx: &App) -> (Option<SharedString>, Option<SharedString>) {
         match self.activity_now(cx) {
             Some((Place::StatusLine, text)) => (Some(text), None),
             Some((Place::Titlebar, text)) => (None, Some(text)),
             Some((Place::Snackbar | Place::Card, _)) | None => (None, None),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn snackbar_text(&self) -> Option<&str> {
+        self.activity.snackbars.showing_text()
     }
 
     pub(super) fn activity_list_open(&self) -> bool {
@@ -423,7 +423,31 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::sync::Arc;
+
+    use gpui::TestApp;
+
     use super::*;
+    use crate::agents::attention::{AgentAttention, AttentionCue};
+    use crate::agents::coordinator::AgentCoordinator;
+    use crate::keeper::Keeper;
+    use crate::keymap::Keymap;
+    use crate::messages::Kind;
+    use crate::platform::SshRuntime;
+    use crate::saved_connections::SavedConnections;
+    use crate::shell::open_main_window_in;
+    use crate::tabs_store::DiskTabs;
+
+    #[derive(Debug)]
+    struct Silent;
+    impl AgentAttention for Silent {
+        fn is_app_active(&self) -> bool {
+            true
+        }
+        fn alert_background(&self, _: &AttentionCue) {}
+    }
 
     /// A click on the titlebar button: its press, then the click.
     fn button(list: ListState, at: Point<Pixels>) -> ListState {
@@ -449,5 +473,69 @@ mod tests {
     fn a_press_outside_a_closed_list_changes_nothing() {
         let at = point(px(300.), px(300.));
         assert_eq!(ListState::Closed.pressed_outside(at), ListState::Closed);
+    }
+
+    #[test]
+    fn alert_raised_with_no_window_is_kept_in_list_and_not_replayed_as_snackbar() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = TestApp::new();
+        let log = app.update(|cx| {
+            SshRuntime::install(cx).unwrap();
+            cx.set_global(Keymap::load(dir.path()));
+            Keeper::install_at(dir.path().join("vault.age"), cx);
+            let log = ActivityLog::install(cx);
+            SavedConnections::install(Some(dir.path().to_path_buf()), cx);
+            crate::updates::Updates::install_with(
+                Some(dir.path().to_path_buf()),
+                crate::updates::fake::Fake::new(),
+                cx,
+            );
+            let decisions = DecisionCenter::install(cx);
+            AgentCoordinator::install_for_test(
+                dir.path().to_path_buf(),
+                None,
+                decisions,
+                Arc::new(Silent),
+                false,
+                cx,
+            );
+            log
+        });
+
+        // Raise an Alert while no window is open.
+        app.update(|cx| log.update(cx, |l, cx| l.alert_failed("Sync failed", cx)));
+        app.run_until_parked();
+
+        // Open the main window afterwards: the Alert stays in the list and is not replayed.
+        let window = app.update(|cx| {
+            open_main_window_in(
+                cx,
+                Some(dir.path().to_path_buf()),
+                Box::new(DiskTabs::new(Some(dir.path().to_path_buf()))),
+            )
+            .unwrap()
+        });
+        app.run_until_parked();
+
+        let kept: Vec<(Kind, String, bool)> = app.read(|cx| {
+            log.read(cx)
+                .entries()
+                .map(|e| (e.kind, e.text.clone(), e.failed))
+                .collect()
+        });
+        assert_eq!(kept, [(Kind::Alert, "Sync failed".to_owned(), true)]);
+        assert_eq!(
+            app.read(|cx| window.read(cx).unwrap().snackbar_text().map(str::to_owned)),
+            None
+        );
+
+        // An Alert raised while the window IS open shows as a snackbar as today.
+        app.update(|cx| log.update(cx, |l, cx| l.alert_failed("Connection refused", cx)));
+        app.run_until_parked();
+
+        assert_eq!(
+            app.read(|cx| window.read(cx).unwrap().snackbar_text().map(str::to_owned)),
+            Some("Connection refused".to_owned())
+        );
     }
 }

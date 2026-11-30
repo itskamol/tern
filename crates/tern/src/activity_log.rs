@@ -46,6 +46,11 @@ impl ActivityLog {
         cx.global::<GlobalActivityLog>().0.clone()
     }
 
+    #[must_use]
+    pub fn try_global(cx: &App) -> Option<Entity<Self>> {
+        cx.try_global::<GlobalActivityLog>().map(|g| g.0.clone())
+    }
+
     /// An Activity: "Copied 3 files", "Synced". Quiet, in the status line or the titlebar.
     pub fn activity(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.keep(Kind::Activity, text, false, false);

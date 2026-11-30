@@ -16,233 +16,12 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
-use gpui::{Action, App, Global, KeyBinding};
+use gpui::{App, Global, KeyBinding};
 use serde::{Deserialize, Serialize};
 
+pub use crate::commands::ShortcutId;
+
 const FILE_NAME: &str = "keymap.json";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ShortcutId {
-    HostPicker,
-    SearchHosts,
-    Snippets,
-    NewConnection,
-    SplitRight,
-    SplitDown,
-    SplitRightWithHost,
-    PaneLeft,
-    PaneRight,
-    PaneUp,
-    PaneDown,
-    ResizeLeft,
-    ResizeRight,
-    ResizeUp,
-    ResizeDown,
-    Settings,
-    ToggleSidebar,
-    BrowseFiles,
-    FilesPanel,
-    CloseTab,
-    NextTab,
-    PrevTab,
-    FontBigger,
-    FontSmaller,
-    FontReset,
-    FillPassword,
-    ClearTerminal,
-    CommandHistory,
-    ZoomPane,
-}
-
-impl ShortcutId {
-    pub const ALL: [ShortcutId; 29] = [
-        ShortcutId::HostPicker,
-        ShortcutId::SearchHosts,
-        ShortcutId::Snippets,
-        ShortcutId::NewConnection,
-        ShortcutId::SplitRight,
-        ShortcutId::SplitDown,
-        ShortcutId::SplitRightWithHost,
-        ShortcutId::PaneLeft,
-        ShortcutId::PaneRight,
-        ShortcutId::PaneUp,
-        ShortcutId::PaneDown,
-        ShortcutId::ResizeLeft,
-        ShortcutId::ResizeRight,
-        ShortcutId::ResizeUp,
-        ShortcutId::ResizeDown,
-        ShortcutId::Settings,
-        ShortcutId::ToggleSidebar,
-        ShortcutId::BrowseFiles,
-        ShortcutId::FilesPanel,
-        ShortcutId::CloseTab,
-        ShortcutId::NextTab,
-        ShortcutId::PrevTab,
-        ShortcutId::FontBigger,
-        ShortcutId::FontSmaller,
-        ShortcutId::FontReset,
-        ShortcutId::FillPassword,
-        ShortcutId::ClearTerminal,
-        ShortcutId::CommandHistory,
-        ShortcutId::ZoomPane,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ShortcutId::HostPicker => "New tab (pick a host)",
-            ShortcutId::SearchHosts => "Search hosts",
-            ShortcutId::Snippets => "Snippets",
-            ShortcutId::NewConnection => "New connection",
-            ShortcutId::SplitRight => "Split right",
-            ShortcutId::SplitDown => "Split down",
-            ShortcutId::SplitRightWithHost => "Split right with host",
-            ShortcutId::PaneLeft => "Focus pane left",
-            ShortcutId::PaneRight => "Focus pane right",
-            ShortcutId::PaneUp => "Focus pane up",
-            ShortcutId::PaneDown => "Focus pane down",
-            ShortcutId::ResizeLeft => "Move divider left",
-            ShortcutId::ResizeRight => "Move divider right",
-            ShortcutId::ResizeUp => "Move divider up",
-            ShortcutId::ResizeDown => "Move divider down",
-            ShortcutId::Settings => "Open settings",
-            ShortcutId::ToggleSidebar => "Toggle sidebar",
-            ShortcutId::BrowseFiles => "Files tab",
-            ShortcutId::FilesPanel => "Files panel",
-            ShortcutId::CloseTab => "Close tab",
-            ShortcutId::NextTab => "Next tab",
-            ShortcutId::PrevTab => "Previous tab",
-            ShortcutId::FontBigger => "Bigger text",
-            ShortcutId::FontSmaller => "Smaller text",
-            ShortcutId::FontReset => "Default text size",
-            ShortcutId::FillPassword => "Fill password",
-            ShortcutId::ClearTerminal => "Clear scrollback",
-            ShortcutId::CommandHistory => "Command history",
-            ShortcutId::ZoomPane => "Zoom pane",
-        }
-    }
-
-    fn mac_combo(self) -> &'static str {
-        match self {
-            ShortcutId::HostPicker => "cmd-t",
-            ShortcutId::SearchHosts => "cmd-shift-f",
-            ShortcutId::Snippets => "cmd-shift-s",
-            ShortcutId::NewConnection => "cmd-n",
-            ShortcutId::SplitRight => "cmd-d",
-            ShortcutId::SplitDown => "cmd-shift-d",
-            ShortcutId::SplitRightWithHost => "alt-cmd-d",
-            ShortcutId::PaneLeft => "alt-cmd-left",
-            ShortcutId::PaneRight => "alt-cmd-right",
-            ShortcutId::PaneUp => "alt-cmd-up",
-            ShortcutId::PaneDown => "alt-cmd-down",
-            ShortcutId::ResizeLeft => "ctrl-cmd-left",
-            ShortcutId::ResizeRight => "ctrl-cmd-right",
-            ShortcutId::ResizeUp => "ctrl-cmd-up",
-            ShortcutId::ResizeDown => "ctrl-cmd-down",
-            ShortcutId::Settings => "cmd-,",
-            ShortcutId::ToggleSidebar => "cmd-b",
-            // The panel took ⇧⌘O (#37); the tab keeps its place in the menu.
-            ShortcutId::BrowseFiles => "alt-cmd-o",
-            ShortcutId::FilesPanel => "cmd-shift-o",
-            ShortcutId::CloseTab => "cmd-w",
-            ShortcutId::NextTab => "cmd-shift-]",
-            ShortcutId::PrevTab => "cmd-shift-[",
-            ShortcutId::FontBigger => "cmd-=",
-            ShortcutId::FontSmaller => "cmd--",
-            ShortcutId::FontReset => "cmd-0",
-            ShortcutId::FillPassword => "cmd-\\",
-            ShortcutId::ClearTerminal => "cmd-k",
-            // Free in the workspace; cmd-shift-r if it is ever taken.
-            ShortcutId::CommandHistory => "cmd-r",
-            ShortcutId::ZoomPane => "shift-cmd-enter",
-        }
-    }
-
-    fn other_combo(self) -> &'static str {
-        match self {
-            ShortcutId::HostPicker => "ctrl-shift-t",
-            ShortcutId::SearchHosts => "ctrl-alt-f",
-            ShortcutId::Snippets => "ctrl-alt-s",
-            ShortcutId::NewConnection => "ctrl-shift-n",
-            ShortcutId::SplitRight => "ctrl-shift-d",
-            ShortcutId::SplitDown => "ctrl-alt-d",
-            ShortcutId::SplitRightWithHost => "ctrl-shift-alt-d",
-            ShortcutId::PaneLeft => "ctrl-alt-left",
-            ShortcutId::PaneRight => "ctrl-alt-right",
-            ShortcutId::PaneUp => "ctrl-alt-up",
-            ShortcutId::PaneDown => "ctrl-alt-down",
-            ShortcutId::ResizeLeft => "ctrl-shift-alt-left",
-            ShortcutId::ResizeRight => "ctrl-shift-alt-right",
-            ShortcutId::ResizeUp => "ctrl-shift-alt-up",
-            ShortcutId::ResizeDown => "ctrl-shift-alt-down",
-            ShortcutId::Settings => "ctrl-,",
-            ShortcutId::ToggleSidebar => "ctrl-shift-b",
-            ShortcutId::BrowseFiles => "ctrl-shift-alt-o",
-            ShortcutId::FilesPanel => "ctrl-alt-o",
-            ShortcutId::CloseTab => "ctrl-shift-w",
-            ShortcutId::NextTab => "ctrl-shift-]",
-            ShortcutId::PrevTab => "ctrl-shift-[",
-            ShortcutId::FontBigger => "ctrl-=",
-            ShortcutId::FontSmaller => "ctrl--",
-            ShortcutId::FontReset => "ctrl-0",
-            // Ctrl+\ alone is SIGQUIT in a terminal.
-            ShortcutId::FillPassword => "ctrl-shift-\\",
-            ShortcutId::ClearTerminal => "ctrl-shift-k",
-            // Ctrl+R alone is the shell's reverse search.
-            ShortcutId::CommandHistory => "ctrl-shift-r",
-            ShortcutId::ZoomPane => "ctrl-shift-enter",
-        }
-    }
-
-    pub fn default_combo(self) -> &'static str {
-        if cfg!(target_os = "macos") {
-            self.mac_combo()
-        } else {
-            self.other_combo()
-        }
-    }
-
-    fn action(self) -> Box<dyn Action> {
-        use crate::shell::{
-            DecreaseFontSize, FocusPaneDown, FocusPaneLeft, FocusPaneRight, FocusPaneUp,
-            IncreaseFontSize, NewConnection, OpenSettings, ResetFontSize, ResizePaneDown,
-            ResizePaneLeft, ResizePaneRight, ResizePaneUp, SplitDown, SplitRight,
-            SplitRightWithHost, ToggleSidebar,
-        };
-        use crate::tabs::{CloseTab, NextTab, PrevTab};
-        match self {
-            ShortcutId::HostPicker => Box::new(crate::picker::ToggleHostPicker),
-            ShortcutId::SearchHosts => Box::new(crate::shell::FocusHostSearch),
-            ShortcutId::Snippets => Box::new(crate::shell::ToggleSnippets),
-            ShortcutId::NewConnection => Box::new(NewConnection),
-            ShortcutId::SplitRight => Box::new(SplitRight),
-            ShortcutId::SplitDown => Box::new(SplitDown),
-            ShortcutId::SplitRightWithHost => Box::new(SplitRightWithHost),
-            ShortcutId::PaneLeft => Box::new(FocusPaneLeft),
-            ShortcutId::PaneRight => Box::new(FocusPaneRight),
-            ShortcutId::PaneUp => Box::new(FocusPaneUp),
-            ShortcutId::PaneDown => Box::new(FocusPaneDown),
-            ShortcutId::ResizeLeft => Box::new(ResizePaneLeft),
-            ShortcutId::ResizeRight => Box::new(ResizePaneRight),
-            ShortcutId::ResizeUp => Box::new(ResizePaneUp),
-            ShortcutId::ResizeDown => Box::new(ResizePaneDown),
-            ShortcutId::Settings => Box::new(OpenSettings),
-            ShortcutId::ToggleSidebar => Box::new(ToggleSidebar),
-            ShortcutId::BrowseFiles => Box::new(crate::shell::OpenFiles),
-            ShortcutId::FilesPanel => Box::new(crate::shell::ToggleFilesPanel),
-            ShortcutId::CloseTab => Box::new(CloseTab),
-            ShortcutId::NextTab => Box::new(NextTab),
-            ShortcutId::PrevTab => Box::new(PrevTab),
-            ShortcutId::FontBigger => Box::new(IncreaseFontSize),
-            ShortcutId::FontSmaller => Box::new(DecreaseFontSize),
-            ShortcutId::FontReset => Box::new(ResetFontSize),
-            ShortcutId::FillPassword => Box::new(crate::shell::FillPassword),
-            ShortcutId::ClearTerminal => Box::new(crate::shell::ClearTerminal),
-            ShortcutId::CommandHistory => Box::new(crate::shell::ToggleCommandHistory),
-            ShortcutId::ZoomPane => Box::new(crate::shell::ZoomPane),
-        }
-    }
-}
 
 /// Chords tern keeps for itself outside the keymap: the menu's (quit, hide, minimise),
 /// clipboard, and tab slots.
@@ -309,24 +88,18 @@ impl Keymap {
 
     fn combo_on(&self, id: ShortcutId, mac: bool) -> &str {
         self.0.get(&id).map_or_else(
-            || {
-                if mac {
-                    id.mac_combo()
-                } else {
-                    id.other_combo()
-                }
-            },
+            || crate::commands::by_id(id).map_or("", |cmd| cmd.default_combo_on(mac)),
             String::as_str,
         )
     }
 
     pub fn is_default(&self, id: ShortcutId) -> bool {
-        self.combo(id) == id.default_combo()
+        crate::commands::by_id(id).is_some_and(|cmd| self.combo(id) == cmd.default_combo())
     }
 
     /// Sets `id` to `combo`, dropping the override when it equals the default.
     pub fn set(&mut self, id: ShortcutId, combo: &str) {
-        if combo == id.default_combo() {
+        if crate::commands::by_id(id).is_some_and(|cmd| combo == cmd.default_combo()) {
             self.0.remove(&id);
         } else {
             self.0.insert(id, combo.to_owned());
@@ -378,21 +151,19 @@ impl Keymap {
                 badge_for(combo, mac)
             ));
         }
-        ShortcutId::ALL
-            .iter()
-            .find(|other| **other != id && self.combo_on(**other, mac) == combo)
-            .map(|other| format!("{} is already “{}”", badge_for(combo, mac), other.label()))
+        crate::commands::rebindable()
+            .find(|other| other.id != id && self.combo_on(other.id, mac) == combo)
+            .map(|other| format!("{} is already “{}”", badge_for(combo, mac), other.label))
     }
 
     /// Key bindings for every bound shortcut.
     pub fn bindings(&self) -> Vec<KeyBinding> {
-        ShortcutId::ALL
-            .iter()
-            .filter(|id| !self.combo(**id).is_empty())
-            .map(|id| {
+        crate::commands::rebindable()
+            .filter(|cmd| !self.combo(cmd.id).is_empty())
+            .map(|cmd| {
                 KeyBinding::load(
-                    self.combo(*id),
-                    id.action(),
+                    self.combo(cmd.id),
+                    (cmd.action)(),
                     None,
                     false,
                     None,
@@ -697,11 +468,13 @@ mod tests {
     #[test]
     fn no_two_defaults_share_a_chord_or_take_a_reserved_one() {
         let mut seen = std::collections::BTreeSet::new();
-        for id in ShortcutId::ALL {
-            assert!(seen.insert(id.default_combo()), "{id:?} repeats a chord");
+        for cmd in crate::commands::COMMANDS {
+            let combo = cmd.default_combo();
+            assert!(seen.insert(combo), "{:?} repeats a chord", cmd.id);
             assert!(
-                !reserved_on(id.default_combo(), cfg!(target_os = "macos")),
-                "{id:?} is reserved"
+                !reserved_on(combo, cfg!(target_os = "macos")),
+                "{:?} is reserved",
+                cmd.id
             );
         }
         let (search, snippets) = if cfg!(target_os = "macos") {
@@ -715,16 +488,10 @@ mod tests {
 
     #[test]
     fn each_platform_table_has_distinct_chords() {
-        for (mac, table) in [
-            (
-                true,
-                ShortcutId::mac_combo as fn(ShortcutId) -> &'static str,
-            ),
-            (false, ShortcutId::other_combo),
-        ] {
+        for mac in [true, false] {
             let mut seen = std::collections::BTreeSet::new();
-            for id in ShortcutId::ALL {
-                let combo = table(id);
+            for cmd in crate::commands::COMMANDS {
+                let combo = cmd.default_combo_on(mac);
                 assert!(seen.insert(combo), "{combo} is bound twice");
                 assert!(!reserved_on(combo, mac), "{combo} is reserved");
             }
@@ -733,8 +500,8 @@ mod tests {
 
     #[test]
     fn windows_and_linux_defaults_leave_the_shells_control_keys_alone() {
-        for id in ShortcutId::ALL {
-            let combo = id.other_combo();
+        for cmd in crate::commands::COMMANDS {
+            let combo = cmd.other_combo;
             assert!(
                 !combo.contains("cmd"),
                 "{combo}: Super belongs to the desktop"
@@ -755,10 +522,17 @@ mod tests {
     #[test]
     fn every_default_binds() {
         let k = Keymap::default();
-        assert_eq!(k.bindings().len(), ShortcutId::ALL.len());
+        let expected_count = crate::commands::rebindable().count();
+        let bindings = k.bindings();
+        assert_eq!(bindings.len(), expected_count);
+        let bound_actions: Vec<&str> = bindings.iter().map(|b| b.action().name()).collect();
+        let table_actions: Vec<&str> = crate::commands::rebindable()
+            .map(|cmd| (cmd.action)().name())
+            .collect();
+        assert_eq!(bound_actions, table_actions);
         let mut k2 = Keymap::default();
         k2.set(ShortcutId::CloseTab, "");
-        assert_eq!(k2.bindings().len(), ShortcutId::ALL.len() - 1);
+        assert_eq!(k2.bindings().len(), expected_count - 1);
     }
 
     #[test]

@@ -372,7 +372,7 @@ impl RunCommand<'_> {
         };
         let _ = self
             .coordinator
-            .update(cx, |c, cx| c.report_outcome(outcome, cx));
+            .update(cx, |c, cx| c.report_outcome(&outcome, cx));
     }
 
     fn fail(

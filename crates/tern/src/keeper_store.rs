@@ -4,14 +4,12 @@
 //! OS credential store (macOS Keychain, Windows Credential Manager, Linux Secret Service) while
 //! tests inject an in-memory adapter without touching OS dialogs.
 
-use std::sync::Arc;
-
 use tern_vault::SecretString;
 
-use crate::keeper_gate::{Load, Passphrases};
-use crate::vault_pin;
+use crate::keeper_gate::Load;
 
-/// Unified credential store for the vault passphrase and sealed PIN blob.
+/// The one credential store: the vault passphrase and the PIN-sealed blob. Everything that
+/// reads or writes either goes through this trait; tests fake it with [`MemoryStore`].
 pub trait CredentialStore: Send + Sync + 'static {
     /// Reads the stored vault passphrase, distinguishing missing from refused.
     fn read_passphrase(&self) -> Load;
@@ -37,26 +35,6 @@ pub trait CredentialStore: Send + Sync + 'static {
     /// # Errors
     /// Returns a human-readable message if the store refuses the delete.
     fn delete_pin_blob(&self) -> Result<(), String>;
-}
-
-impl Passphrases for Arc<dyn CredentialStore> {
-    fn load(&self) -> Load {
-        self.read_passphrase()
-    }
-}
-
-impl vault_pin::Store for Arc<dyn CredentialStore> {
-    fn save(&self, blob: &[u8]) -> Result<(), String> {
-        self.store_pin_blob(blob)
-    }
-
-    fn load(&self) -> Option<Vec<u8>> {
-        self.load_pin_blob()
-    }
-
-    fn delete(&self) -> Result<(), String> {
-        self.delete_pin_blob()
-    }
 }
 
 /// Production [`CredentialStore`] backed by the OS credential store.
@@ -89,17 +67,89 @@ impl CredentialStore for OsCredentialStore {
     }
 }
 
-impl vault_pin::Store for OsCredentialStore {
-    fn save(&self, blob: &[u8]) -> Result<(), String> {
-        self.store_pin_blob(blob)
+/// In-memory [`CredentialStore`] for tests: nothing reaches the OS, a read can be made to
+/// refuse, and the reads are counted.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct MemoryStore {
+    passphrase: std::sync::Mutex<Option<SecretString>>,
+    pin_blob: std::sync::Mutex<Option<Vec<u8>>>,
+    refuse_read: std::sync::atomic::AtomicBool,
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+impl MemoryStore {
+    /// A store holding `passphrase`, as after the Keychain opt-in was turned on.
+    pub(crate) fn holding(passphrase: &str) -> Self {
+        let store = Self::default();
+        store
+            .store_passphrase(&SecretString::from(passphrase.to_owned()))
+            .unwrap();
+        store
     }
 
-    fn load(&self) -> Option<Vec<u8>> {
-        self.load_pin_blob()
+    /// The next reads answer [`Load::Refused`], as when the person denies the dialog.
+    pub(crate) fn refuse_reads(&self) {
+        self.refuse_read
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
-    fn delete(&self) -> Result<(), String> {
-        self.delete_pin_blob()
+    /// The passphrase held, looked at without counting as a read.
+    pub(crate) fn held(&self) -> Option<String> {
+        use tern_vault::ExposeSecret;
+        let held = self.passphrase.lock().unwrap();
+        held.as_ref().map(|p| p.expose_secret().to_owned())
+    }
+
+    /// The PIN-sealed blob is held.
+    pub(crate) fn holds_pin_blob(&self) -> bool {
+        self.pin_blob.lock().unwrap().is_some()
+    }
+
+    /// How many times the passphrase was read.
+    pub(crate) fn reads(&self) -> usize {
+        self.reads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+impl CredentialStore for MemoryStore {
+    fn read_passphrase(&self) -> Load {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.refuse_read.load(std::sync::atomic::Ordering::SeqCst) {
+            return Load::Refused;
+        }
+        match self.passphrase.lock().unwrap().clone() {
+            Some(p) => Load::Found(p),
+            None => Load::Missing,
+        }
+    }
+
+    fn store_passphrase(&self, passphrase: &SecretString) -> Result<(), String> {
+        *self.passphrase.lock().unwrap() = Some(passphrase.clone());
+        Ok(())
+    }
+
+    fn delete_passphrase(&self) -> Result<(), String> {
+        *self.passphrase.lock().unwrap() = None;
+        Ok(())
+    }
+
+    fn store_pin_blob(&self, blob: &[u8]) -> Result<(), String> {
+        *self.pin_blob.lock().unwrap() = Some(blob.to_vec());
+        Ok(())
+    }
+
+    fn load_pin_blob(&self) -> Option<Vec<u8>> {
+        self.pin_blob.lock().unwrap().clone()
+    }
+
+    fn delete_pin_blob(&self) -> Result<(), String> {
+        *self.pin_blob.lock().unwrap() = None;
+        Ok(())
     }
 }
 

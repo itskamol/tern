@@ -18,6 +18,8 @@ use crate::keymap::Keymap;
 use crate::platform::SshRuntime;
 use crate::saved_connections::SavedConnections;
 use crate::tabs_store::DiskTabs;
+use crate::updates::Updates;
+use crate::updates::fake::Fake;
 
 #[derive(Debug)]
 struct Silent;
@@ -33,17 +35,21 @@ impl AgentAttention for Silent {
 pub(crate) struct TestShell {
     app: TestApp,
     window: WindowHandle<Shell>,
+    /// What the update feed says and how often the window asked for a download or an install.
+    pub updates: Arc<Fake>,
 }
 
 impl TestShell {
     /// Opens the main window with `dir` as its configuration folder, tabs kept in `dir` too.
     pub fn open(dir: &Path) -> Self {
         let mut app = TestApp::new();
+        let updates = Fake::new();
         let window = app.update(|cx| {
             SshRuntime::install(cx).unwrap();
             cx.set_global(Keymap::load(dir));
             Keeper::install_at(dir.join("vault.age"), cx);
             ActivityLog::install(cx);
+            Updates::install_with(Some(dir.to_path_buf()), updates.clone(), cx);
             SavedConnections::install(Some(dir.to_path_buf()), cx);
             let decisions = DecisionCenter::install(cx);
             AgentCoordinator::install_for_test(
@@ -62,7 +68,11 @@ impl TestShell {
             .unwrap()
         });
         app.run_until_parked();
-        Self { app, window }
+        Self {
+            app,
+            window,
+            updates,
+        }
     }
 
     pub fn update<R>(

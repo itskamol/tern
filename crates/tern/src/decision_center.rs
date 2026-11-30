@@ -6,8 +6,9 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task, WeakEntity};
+use gpui::{App, AppContext as _, Context, Entity, Global, Task, WeakEntity};
 
+use crate::activity_log::ActivityLog;
 use crate::agents::broker::VAULT_UNLOCKED_CHOICE;
 use crate::decisions::{
     DecisionChoice, DecisionId, DecisionPrompt, DecisionQueue, DecisionRequest, PendingDecision,
@@ -41,12 +42,6 @@ pub struct FrontDecisionSnapshot {
     pub remaining_secs: Option<u64>,
 }
 
-/// Emitted whenever a new Decision enters the queue so open windows can log it in Activity.
-#[derive(Debug, Clone)]
-pub struct DecisionEvent {
-    pub question: String,
-}
-
 struct GlobalDecisionCenter(Entity<DecisionCenter>);
 impl Global for GlobalDecisionCenter {}
 
@@ -57,8 +52,6 @@ pub struct DecisionCenter {
     timer: Option<Task<()>>,
     cancel_watch: Option<Task<()>>,
 }
-
-impl EventEmitter<DecisionEvent> for DecisionCenter {}
 
 impl DecisionCenter {
     /// Installs the single app-global [`DecisionCenter`] and returns its entity handle.
@@ -99,7 +92,9 @@ impl DecisionCenter {
             );
             match self.queue.enqueue(request, now) {
                 Ok(_) => {
-                    cx.emit(DecisionEvent { question });
+                    if let Some(log) = ActivityLog::try_global(cx) {
+                        log.update(cx, |log, cx| log.keep_decision(question, cx));
+                    }
                     self.sync_tasks(cx);
                 }
                 Err(QueueFull) => tracing::warn!("decision_queue_full"),
@@ -127,7 +122,9 @@ impl DecisionCenter {
             request = request.with_timeout(timeout);
         }
         let pending = self.queue.enqueue(request, now)?;
-        cx.emit(DecisionEvent { question });
+        if let Some(log) = ActivityLog::try_global(cx) {
+            log.update(cx, |log, cx| log.keep_decision(question, cx));
+        }
         self.sync_tasks(cx);
         cx.notify();
         Ok(pending)
@@ -159,7 +156,9 @@ impl DecisionCenter {
         )
         .with_timeout(timeout);
         let pending = self.queue.enqueue(request, now)?;
-        cx.emit(DecisionEvent { question });
+        if let Some(log) = ActivityLog::try_global(cx) {
+            log.update(cx, |log, cx| log.keep_decision(question, cx));
+        }
         self.sync_tasks(cx);
         cx.notify();
         Ok(pending)
