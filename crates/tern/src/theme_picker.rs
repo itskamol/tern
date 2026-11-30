@@ -459,7 +459,7 @@ mod tests {
         let root = handle.root(&mut vcx).expect("root");
         root.read_with(&vcx, |picker, _| {
             assert_eq!(picker.active, 0);
-            assert_eq!(match_labels(&picker)[0], themes::default_name(false));
+            assert_eq!(match_labels(picker)[0], themes::default_name(false));
         });
 
         let (handle, mut vcx, _) = open_picker(cx, ThemeTarget::Default, Some(third_name.clone()));
@@ -467,14 +467,14 @@ mod tests {
         root.read_with(&vcx, |picker, _| {
             // Row 0 is the built-in default; bundled schemes start at row 1.
             assert_eq!(picker.active, 3);
-            assert_eq!(match_labels(&picker)[picker.active], third_name);
+            assert_eq!(match_labels(picker)[picker.active], third_name);
         });
 
         let (handle, mut vcx, _) = open_picker(cx, ThemeTarget::Host("prod".into()), None);
         let root = handle.root(&mut vcx).expect("root");
         root.read_with(&vcx, |picker, _| {
             assert_eq!(picker.active, 0);
-            assert_eq!(match_labels(&picker)[0], "Use the default theme");
+            assert_eq!(match_labels(picker)[0], "Use the default theme");
         });
 
         let (handle, mut vcx, _) = open_picker(
@@ -485,7 +485,7 @@ mod tests {
         let root = handle.root(&mut vcx).expect("root");
         root.read_with(&vcx, |picker, _| {
             assert_eq!(picker.active, 3);
-            assert_eq!(match_labels(&picker)[picker.active], third_name);
+            assert_eq!(match_labels(picker)[picker.active], third_name);
         });
     }
 
@@ -559,7 +559,7 @@ mod tests {
         let top_after_type = root.read_with(&vcx, |picker, _| {
             assert_eq!(picker.query, prefix);
             assert_eq!(picker.active, 0);
-            let labels = match_labels(&picker);
+            let labels = match_labels(picker);
             assert!(!labels.is_empty());
             labels[0].clone()
         });

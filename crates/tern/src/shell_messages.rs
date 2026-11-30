@@ -24,7 +24,7 @@ use crate::activity_log::{ActivityLog, LogEvent};
 use crate::clipboard::Answer;
 use crate::decision_center::{DecisionCenter, DecisionKind};
 use crate::decisions::{DecisionChoice, DecisionId};
-use crate::messages::{Entry, Place, SHOWN_FOR, Work};
+use crate::messages::{Place, SHOWN_FOR, Work};
 use crate::session::Session;
 use crate::theme::{SPACE_SM, TITLEBAR_HEIGHT};
 
@@ -336,14 +336,10 @@ impl Shell {
         }
         let t = self.theme;
         let now = SystemTime::now();
-        let entries: Vec<Entry> = ActivityLog::global(cx)
-            .read(cx)
-            .entries()
-            .rev()
-            .cloned()
-            .collect();
-        let empty = entries.is_empty();
-        let rows = entries.into_iter().enumerate().map(|(ix, e)| {
+        let log = ActivityLog::global(cx);
+        let entries = log.read(cx).entries();
+        let empty = entries.len() == 0;
+        let rows = entries.rev().enumerate().map(|(ix, e)| {
             div()
                 .id(("activity-row", ix))
                 .px(px(8.))
@@ -357,7 +353,7 @@ impl Shell {
                         .flex_1()
                         .min_w_0()
                         .when(e.failed, |el| el.text_color(t.danger))
-                        .child(SharedString::from(e.text)),
+                        .child(SharedString::from(e.text.clone())),
                 )
                 .child(
                     div()
