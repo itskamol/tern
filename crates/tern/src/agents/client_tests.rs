@@ -494,16 +494,30 @@ async fn cancelling_while_the_settings_are_read_is_cancelled_not_a_verdict_on_th
         wait: Wait::Never,
     };
     let (tx, rx) = watch::channel(false);
-    let release = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        tx.send_replace(true);
-        // Opening the pipe for writing lets the blocked read finish (with nothing to parse).
-        tokio::task::spawn_blocking(move || std::fs::File::create(settings).map(drop))
-            .await
-            .unwrap()
-            .unwrap();
+    let back = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let release = tokio::spawn({
+        let back = std::sync::Arc::clone(&back);
+        async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            tx.send_replace(true);
+            // A writer on the pipe, then none, lets the blocked read finish (with nothing to
+            // parse). A reader that is slow to wake can miss a writer that comes and goes once,
+            // and would then wait for ever: keep offering one until the call is back. Opening
+            // the pipe for both reading and writing never waits for the other side.
+            while !back.load(std::sync::atomic::Ordering::Relaxed) {
+                let pipe = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&settings)
+                    .unwrap();
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                drop(pipe);
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        }
     });
     let failure = send(&call, rx).await.err().unwrap();
+    back.store(true, std::sync::atomic::Ordering::Relaxed);
     release.await.unwrap();
     assert!(matches!(failure, Failure::Cancelled), "{failure:?}");
 }
