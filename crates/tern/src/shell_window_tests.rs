@@ -267,6 +267,24 @@ fn turning_check_for_updates_off_in_the_window_stops_the_daily_check() {
 }
 
 #[test]
+fn a_sync_that_turns_check_for_updates_off_stops_the_daily_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = crate::updates::fake::Fake::new();
+    let mut shell = TestShell::open_with(dir.path(), fake.clone());
+    assert_eq!(fake.checks(), 1);
+    Settings {
+        check_for_updates: false,
+        ..Settings::default()
+    }
+    .save(dir.path())
+    .unwrap();
+    shell.update(|s, _, cx| s.reload_synced(cx));
+    fake.pass(std::time::Duration::from_secs(3 * 24 * 60 * 60));
+    shell.advance_clock(std::time::Duration::from_secs(3 * 24 * 60 * 60));
+    assert_eq!(fake.checks(), 1);
+}
+
+#[test]
 fn failed_open_with_a_tab_in_front_raises_an_alert() {
     let dir = tempfile::tempdir().unwrap();
     seed(dir.path(), "front", 300.0);
