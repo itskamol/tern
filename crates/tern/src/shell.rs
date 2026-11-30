@@ -338,7 +338,7 @@ pub struct Shell {
     /// The copies in progress: the queue is the shell's, so closing a Files tab does not stop
     /// one.
     transfers: Entity<crate::transfers::Transfers>,
-    /// Route (`ActiveTab` vs `Settings`), single overlay slot, active rename tab id, and Settings search.
+    /// Route (`ActiveTab` vs `Settings`), single overlay slot, and active rename tab id.
     main_area: MainArea<settings_ui::Section>,
     _subs: Vec<Subscription>,
     error: Option<String>,
@@ -386,8 +386,9 @@ pub(crate) fn with_dev_known_hosts(spec: ConnectSpec) -> ConnectSpec {
 
 impl Shell {
     pub fn toggle_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        tracing::debug!(open = self.picker.is_some(), "picker_toggle");
-        if self.picker.is_some() {
+        let open = self.is_overlay_open(Overlay::Picker);
+        tracing::debug!(open, "picker_toggle");
+        if open {
             return self.close_picker(window, cx);
         }
         if !self.open_overlay(Overlay::Picker, cx) {
@@ -483,10 +484,18 @@ impl Shell {
     /// Moves the main area to `route`, clearing any Settings search query on the way out or when
     /// switching sections.
     pub(super) fn go_route(&mut self, route: Route<settings_ui::Section>, cx: &mut Context<Self>) {
-        let cleared = self.main_area.go(route);
-        if cleared || !self.settings_search_input().read(cx).text().is_empty() {
+        self.main_area.go(route);
+        if !self.settings_search_input().read(cx).text().is_empty() {
             self.clear_settings_search(cx);
         }
+    }
+
+    pub(super) fn has_overlay(&self) -> bool {
+        self.main_area.has_overlay()
+    }
+
+    pub(super) fn is_overlay_open(&self, overlay: Overlay) -> bool {
+        self.main_area.is_overlay_open(overlay)
     }
 
     /// Claims the single overlay slot, dropping any replaced overlay's state. Returns `false` if a
