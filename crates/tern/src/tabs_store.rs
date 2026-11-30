@@ -3,7 +3,7 @@
 //! command, no terminal contents.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -86,14 +86,21 @@ impl SavedTabs {
 
 /// `tabs.json` in the settings folder; a failed write is logged, not fatal. It runs on every
 /// change, never at launch, so an unreadable file survives until the user changes something.
-pub struct DiskTabs;
+pub struct DiskTabs(Option<PathBuf>);
+
+impl DiskTabs {
+    /// A store over `dir`; with no folder it keeps nothing.
+    pub fn new(dir: Option<PathBuf>) -> Self {
+        Self(dir)
+    }
+}
 
 impl crate::tab_set::TabStore for DiskTabs {
     fn save(&self, tabs: &SavedTabs) {
-        let Some(dir) = crate::settings::dir() else {
+        let Some(dir) = &self.0 else {
             return;
         };
-        if let Err(e) = tabs.save(&dir) {
+        if let Err(e) = tabs.save(dir) {
             tracing::warn!(error = %e, "tabs_save_failed");
         }
     }

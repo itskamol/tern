@@ -146,8 +146,8 @@ impl Shell {
     /// Notes the connection time and writes `recent.json`; a failed write is only logged.
     pub(super) fn record_recent(&mut self, alias: &str) {
         self.hostlist.recent.touch(alias, now());
-        if let Some(dir) = crate::settings::dir()
-            && let Err(e) = self.hostlist.recent.save(&dir)
+        if let Some(dir) = &self.config_dir
+            && let Err(e) = self.hostlist.recent.save(dir)
         {
             tracing::warn!(error = %e, "recent_save_failed");
         }

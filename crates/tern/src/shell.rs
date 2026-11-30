@@ -1,6 +1,8 @@
 // Adapted from zeron crates/ui/src/lib.rs (window options) (MIT).
 //! The main window: frosted shell, titlebar with tabs, host sidebar and the main panel.
 
+use std::path::PathBuf;
+
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, MouseButton,
     MouseUpEvent, SharedString, StatefulInteractiveElement, Styled, Subscription, TitlebarOptions,
@@ -19,7 +21,7 @@ use crate::session::{Launch, Session, Status};
 use crate::settings::{self, SIDEBAR_DEFAULT, Settings};
 use crate::split::{self, PaneId};
 use crate::statusline;
-use crate::tab_set::TabSet;
+use crate::tab_set::{TabSet, TabStore};
 use crate::tabs;
 use crate::tabs_store::DiskTabs;
 use crate::theme::Theme;
@@ -117,6 +119,12 @@ mod hostlist;
 mod import_ui;
 #[path = "shell_snippets.rs"]
 mod snippets_ui;
+#[cfg(test)]
+#[path = "shell_testing.rs"]
+pub(crate) mod testing;
+#[cfg(test)]
+#[path = "shell_window_tests.rs"]
+mod window_tests;
 
 pub(crate) use hostlist::{FocusHostSearch, RedoHosts, UndoHosts};
 pub(crate) use snippets_ui::ToggleSnippets;
@@ -143,7 +151,20 @@ pub(crate) fn ensure_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Sh
     Ok(handle)
 }
 
+/// Opens the main window on the real configuration folder: the one place the window is handed
+/// the folder, so every store it creates reads and writes there.
 pub fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
+    let dir = settings::dir();
+    open_main_window_in(cx, dir.clone(), Box::new(DiskTabs::new(dir)))
+}
+
+/// Opens the main window on the configuration folder it is given (`None`: there is none) and
+/// the store that keeps the open tabs. A test passes a temporary folder.
+pub(crate) fn open_main_window_in(
+    cx: &mut App,
+    config_dir: Option<PathBuf>,
+    tab_store: Box<dyn TabStore>,
+) -> anyhow::Result<WindowHandle<Shell>> {
     let bounds = open::start_bounds(cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -162,19 +183,21 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
         app_id: Some("tern".into()),
         ..Default::default()
     };
-    let recent = settings::dir()
-        .map(|d| hostlist::Recent::load(&d))
+    let recent = config_dir
+        .as_deref()
+        .map(hostlist::Recent::load)
         .unwrap_or_default();
-    let saved = SavedConnections::load(settings::dir());
+    let saved = SavedConnections::load(config_dir.clone());
     let window = cx.open_window(options, |_, cx| {
         cx.new(|cx| {
             let theme = Theme::zeron_dark();
-            let settings = settings::dir()
-                .map(|d| Settings::load(&d))
+            let settings = config_dir
+                .as_deref()
+                .map(Settings::load)
                 .unwrap_or_default();
             let mut shell = Shell {
                 focus: cx.focus_handle(),
-                tabs: TabSet::new(Box::new(DiskTabs), settings.reopen_tabs),
+                tabs: TabSet::new(tab_store, settings.reopen_tabs),
                 drop_hint: None,
                 settings,
                 theme,
@@ -210,13 +233,14 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
                 context_menu: None,
                 hostlist: hostlist::HostList::new(&theme, recent, cx),
                 settings_search: settings_ui::SettingsSearch::new(&theme, cx),
-                snippets: snippets_ui::SnippetsUi::load(),
+                snippets: snippets_ui::SnippetsUi::load_in(config_dir.as_deref()),
                 import: None,
                 frame: look::FrameState::default(),
                 system_light: false,
                 update_ready: None,
                 update_check: Default::default(),
                 _clock: None,
+                config_dir,
             };
             shell.after_hosts_changed(cx);
             shell._transfers_subs = vec![
@@ -293,6 +317,8 @@ fn is_light(appearance: gpui::WindowAppearance) -> bool {
 
 pub struct Shell {
     focus: FocusHandle,
+    /// The configuration folder this window and its stores were given; `None` when there is none.
+    config_dir: Option<PathBuf>,
     settings: Settings,
     theme: Theme,
     /// Saved connections catalog (`hosts.json`), derived host entries, `store_error`, and Undo.
