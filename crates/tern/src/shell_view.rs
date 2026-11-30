@@ -182,7 +182,6 @@ impl Render for Shell {
         let panel_bg = self.panel_background();
         let (line_activity, bar_activity) = self.activity_slots(cx);
         let status_line = self.render_status_line(panel_bg, line_activity, cx);
-        let theme_picker = self.render_theme_picker(window, cx);
         let toast = self.render_top_right(window, cx);
         let activity_list = self.render_activity_list(window, cx);
         let context_menu = self.render_menu(cx);
@@ -321,7 +320,7 @@ impl Render for Shell {
             .when_some(snippet_picker, |el, p| el.child(p))
             .when_some(self.history_window(), |el, p| el.child(p))
             .when_some(snippet_form, |el, f| el.child(f))
-            .when_some(theme_picker, |el, p| el.child(p))
+            .when_some(self.theme_picker(), |el, p| el.child(p))
             .when_some(context_menu, |el, m| el.child(m))
             .when_some(self.render_broadcast_picker(cx), |el, p| el.child(p))
             .children(self.render_panels(cx))

@@ -109,7 +109,7 @@ pub(crate) use messages_ui::{Alert, CubicBezier};
 #[path = "shell_themes.rs"]
 mod themes_ui;
 
-pub(crate) use themes_ui::ThemeTarget;
+pub(crate) use crate::theme_picker::ThemeTarget;
 
 #[path = "shell_connections.rs"]
 pub(crate) mod connections_ui;
@@ -347,7 +347,7 @@ pub struct Shell {
     sidebar_tween: Option<WidthTween>,
     /// The Settings sample terminal, alive only while a page showing it is open.
     sample: Option<Entity<tern_term::TerminalView>>,
-    theme_picker: Option<themes_ui::ThemePicker>,
+    theme_picker: Option<(Entity<crate::theme_picker::ThemePicker>, Subscription)>,
     /// The shortcut being recorded in Settings → Shortcuts, and why the last one was refused.
     recording: Option<crate::keymap::ShortcutId>,
     record_notice: Option<String>,
@@ -553,7 +553,10 @@ impl Shell {
             Overlay::SnippetPicker => self.snippets.picker_focus(),
             Overlay::SnippetForm => self.snippets.form_focus(cx),
             Overlay::History => self.history.window_focus(cx),
-            Overlay::Theme => self.theme_picker.as_ref().map(|p| p.focus.clone()),
+            Overlay::Theme => self
+                .theme_picker
+                .as_ref()
+                .map(|(p, _)| gpui::Focusable::focus_handle(p, cx)),
             Overlay::Broadcast | Overlay::ContextMenu | Overlay::QuitAsk => None,
         }
     }

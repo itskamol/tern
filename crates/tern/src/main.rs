@@ -77,6 +77,7 @@ mod tabs;
 mod tabs_store;
 mod text_input;
 mod theme;
+mod theme_picker;
 mod transfer_rows;
 mod transfers;
 mod update_feed;

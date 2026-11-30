@@ -117,4 +117,15 @@ impl TestShell {
         });
         self.app.run_until_parked();
     }
+
+    pub fn dispatch_event(&mut self, event: gpui::PlatformInput) {
+        let window = self.window;
+        self.app.update(|cx| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.dispatch_event(event, cx);
+            })
+            .unwrap();
+        });
+        self.app.run_until_parked();
+    }
 }
