@@ -3,6 +3,14 @@
 //! Settings → Shortcuts, the key bindings, the app menu and the list of fixed chords are all
 //! read from it, so a command is added by one row and cannot be given in a second place.
 //! Handlers stay where they are.
+//!
+//! Deliberately outside the table, bound where they are used:
+//! - The chords the text field (`text_input.rs`) and the terminal bind themselves. Their `Held`
+//!   rows state the chord (⌘C, ⌘V, ⌘A, Ctrl+Shift+F) so Settings → Shortcuts refuses it to a
+//!   shortcut; the binding stays with the view that reads it, in its own key context. Cut has no
+//!   chord in its row: ⌘X is not fixed today, so it stays free to record.
+//! - `ctrl-tab` and `ctrl-shift-tab`, the second chords for the next and previous tab, bound in
+//!   `tabs.rs` beside the tab slots; the slots are fixed chords of their own, not rows.
 
 use gpui::{Action, KeyBinding, KeyBindingContextPredicate};
 use serde::{Deserialize, Serialize};
