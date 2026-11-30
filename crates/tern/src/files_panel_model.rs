@@ -9,7 +9,7 @@ use std::net::IpAddr;
 
 use tern_term::ShellFolder;
 
-use crate::directory_pane::{Answer, Ask, DirectoryPane, Outcome};
+use crate::directory_pane::{Answer, Ask, DirectoryPane, Done, Outcome};
 use crate::files_model::{Sort, SortKey};
 use crate::lifecycle::Status;
 use crate::split::PaneId;
@@ -385,6 +385,13 @@ impl FilesPanelModel {
     /// Asks pane `id`'s directory pane to list `place`.
     pub fn ask(&mut self, id: PaneId, place: Place) -> Option<Ask> {
         Some(self.panes.get_mut(&id)?.dir.ask(place))
+    }
+
+    /// Asks pane `id`'s directory pane to list again after a change finished.
+    pub fn after(&mut self, id: PaneId, done: &Done) -> Option<(Ask, String)> {
+        let dir = &mut self.panes.get_mut(&id)?.dir;
+        let ask = dir.after(done);
+        Some((ask, dir.cwd.clone()))
     }
 
     /// Feeds a listing answer to pane `id`'s directory pane, trimming any pending edit whose
