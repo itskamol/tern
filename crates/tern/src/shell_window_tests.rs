@@ -206,3 +206,74 @@ fn a_check_for_updates_in_the_window_leaves_one_entry_in_the_list() {
     assert!(shell.read(|s, cx| s.update_waiting(cx)));
     assert_eq!(shell.updates.installs(), 0);
 }
+
+#[test]
+fn leaving_settings_or_switching_sections_clears_settings_search_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+
+    shell.update(|s, window, cx| s.toggle_settings(window, cx));
+    shell.update(|s, _, cx| {
+        s.settings_search_input()
+            .update(cx, |input, cx| input.set_text("key", cx));
+    });
+    assert_eq!(
+        shell.read(|s, cx| s.settings_search_input().read(cx).text().to_owned()),
+        "key"
+    );
+
+    // Switching sections clears the search field.
+    shell.update(|s, window, cx| s.open_settings_at_about(window, cx));
+    assert_eq!(
+        shell.read(|s, cx| s.settings_search_input().read(cx).text().to_owned()),
+        ""
+    );
+
+    // Leaving Settings also clears the search field for the next visit.
+    shell.update(|s, _, cx| {
+        s.settings_search_input()
+            .update(cx, |input, cx| input.set_text("font", cx));
+    });
+    shell.update(|s, window, cx| s.toggle_settings(window, cx));
+    assert_eq!(
+        shell.read(|s, cx| s.settings_search_input().read(cx).text().to_owned()),
+        ""
+    );
+}
+
+#[test]
+fn overlay_open_state_comes_from_the_overlay_slot() {
+    use crate::main_area::Overlay;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+
+    assert!(!shell.read(|s, _| s.has_overlay()));
+    assert!(!shell.read(|s, _| s.is_overlay_open(Overlay::Picker)));
+
+    shell.update(|s, window, cx| s.toggle_picker(window, cx));
+    assert!(shell.read(|s, _| s.has_overlay()));
+    assert!(shell.read(|s, _| s.is_overlay_open(Overlay::Picker)));
+
+    // Opening another overlay replaces the picker in the single slot.
+    shell.update(|s, window, cx| s.open_import(window, cx));
+    assert!(shell.read(|s, _| s.has_overlay()));
+    assert!(!shell.read(|s, _| s.is_overlay_open(Overlay::Picker)));
+    assert!(shell.read(|s, _| s.is_overlay_open(Overlay::Import)));
+
+    // Toggling the picker while Import is open replaces Import, and toggling again closes it.
+    shell.update(|s, window, cx| s.toggle_picker(window, cx));
+    assert!(shell.read(|s, _| s.is_overlay_open(Overlay::Picker)));
+    assert!(!shell.read(|s, _| s.is_overlay_open(Overlay::Import)));
+    shell.update(|s, window, cx| s.toggle_picker(window, cx));
+    assert!(!shell.read(|s, _| s.has_overlay()));
+    assert!(!shell.read(|s, _| s.is_overlay_open(Overlay::Picker)));
+
+    // Context menu also reports through the overlay slot.
+    shell.update(|s, _, cx| s.open_tabs_menu(gpui::point(gpui::px(10.), gpui::px(10.)), cx));
+    assert!(shell.read(|s, _| s.has_overlay()));
+    assert!(shell.read(|s, _| s.is_overlay_open(Overlay::ContextMenu)));
+    shell.update(|s, _, cx| s.close_menu(cx));
+    assert!(!shell.read(|s, _| s.has_overlay()));
+    assert!(!shell.read(|s, _| s.is_overlay_open(Overlay::ContextMenu)));
+}

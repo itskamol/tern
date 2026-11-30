@@ -124,7 +124,7 @@ impl Shell {
     /// After tabs closed: forget the ones that are gone.
     pub(crate) fn sync_broadcast(&mut self, cx: &mut Context<Self>) {
         let open: Vec<TabId> = self.tabs.iter().map(|t| t.id).collect();
-        let picking = self.broadcast_picker.is_some();
+        let picking = self.is_overlay_open(crate::main_area::Overlay::Broadcast);
         if let Some(broadcast) = self.broadcast.as_mut() {
             // While the list is open an empty selection is still a broadcast in the making.
             let alive =
@@ -161,7 +161,7 @@ impl Shell {
 
     /// Escape ends a broadcast (or just closes the list); true when the key was used.
     pub(super) fn on_broadcast_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.broadcast_picker.is_some() {
+        if self.is_overlay_open(crate::main_area::Overlay::Broadcast) {
             self.discard_broadcast_picker();
             self.close_overlay(crate::main_area::Overlay::Broadcast);
             cx.notify();
