@@ -45,6 +45,7 @@ mod keeper;
 mod keeper_gate;
 mod keeper_recover;
 mod keeper_store;
+mod keeper_unlock;
 mod keymap;
 mod lifecycle;
 mod lock_on_sleep;

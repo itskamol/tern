@@ -1,0 +1,117 @@
+//! The unlock attempt: what opening the locked vault asks next, the same wherever it is asked.
+//! A place that opens the vault draws the [`Answer`] its own way and hands back what the person
+//! typed. The order of questions (the PIN while one is set, then the passphrase) and the words for
+//! each outcome are decided here and nowhere else.
+
+use tern_vault::Vault;
+
+use crate::keeper_gate::Ask;
+use crate::vault_pin::{Outcome, WIPED};
+
+/// What an unlock attempt came to, and so what to ask or say next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    Opened,
+    /// Ask for the PIN. `wrong` is true when the PIN just tried was wrong.
+    AskPin {
+        left: u32,
+        wrong: bool,
+    },
+    /// Ask for the passphrase, `why` being what led here (none: it is simply the question).
+    AskPassphrase {
+        why: Option<Why>,
+    },
+    /// Nothing more to ask: the vault is unreadable, or was locked while the attempt ran.
+    CannotOpen(String),
+}
+
+/// What led to asking for the passphrase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// The last wrong PIN used up the tries.
+    PinUsedUp,
+    /// The sealed copy is gone, or no longer opens the vault: PIN unlock is off.
+    PinOff,
+    WrongPassphrase,
+    /// The Keychain would not hand the passphrase over.
+    KeychainRefused,
+}
+
+impl Answer {
+    /// The question that comes next; `None` when the vault opened or cannot be.
+    pub fn ask(&self) -> Option<Ask> {
+        match self {
+            Self::AskPin { .. } => Some(Ask::Pin),
+            Self::AskPassphrase { .. } => Some(Ask::Passphrase),
+            Self::Opened | Self::CannotOpen(_) => None,
+        }
+    }
+
+    /// What to tell the person before asking; `None` when there is nothing to say.
+    pub fn message(&self) -> Option<String> {
+        match self {
+            Self::Opened
+            | Self::AskPin { wrong: false, .. }
+            | Self::AskPassphrase { why: None } => None,
+            Self::AskPin { left, .. } => Some(format!(
+                "Wrong PIN, {left} {} left.",
+                if *left == 1 { "try" } else { "tries" }
+            )),
+            Self::AskPassphrase { why: Some(why) } => Some(why.text()),
+            Self::CannotOpen(reason) => Some(reason.clone()),
+        }
+    }
+}
+
+impl Why {
+    fn text(self) -> String {
+        match self {
+            Self::PinUsedUp => WIPED.into(),
+            Self::PinOff => "PIN unlock is off; use your passphrase.".into(),
+            Self::WrongPassphrase => "Wrong vault passphrase.".into(),
+            Self::KeychainRefused => format!(
+                "{} access was cancelled or unavailable.",
+                crate::keeper::keychain::STORE_NAME
+            ),
+        }
+    }
+}
+
+/// What to say when the person asked to unlock with nothing typed.
+pub fn nothing_typed(ask: Ask) -> &'static str {
+    match ask {
+        Ask::Pin => "Enter the vault PIN.",
+        Ask::Passphrase => "Enter the vault passphrase.",
+    }
+}
+
+/// The answer to what was typed, and the vault to keep, if any. `stale` is true when the vault
+/// was locked after the attempt began: the vault opened is dropped, which wipes it.
+pub(crate) fn typed(outcome: Outcome, stale: bool) -> (Answer, Option<Vault>) {
+    let passphrase = |why| Answer::AskPassphrase { why: Some(why) };
+    match outcome {
+        Outcome::Opened(_) if stale => (
+            Answer::CannotOpen("The vault was locked meanwhile; try again.".into()),
+            None,
+        ),
+        Outcome::Opened(vault) => (Answer::Opened, Some(vault)),
+        Outcome::Wrong { left } => (Answer::AskPin { left, wrong: true }, None),
+        Outcome::Wiped => (passphrase(Why::PinUsedUp), None),
+        Outcome::Gone => (passphrase(Why::PinOff), None),
+        Outcome::WrongPassphrase => (passphrase(Why::WrongPassphrase), None),
+        Outcome::Refused => (passphrase(Why::KeychainRefused), None),
+        Outcome::Failed(reason) => (Answer::CannotOpen(reason), None),
+    }
+}
+
+/// The answer with nothing typed yet. `pin_left` is the tries left while a PIN is set;
+/// `refused` is that the Keychain refused the passphrase in this run.
+pub(crate) fn asking(open: bool, pin_left: Option<u32>, refused: bool) -> Answer {
+    match pin_left {
+        _ if open => Answer::Opened,
+        Some(left) => Answer::AskPin { left, wrong: false },
+        None => Answer::AskPassphrase {
+            why: refused.then_some(Why::KeychainRefused),
+        },
+    }
+}

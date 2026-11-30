@@ -264,6 +264,11 @@ impl DirectoryPane {
     }
 
     #[must_use]
+    pub fn show_hidden(&self) -> bool {
+        self.show_hidden
+    }
+
+    #[must_use]
     pub fn visible_len(&self) -> usize {
         self.visible.len()
     }

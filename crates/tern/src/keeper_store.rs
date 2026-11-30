@@ -75,6 +75,7 @@ pub(crate) struct MemoryStore {
     passphrase: std::sync::Mutex<Option<SecretString>>,
     pin_blob: std::sync::Mutex<Option<Vec<u8>>>,
     refuse_read: std::sync::atomic::AtomicBool,
+    refuse_write: std::sync::atomic::AtomicBool,
     reads: std::sync::atomic::AtomicUsize,
 }
 
@@ -94,6 +95,19 @@ impl MemoryStore {
     pub(crate) fn refuse_reads(&self) {
         self.refuse_read
             .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The next stores answer an error, as when the Keychain is full or locked.
+    pub(crate) fn refuse_writes(&self) {
+        self.refuse_write
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn written(&self) -> Result<(), String> {
+        if self.refuse_write.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("the store refused".into());
+        }
+        Ok(())
     }
 
     /// The passphrase held, looked at without counting as a read.
@@ -129,6 +143,7 @@ impl CredentialStore for MemoryStore {
     }
 
     fn store_passphrase(&self, passphrase: &SecretString) -> Result<(), String> {
+        self.written()?;
         *self.passphrase.lock().unwrap() = Some(passphrase.clone());
         Ok(())
     }
@@ -139,6 +154,7 @@ impl CredentialStore for MemoryStore {
     }
 
     fn store_pin_blob(&self, blob: &[u8]) -> Result<(), String> {
+        self.written()?;
         *self.pin_blob.lock().unwrap() = Some(blob.to_vec());
         Ok(())
     }
