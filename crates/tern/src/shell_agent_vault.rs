@@ -3,6 +3,8 @@
 //! Approved requests wait in a bounded queue. Only a click starts a credential-store read;
 //! manual entry uses the same PIN and passphrase unlock path as Settings.
 
+use crate::theme::surface::{Status, Surface, Text};
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Context, EntityId, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
@@ -263,7 +265,11 @@ impl Shell {
                             row.child(
                                 div()
                                     .font_family(MONO_FONT)
-                                    .text_color(if urgent { t.danger } else { t.muted })
+                                    .text_color(if urgent {
+                                        t.text_on(Text::Plain(Status::Danger), Surface::POPUP)
+                                    } else {
+                                        t.muted
+                                    })
                                     .child(SharedString::from(text)),
                             )
                         }),
@@ -314,7 +320,7 @@ impl Shell {
                     el.child(
                         div()
                             .text_size(px(12.))
-                            .text_color(t.danger)
+                            .text_color(t.text_on(Text::Plain(Status::Danger), Surface::POPUP))
                             .child(SharedString::from(msg)),
                     )
                 })

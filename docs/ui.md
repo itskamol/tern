@@ -106,6 +106,11 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Move and "for the rest" boxes | 12px, 3 radius, accent when on | the clash sheet's 14px box, less 2 to sit beside 11–12px text |
 | Transfer list | the Files tab's: 26px header with Cancel all, rows 12×4 padding, a 3px bar, 11px detail and route; at most 180 high, then it scrolls; under the panel's footer | the Files tab's transfer list (moved to `transfer_rows.rs`, shared by both) |
 | Clash in a row | 8 inset, 7 radius, warning at 0.08 behind it; Skip, Keep both, Replace as the footer's 26px buttons, wrapping when narrow | the panel's Finder drop tint (accent at 0.08); the footer's buttons |
+| Files metadata and transfer detail | Size, modified date, route and transfer detail use secondary. The conflict prompt uses main on a warning wash at 0.08, and the clipboard row uses main on accent at 0.08 | `files_tab_view.rs`, `files_panel_view.rs`, `transfer_rows.rs`, `files_panel_clip.rs` |
+| Settings navigation and search | Selected navigation uses main on ink at 0.06 in light and 0.11 in dark. Search hits use main on accent at 0.22 over the card | `shell_settings_nav.rs`, `settings_widgets.rs`, `theme_surface.rs` |
+| Settings buttons and Sync hover | Settings button ink at 0.06 at rest, active fill on hover and ink at 0.18 when selected. Sync hover uses ink at 0.09 | `settings_widgets.rs`, `shell_settings.rs`, `sidebar.rs` |
+| Secondary and placeholder labels | Broadcast availability, command history hints, off import rows and the Snippets shortcut hint use secondary. Empty queries in the Snippets and Theme pickers use placeholder | `shell_broadcast.rs`, `command_history_window.rs`, `import_sheet.rs`, `shell_snippets.rs`, `theme_picker.rs` |
+| Status words | Notices, destructive actions and slow or bad latency use the theme’s status text shade. Each shade uses the fewest 5% steps toward main needed for 4.5:1 on all its listed surfaces | `theme_surface.rs`, `statusline.rs` |
 
 ## Messages (ADR 0002)
 

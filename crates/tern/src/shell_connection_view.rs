@@ -1,6 +1,8 @@
 // Adapted from zeron crates/ui/src/shell/command_palette.rs (palette card and overlay) (MIT).
 //! Connection form overlay rendering and shared form widgets (`row`, `note`, `button`).
 
+use crate::theme::surface::{Status, Surface, Text};
+
 use crate::hover::HoverFade as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -141,7 +143,7 @@ impl Shell {
                                 .flex_1()
                                 .min_w_0()
                                 .text_xs()
-                                .text_color(t.danger)
+                                .text_color(t.text_on(Text::Plain(Status::Danger), Surface::POPUP))
                                 .children(form.error.clone().map(SharedString::from)),
                         )
                         .child(button("form-cancel", "Cancel", false, t).on_click(

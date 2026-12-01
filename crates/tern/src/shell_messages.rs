@@ -2,6 +2,8 @@
 //! message goes and [`crate::decisions`] owns the FIFO Decision queue; this file raises messages,
 //! schedules wake-ups, and draws the Decision card and Activity list.
 
+use crate::theme::surface::{Status, Surface, Text};
+
 use std::time::{Instant, SystemTime};
 
 use gpui::prelude::FluentBuilder;
@@ -365,7 +367,9 @@ impl Shell {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .when(e.failed, |el| el.text_color(t.danger))
+                        .when(e.failed, |el| {
+                            el.text_color(t.text_on(Text::Plain(Status::Danger), Surface::POPUP))
+                        })
                         .child(SharedString::from(e.text.clone())),
                 )
                 .child(

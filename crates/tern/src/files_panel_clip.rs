@@ -4,6 +4,8 @@
 //! holds the entries and the connection they are read over, and forgets them when that pane
 //! closes or reconnects.
 
+use crate::theme::surface::{Fill, Ground, Surface, Text};
+
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
@@ -193,7 +195,7 @@ impl FilesPanel {
                 .items_center()
                 .gap(px(8.))
                 .rounded(px(7.))
-                .bg(t.accent.opacity(0.08))
+                .bg(t.fill(Surface::on(Ground::Terminal, Fill::ClipboardRow)))
                 .child(
                     icon(icons::COPY)
                         .size(px(14.))
@@ -211,7 +213,10 @@ impl FilesPanel {
                                 .id("files-panel-clip-route")
                                 .truncate()
                                 .text_size(px(11.))
-                                .text_color(t.faint)
+                                .text_color(t.text_on(
+                                    Text::Main,
+                                    Surface::on(Ground::Terminal, Fill::ClipboardRow),
+                                ))
                                 .hint(route.clone(), &t)
                                 .child(SharedString::from(route)),
                         ),

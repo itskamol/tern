@@ -8,6 +8,8 @@
 //! the words highlighted, and [`section`] drops a section none of whose rows did. The scope is
 //! per thread and ends with the frame, so no page needs to know about search.
 
+use crate::theme::surface::{Fill, Ground, Surface, Text};
+
 use crate::hover::Accessible as _;
 use std::time::Instant;
 
@@ -87,8 +89,10 @@ fn with_scope<R>(f: impl FnOnce(&mut Scope) -> R) -> Option<R> {
 
 /// The search's tint on matched words: the drop zone's accent wash (`shell_split.rs`).
 fn highlighted(text: SharedString, ranges: Vec<std::ops::Range<usize>>, t: &Theme) -> StyledText {
+    let surface = Surface::on(Ground::Window, Fill::SettingsSearchHit);
     let style = HighlightStyle {
-        background_color: Some(t.accent.opacity(0.22)),
+        background_color: Some(t.fill(surface)),
+        color: Some(t.text_on(Text::Main, surface)),
         ..Default::default()
     };
     StyledText::new(text).with_highlights(ranges.into_iter().map(|r| (r, style)))
@@ -159,7 +163,7 @@ pub fn card(t: &Theme) -> Div {
     with_scope(|s| s.in_card = 0);
     div()
         .rounded(px(12.))
-        .bg(t.ink(0.045))
+        .bg(t.fill(Surface::on(Ground::Window, Fill::Card)))
         .overflow_hidden()
         .flex()
         .flex_col()
@@ -248,8 +252,12 @@ pub fn button(
         .py(px(5.))
         .text_size(crate::theme::crisp(12.5))
         .cursor_pointer()
-        .hover_fade(key, t.ink(0.06), t.ink(0.10))
-        .text_color(t.text)
+        .hover_fade(
+            key,
+            t.fill(Surface::on(Ground::Window, Fill::Button)),
+            t.fill(Surface::on(Ground::Window, Fill::ButtonHover)),
+        )
+        .text_color(t.text_on(Text::Main, Surface::on(Ground::Window, Fill::Button)))
         .child(label.into())
 }
 

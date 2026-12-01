@@ -55,6 +55,10 @@ pub enum Fill {
     ButtonSelected,
     /// The Sync pill under the pointer.
     SyncHover,
+    SettingsNav,
+    TransferConflict,
+    ClipboardRow,
+    SettingsSearchHit,
 }
 
 /// A status colour.
@@ -118,7 +122,7 @@ pub struct Surface {
 }
 
 const GROUNDS: [Ground; 3] = [Ground::Window, Ground::Popup, Ground::Terminal];
-const FILLS: [Fill; 14] = [
+const FILLS: [Fill; 18] = [
     Fill::None,
     Fill::Field,
     Fill::Hover,
@@ -133,6 +137,10 @@ const FILLS: [Fill; 14] = [
     Fill::ButtonHover,
     Fill::ButtonSelected,
     Fill::SyncHover,
+    Fill::SettingsNav,
+    Fill::TransferConflict,
+    Fill::ClipboardRow,
+    Fill::SettingsSearchHit,
 ];
 const WASHES: [Wash; 6] = [
     Wash::Status(Status::Danger),
@@ -152,6 +160,8 @@ const ACCENT: Text = Text::Plain(Status::Accent);
 
 impl Surface {
     pub const WINDOW: Surface = Surface::on(Ground::Window, Fill::None);
+    pub const POPUP: Surface = Surface::on(Ground::Popup, Fill::None);
+    pub const TERMINAL: Surface = Surface::on(Ground::Terminal, Fill::None);
     /// The sidebar's and Settings' search field.
     pub const SEARCH_FIELD: Surface = Surface::on(Ground::Window, Fill::Field);
 
@@ -204,12 +214,14 @@ impl Surface {
             ],
             (Ground::Window, Fill::Field) => &[Main, Muted, Placeholder, Mark],
             (Ground::Window, Fill::Hover) => &[Main, Muted, Secondary, Placeholder, RowName, Mark],
-            (Ground::Popup | Ground::Terminal, Fill::Hover) => {
-                &[Main, Muted, Secondary, Placeholder, Mark]
+            (Ground::Popup, Fill::Hover) => &[Main, Muted, Secondary, Placeholder, DANGER, Mark],
+            (Ground::Terminal, Fill::Hover) => {
+                &[Main, Muted, Secondary, Placeholder, DANGER, ACCENT, Mark]
             }
             (Ground::Window, Fill::Filled) => &[Main, Muted, Secondary, RowName, Mark],
-            (Ground::Window | Ground::Terminal, Fill::Active) => {
-                &[Main, Muted, Secondary, Placeholder, Mark]
+            (Ground::Window, Fill::Active) => &[Main, Muted, Secondary, Placeholder, Mark],
+            (Ground::Terminal, Fill::Active) => {
+                &[Main, Muted, Secondary, Placeholder, DANGER, ACCENT, Mark]
             }
             (Ground::Popup, Fill::Active) => &[Main, Muted, Secondary, MenuRow, DANGER, Mark],
             (Ground::Window, Fill::Card) => &[
@@ -235,6 +247,13 @@ impl Surface {
                 | Fill::ButtonSelected
                 | Fill::SyncHover,
             ) => &[],
+            (Ground::Window, Fill::SettingsNav) => &[Main, Muted],
+            (Ground::Terminal | Ground::Popup, Fill::TransferConflict) => &[Main],
+            (Ground::Terminal, Fill::ClipboardRow) => &[Main, Mark],
+            (Ground::Window, Fill::SettingsSearchHit) => &[Main],
+            (Ground::Popup | Ground::Terminal, Fill::SettingsNav | Fill::SettingsSearchHit)
+            | (Ground::Window, Fill::TransferConflict | Fill::ClipboardRow)
+            | (Ground::Popup, Fill::ClipboardRow) => &[],
         }
     }
 
@@ -304,6 +323,13 @@ impl Theme {
             Fill::Button => flatten(self.ink(0.06), ground),
             Fill::ButtonSelected => flatten(self.ink(0.18), ground),
             Fill::SyncHover => flatten(self.ink(0.09), ground),
+            Fill::SettingsNav => flatten(self.ink(if self.light { 0.06 } else { 0.11 }), ground),
+            Fill::TransferConflict => flatten(self.warning.opacity(0.08), ground),
+            Fill::ClipboardRow => flatten(self.accent.opacity(0.08), ground),
+            Fill::SettingsSearchHit => flatten(
+                self.accent.opacity(0.22),
+                self.fill(Surface::on(Ground::Window, Fill::Card)),
+            ),
         };
         match surface.wash {
             None => filled,

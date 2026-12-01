@@ -1,0 +1,274 @@
+//! Connecting to a Saved connection that has a Pane goes to the Pane its row's state comes
+//! from, by every way a Saved connection is connected to. The window holds a Tab opened on
+//! `web-01` and split with `db-01`, and a Tab on `api-01` in front; `cache-01` has no Pane.
+#![allow(clippy::unwrap_used, clippy::disallowed_methods)]
+
+use std::path::Path;
+
+use gpui::{KeyDownEvent, Keystroke, point, px};
+use tern_ssh::{ConnectSpec, HostEntry};
+
+use super::testing::TestShell;
+use super::{Launch, Status};
+use crate::connections::{self, Connection};
+use crate::split::Direction;
+use crate::tab_set::Paned as _;
+use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
+
+const WEB: &str = "web-01";
+const DB: &str = "db-01";
+const API: &str = "api-01";
+const CACHE: &str = "cache-01";
+
+/// A Host nothing answers at: a Session opened on it fails at once.
+fn host(name: &str) -> Connection {
+    Connection {
+        name: name.into(),
+        host: "127.0.0.1".into(),
+        port: 1,
+        user: "deploy".into(),
+        ..Connection::default()
+    }
+}
+
+fn entry(shell: &TestShell, name: &str) -> HostEntry {
+    shell.read(|s, cx| {
+        s.hosts(cx)
+            .iter()
+            .find(|h| h.alias == name)
+            .cloned()
+            .unwrap()
+    })
+}
+
+/// Tab 0: `web-01` split with `db-01`, the keyboard in `web-01`. Tab 1: `api-01`, in front.
+/// Every Session is Idle.
+fn window(dir: &Path) -> TestShell {
+    let names = [WEB, DB, API, CACHE];
+    connections::save(dir, &names.map(host)).unwrap();
+    SavedTabs {
+        tabs: [WEB, API]
+            .map(|name| SavedTab {
+                kind: SavedKind::Ssh { alias: name.into() },
+                title: None,
+            })
+            .to_vec(),
+        active: 0,
+    }
+    .save(dir)
+    .unwrap();
+    let mut shell = TestShell::open(dir);
+    let spec = ConnectSpec::from_host_entry(&entry(&shell, DB)).unwrap();
+    shell.update(|s, window, cx| {
+        let web = s.focused_pane().unwrap();
+        s.split_with(web, Direction::Right, Launch::SshIdle(spec), DB, window, cx);
+        s.focus_pane(web, window, cx);
+        s.show_tab(1, window, cx);
+    });
+    assert_eq!(front(&shell), (1, API.to_owned()), "the window starts here");
+    shell
+}
+
+/// The Tab in front and the Host of its Focused pane.
+fn front(shell: &TestShell) -> (usize, String) {
+    shell.read(|s, _| {
+        let host = s.tabs.active_tab().unwrap().front().host();
+        (s.tabs.active(), host.to_owned())
+    })
+}
+
+/// How many Panes each Tab has.
+fn panes(shell: &TestShell) -> Vec<usize> {
+    shell.read(|s, _| s.tabs.iter().map(|t| t.panes().len()).collect())
+}
+
+/// The state of the Session of the Pane on `name` in Tab `tab`.
+fn status(shell: &TestShell, tab: usize, name: &str) -> Status {
+    shell.read(|s, cx| {
+        let pane = s
+            .tabs
+            .get(tab)
+            .unwrap()
+            .panes()
+            .iter()
+            .find(|p| p.host() == name);
+        pane.unwrap().session().unwrap().read(cx).status()
+    })
+}
+
+/// The window after Host `name` was connected to: Tab 0 in front, its Focused pane on `name`,
+/// no Tab or Pane opened, the Session of that Pane dialled and the other not.
+fn assert_went_to_its_pane(shell: &TestShell, name: &str, other: &str) {
+    assert_eq!(
+        front(shell),
+        (0, name.to_owned()),
+        "the Pane has the keyboard"
+    );
+    assert_eq!(panes(shell), [2, 1], "no Tab and no Pane is opened");
+    assert_ne!(
+        status(shell, 0, name),
+        Status::Idle,
+        "its Session is dialled"
+    );
+    assert_eq!(
+        status(shell, 0, other),
+        Status::Idle,
+        "the other is left alone"
+    );
+}
+
+#[test]
+fn a_click_on_the_row_of_a_host_that_is_a_pane_in_another_hosts_tab_goes_to_that_pane() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = window(dir.path());
+    let db = entry(&shell, DB);
+
+    // The row's click handler calls this.
+    shell.update(|s, window, cx| s.connect_host(db, window, cx));
+
+    assert_went_to_its_pane(&shell, DB, WEB);
+}
+
+#[test]
+fn a_return_in_the_sidebar_search_goes_to_the_pane_of_the_row_it_stands_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = window(dir.path());
+    let key = |name: &str| KeyDownEvent {
+        keystroke: Keystroke::parse(name).unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    };
+
+    shell.update(|s, window, cx| {
+        s.on_search_key(&key("down"), window, cx);
+        s.on_search_key(&key("enter"), window, cx);
+    });
+
+    assert_went_to_its_pane(&shell, DB, WEB);
+}
+
+#[test]
+fn connect_in_a_rows_menu_goes_to_the_pane_of_its_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = window(dir.path());
+    let db = entry(&shell, DB);
+    shell.update(|s, _, cx| s.open_host_menu(&db, 1, point(px(10.), px(10.)), cx));
+
+    let chosen = shell.update(|s, window, cx| s.choose_menu_item("Connect", window, cx));
+
+    assert!(chosen, "the row's menu has Connect");
+    assert_went_to_its_pane(&shell, DB, WEB);
+}
+
+#[test]
+fn a_click_in_the_host_picker_goes_to_the_pane_of_its_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = window(dir.path());
+    let db = entry(&shell, DB);
+    shell.update(|s, window, cx| s.toggle_picker(window, cx));
+
+    shell.update(|s, window, cx| s.pick_host(db, window, cx));
+
+    assert_went_to_its_pane(&shell, DB, WEB);
+}
+
+#[test]
+fn a_return_in_the_host_picker_goes_to_the_pane_of_its_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = window(dir.path());
+    shell.update(|s, window, cx| s.toggle_picker(window, cx));
+    shell.draw();
+
+    shell.dispatch_keystroke("down");
+    shell.dispatch_keystroke("enter");
+
+    assert_went_to_its_pane(&shell, DB, WEB);
+}
+
+#[test]
+fn the_name_of_a_saved_connection_on_the_command_line_goes_to_its_pane() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = window(dir.path());
+
+    shell.update(|s, window, cx| s.connect_target(DB, window, cx));
+
+    assert_went_to_its_pane(&shell, DB, WEB);
+}
+
+#[test]
+fn a_host_with_no_pane_opens_a_new_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = window(dir.path());
+    let cache = entry(&shell, CACHE);
+
+    shell.update(|s, window, cx| s.connect_host(cache, window, cx));
+
+    assert_eq!(front(&shell), (2, CACHE.to_owned()));
+    assert_eq!(panes(&shell), [2, 1, 1]);
+}
+
+#[test]
+fn a_host_connected_to_twice_is_not_opened_a_second_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = window(dir.path());
+    let cache = entry(&shell, CACHE);
+
+    shell.update(|s, window, cx| s.connect_host(cache.clone(), window, cx));
+    shell.update(|s, window, cx| s.connect_host(cache, window, cx));
+
+    assert_eq!(
+        panes(&shell),
+        [2, 1, 1],
+        "the second click goes to the first Tab"
+    );
+}
+
+#[test]
+fn open_in_new_tab_opens_a_new_session_in_a_new_tab_also_for_a_host_that_has_a_pane() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = window(dir.path());
+    let db = entry(&shell, DB);
+    shell.update(|s, _, cx| s.open_host_menu(&db, 1, point(px(10.), px(10.)), cx));
+
+    let chosen = shell.update(|s, window, cx| s.choose_menu_item("Open in new tab", window, cx));
+
+    assert!(chosen, "the row's menu has Open in new tab");
+    assert_eq!(front(&shell), (2, DB.to_owned()));
+    assert_eq!(panes(&shell), [2, 1, 1]);
+}
+
+/// What a typed address becomes with no SSH config to read: the Host of `WEB`'s address.
+fn same_address_as_web(
+    shell: &TestShell,
+) -> impl FnOnce(&str) -> tern_ssh::Result<ConnectSpec> + use<> {
+    let web = entry(shell, WEB);
+    move |_| ConnectSpec::from_host_entry(&web)
+}
+
+#[test]
+fn an_address_that_is_no_saved_connections_name_opens_a_new_tab_every_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = window(dir.path());
+    let typed = "deploy@127.0.0.1:1";
+
+    for _ in 0..2 {
+        let parse = same_address_as_web(&shell);
+        shell.update(|s, window, cx| s.connect_target_with(typed, parse, window, cx));
+    }
+
+    assert_eq!(
+        front(&shell),
+        (3, typed.to_owned()),
+        "named by what was typed"
+    );
+    assert_eq!(
+        panes(&shell),
+        [2, 1, 1, 1],
+        "two new Tabs, though web-01 has the same address and a Pane"
+    );
+    assert_eq!(
+        status(&shell, 0, WEB),
+        Status::Idle,
+        "web-01's Session is not dialled for it"
+    );
+}

@@ -4,6 +4,8 @@
 //! which reads from one connection and writes to the other, so nothing lands on the Mac's disk
 //! on the way. A target pane's SFTP channel is opened on demand, on that pane's own connection.
 
+use crate::theme::surface::{Surface, Text};
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -273,7 +275,7 @@ impl FilesPanel {
                             .child(
                                 div()
                                     .text_size(px(11.))
-                                    .text_color(t.faint)
+                                    .text_color(t.text_on(Text::Secondary, Surface::POPUP))
                                     .truncate()
                                     .child(SharedString::from(folder)),
                             ),
@@ -304,7 +306,7 @@ impl FilesPanel {
                     .pt(px(4.))
                     .pb(px(2.))
                     .text_size(px(11.))
-                    .text_color(t.faint)
+                    .text_color(t.text_on(Text::Secondary, Surface::POPUP))
                     .truncate()
                     .child(SharedString::from(format!(
                         "{} {what} to",
