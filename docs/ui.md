@@ -54,6 +54,8 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Row dot | the Host's own state, from every Pane whose name is the Saved connection's (never its address), in any Tab: waiting for input, then connecting, connected, closed, idle; no dot with no Session; the Files tab's Panes never count | `host_live.rs` `HostLive`, read through `chrome_list.rs` `ChromeList` |
 | Row fill | the Host whose Pane is the Active tab's Focused pane (the keyboard's), or the row ↑/↓ reached; only the keyboard's row has full-strength text | `chrome_list.rs` `Fill`, `sidebar.rs` `row` |
 | Row label (VoiceOver) | name, address when it differs, then the words of the dot's state (none for idle) | `sidebar_a11y.rs` `host_label` |
+| Sync pill marker | 6 pt status dot after "Sync" at the pill's 8 px gap: accent breathing while running, still warning ring while waiting for a choice, danger after failure, none otherwise; still under Reduce motion, nothing ticks when idle | `status_dot.rs` `draw`, `chrome_list.rs` `SyncPill`, `sidebar.rs` `footer` |
+| Sync pill tip & label (VoiceOver) | "Sync" when no sync has run, else "Sync, <Settings → Sync sentence>" from the last sync outcome (including automatic sync waiting for the vault) | `sync_module.rs` `SyncOutcome`, `chrome_list.rs` `SyncPill`, `hover.rs` `Tip` |
 
 ## Tabs and terminal
 
