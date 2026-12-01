@@ -8,9 +8,12 @@ use crate::theme::surface::{Status, Surface, Text};
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
-use gpui::{Div, Hsla, IntoElement, ParentElement, SharedString, Styled, div, px};
+use gpui::{
+    Div, Hsla, InteractiveElement as _, IntoElement, ParentElement, SharedString, Styled, div, px,
+};
 
 use crate::indicator::Dot;
+use crate::prod_mark;
 use crate::status_dot;
 use crate::theme::Theme;
 
@@ -74,6 +77,7 @@ pub fn render(
     elapsed: Option<Duration>,
     activity: Option<SharedString>,
     bg: Hsla,
+    prod: bool,
 ) -> impl IntoElement + use<> {
     // `bg` is the terminal scheme's, which may be dark under the light appearance.
     let t = &t.on(bg);
@@ -91,13 +95,29 @@ pub fn render(
         .border_color(t.hairline)
         .text_size(px(TEXT_SIZE))
         .text_color(t.muted)
+        // The address gives way to the mark: it is cut, the mark never is.
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .text_color(t.text)
-                .child(label.to_owned()),
+                .flex()
+                .items_center()
+                .gap(px(prod_mark::GAP))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(t.text)
+                        .child(label.to_owned()),
+                )
+                .when(prod, |el| {
+                    el.child(
+                        div()
+                            .flex_none()
+                            .debug_selector(|| "status-line-prod".into())
+                            .child(prod_mark::mark(t)),
+                    )
+                }),
         )
         // An Activity (ADR 0002) sits by the host, in the line's own type: quiet, not a banner.
         .when_some(activity, |row, text| {

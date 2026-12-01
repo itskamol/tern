@@ -16,6 +16,7 @@ use gpui::{
 };
 
 use super::*;
+use crate::chrome_list::ChromeList;
 use crate::tab_set::Paned as _;
 use crate::theme::Look;
 
@@ -140,6 +141,7 @@ impl Shell {
     /// The strip under the active tab's terminal, when the setting is on.
     pub(super) fn render_status_line(
         &self,
+        list: &ChromeList,
         bg: gpui::Hsla,
         activity: Option<gpui::SharedString>,
         cx: &App,
@@ -156,7 +158,15 @@ impl Shell {
             session.elapsed(),
             activity,
             bg,
+            self.active_host_is_prod(list),
         ))
+    }
+
+    /// The active Tab's Focused pane is on a prod Host: the status line carries the mark.
+    pub(super) fn active_host_is_prod(&self, list: &ChromeList) -> bool {
+        self.tabs
+            .active_tab()
+            .is_some_and(|tab| list.is_prod(tab.front().host()))
     }
 
     /// Repaints once a second while the active tab is connected, so its session time counts.

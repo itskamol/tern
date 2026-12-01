@@ -138,3 +138,139 @@ mod tabs {
         assert_eq!(plain.title(), "produ…-database-01");
     }
 }
+
+mod broadcast {
+    use super::*;
+    use crate::connections;
+    use crate::shell::testing::TestShell;
+
+    fn open(dir: &std::path::Path, names: &[&str]) -> TestShell {
+        connections::save(
+            dir,
+            &[
+                saved("web", "10.0.0.5", &["prod"]),
+                saved("staging", "10.0.0.6", &["preprod"]),
+            ],
+        )
+        .unwrap();
+        let mut shell = TestShell::open(dir);
+        for name in names {
+            let spec = tern_ssh::ConnectSpec::parse("deploy@10.0.0.1").unwrap();
+            shell.update(|s, window, cx| {
+                s.open_tab(crate::session::Launch::SshIdle(spec), name, window, cx);
+            });
+        }
+        shell.draw();
+        shell
+    }
+
+    #[test]
+    fn a_row_names_the_tab_then_production_when_its_focused_pane_is_on_a_prod_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = open(dir.path(), &["scratch", "web", "staging", "other"]);
+        let rows = shell.update(|s, window, cx| {
+            let list = s.chrome_list(window, cx);
+            let source = s.tabs[0].id;
+            s.broadcast_rows(source, &list, cx)
+        });
+        let seen: Vec<(String, bool, String)> = rows
+            .iter()
+            .map(|r| (r.label.clone(), r.prod, r.spoken()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("web".into(), true, "web, production".into()),
+                ("staging".into(), false, "staging".into()),
+                ("other".into(), false, "other".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_source_is_not_listed_and_a_row_not_connected_says_so_without_losing_the_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = open(dir.path(), &["web", "staging"]);
+        let rows = shell.update(|s, window, cx| {
+            let list = s.chrome_list(window, cx);
+            let source = s.tabs[1].id;
+            s.broadcast_rows(source, &list, cx)
+        });
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].prod, rows[0].live), (true, false));
+    }
+}
+
+mod status_line {
+    use super::*;
+    use crate::connections;
+    use crate::shell::testing::TestShell;
+    use crate::statusline;
+    use crate::theme::Theme;
+    use gpui::prelude::*;
+    use gpui::{Context, IntoElement, Render, TestAppContext, VisualTestContext, Window, div};
+
+    /// The status line over a terminal background, as the window draws it.
+    struct Line {
+        prod: bool,
+    }
+
+    impl Render for Line {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let t = Theme::zeron_dark();
+            div().size_full().child(statusline::render(
+                &t,
+                "deploy@10.0.0.5",
+                Dot::Connected,
+                None,
+                None,
+                None,
+                t.terminal_background,
+                self.prod,
+            ))
+        }
+    }
+
+    fn drawn(cx: &mut TestAppContext, prod: bool) -> Option<gpui::Bounds<gpui::Pixels>> {
+        let window = cx.add_window(|_, _| Line { prod });
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        vcx.simulate_resize(gpui::size(gpui::px(600.), gpui::px(100.)));
+        vcx.debug_bounds("status-line-prod")
+    }
+
+    #[gpui::test]
+    fn a_prod_hosts_status_line_draws_the_mark_and_another_does_not(cx: &mut TestAppContext) {
+        let mark = drawn(cx, true).expect("the mark is drawn");
+        assert!(mark.size.width > gpui::px(0.));
+        assert!(drawn(cx, false).is_none());
+    }
+
+    #[test]
+    fn the_status_line_asks_the_active_tabs_focused_pane_host() {
+        let dir = tempfile::tempdir().unwrap();
+        connections::save(
+            dir.path(),
+            &[
+                saved("web", "10.0.0.5", &["prod"]),
+                saved("staging", "10.0.0.6", &["preprod"]),
+            ],
+        )
+        .unwrap();
+        let mut shell = TestShell::open(dir.path());
+        for name in ["web", "staging", "scratch"] {
+            let spec = tern_ssh::ConnectSpec::parse("deploy@10.0.0.1").unwrap();
+            shell.update(|s, window, cx| {
+                s.open_tab(crate::session::Launch::SshIdle(spec), name, window, cx);
+            });
+        }
+        let mut answers = Vec::new();
+        for slot in [0, 1, 2] {
+            answers.push(shell.update(|s, window, cx| {
+                s.tabs.activate(slot);
+                let list = s.chrome_list(window, cx);
+                s.active_host_is_prod(&list)
+            }));
+        }
+        assert_eq!(answers, [true, false, false]);
+    }
+}

@@ -127,7 +127,7 @@ impl Render for Shell {
         let snippet_form = self.render_snippet_form(window, cx);
         let panel_bg = self.panel_background();
         let (line_activity, bar_activity) = self.activity_slots(cx);
-        let status_line = self.render_status_line(panel_bg, line_activity, cx);
+        let status_line = self.render_status_line(&chrome_list, panel_bg, line_activity, cx);
         let toast = self.render_top_right(window, cx);
         let activity_list = self.render_activity_list(window, cx);
         let context_menu = self.render_menu(cx);
@@ -282,7 +282,9 @@ impl Render for Shell {
             .when_some(snippet_form, |el, f| el.child(f))
             .when_some(self.theme_picker(), |el, p| el.child(p))
             .when_some(context_menu, |el, m| el.child(m))
-            .when_some(self.render_broadcast_picker(cx), |el, p| el.child(p))
+            .when_some(self.render_broadcast_picker(&chrome_list, cx), |el, p| {
+                el.child(p)
+            })
             .children(self.render_panels(cx))
             .children(self.render_conflict_sheet(window, cx))
             .children(self.render_quit_sheet(window, cx))
