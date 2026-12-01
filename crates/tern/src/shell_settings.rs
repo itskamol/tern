@@ -500,11 +500,7 @@ impl Shell {
                             "Quit"
                         },
                         None,
-                        div().text_sm().text_color(t.muted).child(if cfg!(target_os = "macos") {
-                            "⌘Q  ⌘H  ⌘M"
-                        } else {
-                            "Ctrl+Shift+Q"
-                        }),
+                        div().text_sm().text_color(t.muted).child(system_command_chords()),
                     )),
             ))
     }
@@ -708,3 +704,18 @@ impl Shell {
             ))
     }
 }
+
+fn system_command_chords() -> String {
+    [ShortcutId::Quit, ShortcutId::Hide, ShortcutId::Minimize]
+        .into_iter()
+        .filter_map(crate::commands::by_id)
+        .map(|command| command.default_combo())
+        .filter(|combo| !combo.is_empty())
+        .map(badge)
+        .collect::<Vec<_>>()
+        .join("  ")
+}
+
+#[cfg(test)]
+#[path = "fixed_shortcut_display_tests.rs"]
+mod fixed_shortcut_display_tests;

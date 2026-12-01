@@ -131,6 +131,9 @@ update check found, show as one too) and a Decision card.
 | Toggle sidebar | ⌘B | §1.4 |
 | Host picker / palette | ⌘T, fuzzy search over hosts | zeron `pickers.rs`, adapted |
 | Customisable | click-to-record combo, conflict detection, per-row Reset, Restore defaults | §1.4 |
+| Command button tips | Commands table name followed by the current chord, e.g. New tab (pick a host) ⌘T and New connection ⌘N | spec #108, `command_button` in `hover.rs` |
+| Tab context menu chords | 216 wide, with the host picker's key chip at the trailing edge for a bound command, 10 px after the truncating name | spec #108, `render_menu` in `shell_menu.rs` and `kbd` in `picker.rs` |
+| Fixed system chords | Quit, hide, minimise shows the three fixed chords from the Commands table | spec #108, `shortcuts_page` in `shell_settings.rs` |
 
 ## Later (not in the first version)
 

@@ -299,7 +299,7 @@ fn header(t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
         )
         .child(
             icon_button("new-connection", icons::PLUS, 24., 16., t)
-                .icon_button("New connection", t)
+                .command_button(crate::commands::ShortcutId::NewConnection, t)
                 .on_click(cx.listener(|s, _, w, cx| s.open_form(None, None, w, cx))),
         )
 }
@@ -508,7 +508,7 @@ fn footer(t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
         )
         .child(
             icon_button("footer-settings", icons::SETTINGS, 28., 15., t)
-                .icon_button("Settings", t)
+                .command_button(crate::commands::ShortcutId::Settings, t)
                 .on_click(cx.listener(|s, _, w, cx| s.toggle_settings(w, cx))),
         )
 }
