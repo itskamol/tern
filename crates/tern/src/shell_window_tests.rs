@@ -554,3 +554,85 @@ fn forwards_popover_names_custom_title_when_set() {
         Some("Port forwards on deploy".to_owned())
     );
 }
+
+#[test]
+fn disconnect_alert_names_closed_panes_host_and_show_focuses_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    open_split_tab(&mut shell, "web-01", "db-01");
+    let first_pane = shell.read(|s, _| s.tabs[0].panes()[0].id);
+    let second_pane = shell.read(|s, _| s.tabs[0].panes()[1].id);
+    let second_session = shell.read(|s, _| s.tabs[0].panes()[1].session().unwrap().clone());
+
+    // Leave focus on the first pane of tab 0, then bring another tab in front.
+    shell.update(|s, window, cx| s.focus_pane(first_pane, window, cx));
+    let other_spec = tern_ssh::ConnectSpec::parse("deploy@10.0.0.3").unwrap();
+    shell.update(|s, window, cx| {
+        s.open_tab(
+            crate::session::Launch::SshIdle(other_spec),
+            "app-01".into(),
+            window,
+            cx,
+        );
+    });
+    assert_eq!(shell.read(|s, _| s.tabs.active()), 1);
+
+    shell.update(|_, _, cx| second_session.update(cx, |sess, cx| sess.close_for_test(cx)));
+
+    assert_eq!(
+        shell.read(|s, _| s.snackbar_text().map(str::to_owned)),
+        Some("db-01 disconnected".to_owned())
+    );
+    assert!(shell.update(|s, window, cx| s.trigger_snackbar_action(window, cx)));
+    assert_eq!(shell.read(|s, _| s.tabs.active()), 0);
+    assert_eq!(shell.read(|s, _| s.focused_pane()), Some(second_pane));
+}
+
+#[test]
+fn disconnect_alert_not_raised_in_front_tab_with_settings_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    open_split_tab(&mut shell, "web-01", "db-01");
+    let second_session = shell.read(|s, _| s.tabs[0].panes()[1].session().unwrap().clone());
+
+    shell.update(|_, _, cx| second_session.update(cx, |sess, cx| sess.close_for_test(cx)));
+
+    assert_eq!(
+        shell.read(|s, _| s.snackbar_text().map(str::to_owned)),
+        None
+    );
+    let entries = shell.read(|_, cx| {
+        crate::activity_log::ActivityLog::global(cx)
+            .read(cx)
+            .entries()
+            .count()
+    });
+    assert_eq!(entries, 0);
+}
+
+#[test]
+fn disconnect_alert_raised_while_settings_open_and_show_focuses_pane() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    open_split_tab(&mut shell, "web-01", "db-01");
+    let first_pane = shell.read(|s, _| s.tabs[0].panes()[0].id);
+    let second_pane = shell.read(|s, _| s.tabs[0].panes()[1].id);
+    let second_session = shell.read(|s, _| s.tabs[0].panes()[1].session().unwrap().clone());
+
+    shell.update(|s, window, cx| {
+        s.focus_pane(first_pane, window, cx);
+        s.toggle_settings(window, cx);
+    });
+    assert!(shell.read(|s, _| s.in_settings()));
+
+    shell.update(|_, _, cx| second_session.update(cx, |sess, cx| sess.close_for_test(cx)));
+
+    assert_eq!(
+        shell.read(|s, _| s.snackbar_text().map(str::to_owned)),
+        Some("db-01 disconnected".to_owned())
+    );
+    assert!(shell.update(|s, window, cx| s.trigger_snackbar_action(window, cx)));
+    assert!(!shell.read(|s, _| s.in_settings()));
+    assert_eq!(shell.read(|s, _| s.tabs.active()), 0);
+    assert_eq!(shell.read(|s, _| s.focused_pane()), Some(second_pane));
+}

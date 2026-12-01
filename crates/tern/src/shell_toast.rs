@@ -186,6 +186,12 @@ impl Snackbars {
     pub(super) fn showing_text(&self) -> Option<&str> {
         self.showing.as_ref().map(|(a, _)| a.text())
     }
+
+    pub(super) fn showing_action(&self) -> Option<Action> {
+        self.showing
+            .as_ref()
+            .and_then(|(a, _)| a.action.as_ref().map(|(_, run)| run.clone()))
+    }
 }
 
 impl std::fmt::Debug for Snackbars {

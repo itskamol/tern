@@ -543,6 +543,18 @@ impl Session {
         self.terminal.clone()
     }
 
+    #[cfg(test)]
+    pub(crate) fn close_for_test(&mut self, cx: &mut Context<Self>) {
+        self.on_session_event(
+            SessionEvent::Closed {
+                exit_status: Some(0),
+                error: None,
+                reason: tern_ssh::Disconnect::Exited(0),
+            },
+            cx,
+        );
+    }
+
     /// Types `text` into the remote as the keyboard would: a newline is Enter (CR), so a
     /// snippet runs only when it ends with one. False when nothing could take it (not
     /// connected, or a login question is open and would swallow it).
