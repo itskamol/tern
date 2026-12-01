@@ -48,19 +48,25 @@ impl<T: Accessible> CommandButton for T {}
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::commands::COMMANDS;
 
     #[test]
     fn a_button_is_named_as_its_command_is_in_the_table_but_the_sidebar_gear() {
-        for command in COMMANDS {
-            let expected = match command.id {
-                // The gear reads "Settings", where the table's "Open settings" names the Start
-                // page's row.
-                ShortcutId::Settings => "Settings",
-                _ => command.label,
-            };
-            assert_eq!(button_name(command.id), Some(expected), "{:?}", command.id);
-        }
+        // The four commands the chrome draws a button for.
+        assert_eq!(
+            button_name(ShortcutId::HostPicker),
+            Some("New tab (pick a host)")
+        );
+        assert_eq!(
+            button_name(ShortcutId::NewConnection),
+            Some("New connection")
+        );
+        assert_eq!(
+            button_name(ShortcutId::ToggleSidebar),
+            Some("Toggle sidebar")
+        );
+        // The gear reads "Settings", where the table's "Open settings" names the Start page's
+        // row.
+        assert_eq!(button_name(ShortcutId::Settings), Some("Settings"));
         assert_eq!(
             commands::by_id(ShortcutId::Settings).map(|c| c.label),
             Some("Open settings"),

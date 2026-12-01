@@ -141,8 +141,8 @@ pub struct Theme {
     pub shell: Hsla,
     pub text: Hsla,
     pub muted: Hsla,
-    /// For marks only (a dot, an icon, a close mark), at full strength: a draw site asks for it
-    /// as `Mark::Faint` on a surface, so it is not a field the drawing can read.
+    /// For marks only (the idle dot, a close mark, a chevron), at full strength: a draw site
+    /// asks for it as `Mark::Faint` on a surface, so it is not a field the drawing can read.
     faint: Hsla,
     pub accent: Hsla,
     /// Text on an accent background, chosen to keep contrast (at least 4.5:1).

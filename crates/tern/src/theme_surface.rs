@@ -90,6 +90,9 @@ walked! {
         /// The hover fill over the active fill: the active Tab's close button under the pointer, a
         /// menu row's key chip under the pointer.
         HoverOnActive,
+        /// A control under the pointer on the active fill, the Send to… button on a picked Files
+        /// row: ink at 0.16 over it.
+        ControlOnActive,
         /// A titlebar control under the pointer: ink at 0.11.
         Control,
         /// A control under the pointer on the Files clipboard row: the hover fill over the row.
@@ -127,6 +130,12 @@ walked! {
         TransferConflict,
         /// A button of a name conflict under the pointer: the hover fill over the conflict.
         ConflictControl,
+        /// A name conflict in the Files panel while files from Finder are dragged over it: the
+        /// warning colour at 0.08 over the upload tint.
+        UploadConflict,
+        /// A button of a name conflict under the pointer under the upload tint: the hover fill
+        /// over it.
+        UploadConflictControl,
         /// The Files panel's clipboard row: the accent at 0.08.
         ClipboardRow,
         /// The words a Settings search matched: the accent at 0.22 over the card.
@@ -146,6 +155,7 @@ impl Fill {
             Fill::TransferConflict => Some(Fill::ConflictControl),
             Fill::ClipboardRow => Some(Fill::ClipboardControl),
             Fill::UploadClipboard => Some(Fill::UploadClipboardControl),
+            Fill::UploadConflict => Some(Fill::UploadConflictControl),
             Fill::Field
             | Fill::Hover
             | Fill::Filled
@@ -160,6 +170,7 @@ impl Fill {
             | Fill::DropBadge
             | Fill::DoubleHover
             | Fill::HoverOnActive
+            | Fill::ControlOnActive
             | Fill::Control
             | Fill::ClipboardControl
             | Fill::Button
@@ -174,6 +185,7 @@ impl Fill {
             | Fill::SyncHover
             | Fill::SettingsNav
             | Fill::ConflictControl
+            | Fill::UploadConflictControl
             | Fill::SettingsSearchHit
             | Fill::CardFieldSearchHit => None,
         }
@@ -197,7 +209,10 @@ impl Fill {
             Fill::UploadClipboardControl => Some(Fill::UploadClipboard),
             Fill::DoubleHover => Some(Fill::Hover),
             Fill::HoverOnActive => Some(Fill::Active),
+            Fill::ControlOnActive => Some(Fill::Active),
             Fill::ConflictControl => Some(Fill::TransferConflict),
+            Fill::UploadConflict => Some(Fill::Upload),
+            Fill::UploadConflictControl => Some(Fill::UploadConflict),
             Fill::CardFieldSearchHit | Fill::CardControl => Some(Fill::CardField),
             Fill::None
             | Fill::Field
@@ -389,7 +404,8 @@ impl Shades {
 
 impl Theme {
     /// `surface` as the opaque colour text is drawn on: its fill's layer laid on what is under
-    /// it. A draw site paints [`Theme::layer`], never this.
+    /// it. A draw site paints [`Theme::layer`]; the one that paints this is a Tab's drag ghost
+    /// (`tabs.rs`), which floats over anything and must be opaque.
     pub fn fill(&self, surface: Surface) -> Hsla {
         let ground = match surface.ground {
             Ground::Window => self.shell,
@@ -420,6 +436,7 @@ impl Theme {
             | Fill::DoubleHover
             | Fill::HoverOnActive
             | Fill::ConflictControl
+            | Fill::UploadConflictControl
             | Fill::UploadHover
             | Fill::UploadClipboardControl => self.row_hover,
             Fill::Filled => self.ink(if self.light { 0.09 } else { 0.11 }),
@@ -432,6 +449,7 @@ impl Theme {
             | Fill::DropBadge
             | Fill::UploadPicked => self.row_active,
             Fill::Card => self.ink(0.045),
+            Fill::ControlOnActive => self.ink(0.16),
             Fill::Control => self.ink(0.11),
             Fill::CardControl => self.ink(0.10),
             Fill::Button => self.ink(0.06),
@@ -441,7 +459,7 @@ impl Theme {
             Fill::Upload => self.accent.opacity(0.08),
             Fill::SyncHover => self.ink(0.09),
             Fill::SettingsNav => self.ink(if self.light { 0.06 } else { 0.11 }),
-            Fill::TransferConflict => self.warning.opacity(0.08),
+            Fill::TransferConflict | Fill::UploadConflict => self.warning.opacity(0.08),
             Fill::ClipboardRow | Fill::UploadClipboard => self.accent.opacity(0.08),
             Fill::SettingsSearchHit | Fill::CardFieldSearchHit => self.accent.opacity(0.22),
         }

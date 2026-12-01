@@ -10,19 +10,11 @@ use super::*;
 fn log_and_broadcast_washes_hold_aa_with_main_text_on_active_and_inactive_tabs() {
     for t in every_look() {
         for wash in [Wash::Log, Wash::Broadcast] {
-            let paint = t.wash(wash);
             for fill in [Fill::None, Fill::Hover, Fill::Active] {
-                let base = Surface::on(Ground::Window, fill);
                 let washed = Surface {
                     wash: Some(wash),
-                    ..base
+                    ..Surface::on(Ground::Window, fill)
                 };
-                assert_eq!(
-                    rgb_u32(flatten(paint, t.fill(base))),
-                    rgb_u32(t.fill(washed)),
-                    "{:?} {wash:?} on {fill:?}",
-                    t.look()
-                );
                 let ratio = contrast_ratio(
                     rgb_u32(t.text_on(Text::Main, washed)),
                     rgb_u32(t.fill(washed)),

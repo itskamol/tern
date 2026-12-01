@@ -329,7 +329,7 @@ pub fn render(
     t: &Theme,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
-    let popup = Surface::on(Ground::Popup, Fill::None);
+    let popup = Surface::POPUP;
     let active_row = Surface::on(Ground::Popup, Fill::Active);
     let active = picker.active.min(matches.len().saturating_sub(1));
     let rows = matches.iter().enumerate().map(|(row, &ix)| {
@@ -508,7 +508,7 @@ pub(crate) fn hint(keys: &'static str, label: &'static str, t: &Theme) -> impl I
         .child(
             div()
                 .text_size(px(10.))
-                .text_color(t.text_on(Text::Muted, Surface::on(Ground::Popup, Fill::None)))
+                .text_color(t.text_on(Text::Muted, Surface::POPUP))
                 .child(label),
         )
 }

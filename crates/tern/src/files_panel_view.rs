@@ -82,7 +82,7 @@ impl FilesPanel {
                         )
                         .h(px(22.))
                         .text_size(px(11.))
-                        .text_color(t.text_on(Text::Plain(Status::Accent), Surface::TERMINAL))
+                        .text_color(colors::accent_action(&t))
                         .on_click(cx.listener(|this, _, _, cx| this.back_to_shell(cx))),
                     )
                 })
@@ -122,7 +122,7 @@ impl FilesPanel {
                     action("files-panel-copy-snippet", "Copy line", false, &t, Surface::TERMINAL)
                         .h(px(22.))
                         .text_size(px(11.))
-                        .text_color(t.text_on(Text::Plain(Status::Accent), Surface::TERMINAL))
+                        .text_color(colors::accent_action(&t))
                         .on_click(cx.listener(|this, _, _, cx| this.copy_snippet(cx))),
                 ),
             )

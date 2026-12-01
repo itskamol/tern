@@ -174,7 +174,10 @@ pub(super) fn listed(surface: Surface) -> Listed {
             | Fill::HoverOnActive,
         ) => texts(&[Main]),
         // The Send to… button on a Files row: its icon.
-        (Ground::Terminal, Fill::Badge | Fill::HoverBadge | Fill::DoubleHover) => marks(&[Icon]),
+        (
+            Ground::Terminal,
+            Fill::Badge | Fill::HoverBadge | Fill::DoubleHover | Fill::ControlOnActive,
+        ) => marks(&[Icon]),
         // A menu row's key chip under the pointer: the chip's hover fill on the row's.
         (Ground::Popup, Fill::HoverOnActive) => texts(&[Muted]),
         (Ground::Window, Fill::Control) => marks(&[Faint, Icon]),
@@ -199,6 +202,10 @@ pub(super) fn listed(surface: Surface) -> Listed {
         // A name conflict: its words, and "for the rest"'s picked box.
         (Ground::Terminal | Ground::Popup, Fill::TransferConflict) => both(&[Main], &[ACCENT_MARK]),
         (Ground::Terminal | Ground::Popup, Fill::ConflictControl) => texts(&[Main]),
+        // A name conflict in the Files panel under the upload tint, and a button on it under the
+        // pointer.
+        (Ground::Terminal, Fill::UploadConflict) => both(&[Main], &[ACCENT_MARK]),
+        (Ground::Terminal, Fill::UploadConflictControl) => texts(&[Main]),
         (Ground::Terminal, Fill::ClipboardRow) => both(&[Main, Secondary], &[Faint, Icon]),
         // The shell-folder line's box under an upload.
         (Ground::Terminal, Fill::UploadHover) => texts(&[Main]),
@@ -222,6 +229,7 @@ pub(super) fn listed(surface: Surface) -> Listed {
         | (Ground::Popup, Fill::Badge | Fill::HoverBadge | Fill::DoubleHover)
         | (Ground::Popup | Ground::Terminal, Fill::DropBadge)
         | (Ground::Terminal, Fill::HoverOnActive)
+        | (Ground::Window | Ground::Popup, Fill::ControlOnActive)
         | (Ground::Popup | Ground::Terminal, Fill::CardControl)
         | (
             Ground::Popup | Ground::Terminal,
@@ -233,6 +241,7 @@ pub(super) fn listed(surface: Surface) -> Listed {
             Fill::Upload | Fill::UploadHover | Fill::UploadClipboard | Fill::UploadClipboardControl,
         )
         | (Ground::Window | Ground::Popup, Fill::UploadPicked)
+        | (Ground::Window | Ground::Popup, Fill::UploadConflict | Fill::UploadConflictControl)
         | (Ground::Popup, Fill::ClipboardRow)
         | (Ground::Window | Ground::Popup, Fill::ClipboardControl) => NOTHING,
     }

@@ -1,6 +1,8 @@
-//! The colours of a Files panel row, each asked of the theme on every surface the row is drawn
-//! on: the terminal background at rest, the hover fill under the pointer, the active fill when
-//! picked, and the upload tint while files from Finder are dragged over the panel.
+//! The colours of the Files panel, each asked of the theme on every surface it is drawn on: a
+//! row's (the terminal background at rest, the hover fill under the pointer, the active fill
+//! when picked, and the upload tint while files from Finder are dragged over the panel), and the
+//! surfaces of a breadcrumb, an accent action, the shell-folder line, the clipboard row and a
+//! control on it, and a name being typed.
 
 use gpui::Hsla;
 
@@ -22,6 +24,16 @@ pub(super) const CRUMB: [Surface; 2] = [Surface::TERMINAL, on(Fill::Hover)];
 /// A breadcrumb's name: main for the folder shown, muted for the ones above it.
 pub(super) fn crumb(t: &Theme, last: bool) -> Hsla {
     t.text_on_each(if last { Text::Main } else { Text::Muted }, &CRUMB)
+}
+
+/// A text button in the accent's text shade ("Back to shell folder", "Copy line"): on the
+/// terminal background, on the hover fill under the pointer, and under the upload tint.
+pub(super) const ACCENT_ACTION: [Surface; 3] =
+    [Surface::TERMINAL, on(Fill::Hover), on(Fill::Upload)];
+
+/// The accent action's word, on each surface it lies on.
+pub(super) fn accent_action(t: &Theme) -> Hsla {
+    t.text_on_each(Text::Plain(Status::Accent), &ACCENT_ACTION)
 }
 
 /// The shell-folder line's box: the hover fill, and the hover fill over the upload tint.
@@ -114,6 +126,16 @@ mod tests {
                     let r = ratio(&t, crumb(&t, last), under);
                     assert!(r >= 4.5, "{:?} last {last} {under:?}: {r:.2}", t.look());
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn an_accent_action_holds_at_rest_under_the_pointer_and_under_an_upload() {
+        for t in every_look() {
+            for under in ACCENT_ACTION {
+                let r = ratio(&t, accent_action(&t), under);
+                assert!(r >= 4.5, "{:?} {under:?}: {r:.2}", t.look());
             }
         }
     }

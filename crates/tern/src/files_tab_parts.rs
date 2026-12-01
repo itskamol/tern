@@ -36,8 +36,8 @@ pub(crate) fn drag_ghost(text: String) -> gpui::Div {
         .child(SharedString::from(text))
 }
 
-/// A small text button on `on`, the surface it sits on; unavailable ones are dimmed and ignore
-/// clicks. A plain one lays the hover fill over `on` under the pointer, a stack the list names.
+/// A small text button on `on`, the surface it sits on: a primary one on the solid accent, a
+/// plain one laying the hover fill over `on` under the pointer, a stack the list names.
 pub(crate) fn action(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
@@ -70,25 +70,37 @@ pub(crate) fn action(
         .child(label.into())
 }
 
-/// A tick box `size` square on `surface`, filled with the accent when `on`: a mark, its edge
-/// the accent mark there when picked, a hairline when not.
-pub(crate) fn tick_box(on: bool, size: f32, t: &Theme, surface: Surface) -> gpui::Div {
+/// A tick box `size` square on each of `surfaces` in turn, filled with the accent when `on`: a
+/// mark, its edge the accent mark there when picked, a hairline when not.
+pub(crate) fn tick_box(on: bool, size: f32, t: &Theme, surfaces: &[Surface]) -> gpui::Div {
     div()
         .size(px(size))
         .flex_none()
         .rounded(px(if size > 12.0 { 4. } else { 3. }))
         .border_1()
-        .border_color(tick_edge(on, t, surface))
+        .border_color(tick_edge(on, t, surfaces))
         .when(on, |el| el.bg(t.layer(Fill::Accent)))
 }
 
-/// A tick box's edge on `surface`: the accent mark when picked, the hairline border when not.
-fn tick_edge(on: bool, t: &Theme, surface: Surface) -> gpui::Hsla {
+/// A tick box's edge on `surfaces`: the accent mark when picked, the hairline border when not.
+fn tick_edge(on: bool, t: &Theme, surfaces: &[Surface]) -> gpui::Hsla {
     if on {
-        t.mark_on(Mark::Status(Status::Accent), surface)
+        t.mark_on_each(Mark::Status(Status::Accent), surfaces)
     } else {
         t.border
     }
+}
+
+/// What an icon button is drawn on: the terminal background, and the active fill under the
+/// pointer.
+const ICON_BUTTON: [Surface; 2] = [
+    Surface::TERMINAL,
+    Surface::on(Ground::Terminal, Fill::Active),
+];
+
+/// An icon button's glyph: the icon colour, at rest and under the pointer.
+fn icon_button_glyph(t: &Theme) -> gpui::Hsla {
+    t.mark_on_each(Mark::Icon, &ICON_BUTTON)
 }
 
 pub(crate) fn icon_button(id: String, glyph: &'static str, t: &Theme) -> gpui::Stateful<gpui::Div> {
@@ -101,12 +113,8 @@ pub(crate) fn icon_button(id: String, glyph: &'static str, t: &Theme) -> gpui::S
         .justify_center()
         .rounded(px(7.))
         .cursor_pointer()
-        .hover(|s| s.bg(t.layer(Fill::Active)))
-        .child(
-            icon(glyph)
-                .size(px(15.))
-                .text_color(t.mark_on(Mark::Icon, Surface::on(Ground::Terminal, Fill::Active))),
-        )
+        .hover(|s| s.bg(t.layer(ICON_BUTTON[1].fill)))
+        .child(icon(glyph).size(px(15.)).text_color(icon_button_glyph(t)))
 }
 
 /// What the Dotfiles toggle is drawn on: shown, the active fill, which the hover fill takes the
@@ -264,17 +272,28 @@ mod tests {
     }
 
     #[test]
+    fn an_icon_buttons_glyph_holds_at_rest_and_under_the_pointer() {
+        for t in every_look() {
+            for on in ICON_BUTTON {
+                let r = ratio_on(&t, icon_button_glyph(&t), on);
+                assert!(r >= 3.0, "{:?} {on:?}: {r:.2}", t.look());
+            }
+        }
+    }
+
+    #[test]
     fn a_picked_tick_boxs_edge_is_the_accent_mark_on_each_surface_it_is_drawn_on() {
         // The Send to… menu's Move row, and "for the rest" on a name conflict in the Files
-        // panel and in the Files tab.
+        // panel (under the upload tint too) and in the Files tab.
         let surfaces = [
             Surface::POPUP,
             Surface::on(Ground::Terminal, Fill::TransferConflict),
+            Surface::on(Ground::Terminal, Fill::UploadConflict),
             Surface::on(Ground::Popup, Fill::TransferConflict),
         ];
         for t in every_look() {
             for on in surfaces {
-                let edge = tick_edge(true, &t, on);
+                let edge = tick_edge(true, &t, &[on]);
                 assert_eq!(
                     edge,
                     t.mark_on(Mark::Status(Status::Accent), Surface::POPUP)
