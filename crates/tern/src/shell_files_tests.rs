@@ -8,10 +8,12 @@ use tern_ssh::ConnectSpec;
 
 use super::super::testing::TestShell;
 use super::super::{Content, Launch};
+use super::live_session_for;
 use crate::connections::{self, Connection};
 use crate::files_tab::Target;
-use crate::split::Direction;
-use crate::tab_set::Paned as _;
+use crate::indicator::Dot;
+use crate::split::{Direction, Floor, PaneId};
+use crate::tab_set::{Paned, TabSet, TabStore};
 use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
 
 const FIRST: &str = "web-01";
@@ -91,4 +93,162 @@ fn opened_from_a_split_tab_the_files_tab_opens_beside_the_focused_panes_host() {
     shell.update(|s, window, cx| s.open_files_tab(None, window, cx));
 
     assert_eq!(right_target(&shell), Target::Host(SECOND.into()));
+}
+
+struct Nowhere;
+
+impl TabStore for Nowhere {
+    fn save(&self, _: &SavedTabs) {}
+}
+
+/// Stand-in Pane with a Host name, a Session state, a handle id, and whether it is a Session.
+#[derive(Debug)]
+struct StandIn {
+    id: PaneId,
+    host: &'static str,
+    state: Dot,
+    session: bool,
+    handle: Option<u32>,
+}
+
+impl StandIn {
+    fn session(id: PaneId, host: &'static str, state: Dot, handle: Option<u32>) -> Self {
+        Self {
+            id,
+            host,
+            state,
+            session: true,
+            handle,
+        }
+    }
+
+    fn files(id: PaneId, handle: Option<u32>) -> Self {
+        Self {
+            id,
+            host: "Files",
+            state: Dot::Connected,
+            session: false,
+            handle,
+        }
+    }
+}
+
+impl Paned for StandIn {
+    fn pane_id(&self) -> PaneId {
+        self.id
+    }
+
+    fn is_session(&self) -> bool {
+        self.session
+    }
+
+    fn host(&self) -> &str {
+        self.host
+    }
+}
+
+fn tab_set() -> TabSet<StandIn> {
+    TabSet::new(Box::new(Nowhere), false)
+}
+
+fn find_live(tabs: &TabSet<StandIn>, host: &str) -> Option<u32> {
+    live_session_for(tabs, host, |p| Some(p.state), |p| p.handle)
+}
+
+#[test]
+fn a_host_whose_live_session_is_in_an_unfocused_pane_is_found() {
+    let mut tabs = tab_set();
+    tabs.open(
+        FIRST.into(),
+        StandIn::session(1, FIRST, Dot::Connected, Some(1)),
+    );
+    tabs.split(
+        1,
+        Direction::Right,
+        StandIn::session(2, SECOND, Dot::Connected, Some(2)),
+        Floor::cells(100.0, 20.0),
+    )
+    .unwrap();
+    // Focus stays on the first Pane so the second Pane is not focused.
+    tabs.focus_pane(1);
+    assert_eq!(tabs.active_tab().unwrap().front().host(), FIRST);
+
+    assert_eq!(find_live(&tabs, SECOND), Some(2));
+}
+
+#[test]
+fn two_saved_connections_on_one_address_never_share_a_session() {
+    let mut tabs = tab_set();
+    // Both "prod-a" and "prod-b" point to the same address; only "prod-a" has a live Session.
+    tabs.open(
+        "prod-a".into(),
+        StandIn::session(1, "prod-a", Dot::Connected, Some(1)),
+    );
+    tabs.open(
+        "prod-b".into(),
+        StandIn::session(2, "prod-b", Dot::Idle, None),
+    );
+
+    assert_eq!(find_live(&tabs, "prod-a"), Some(1));
+    assert_eq!(find_live(&tabs, "prod-b"), None);
+}
+
+#[test]
+fn the_files_tabs_own_pane_is_never_taken_for_a_session() {
+    let mut tabs = tab_set();
+    tabs.open("Files".into(), StandIn::files(1000, Some(99)));
+    assert_eq!(find_live(&tabs, "Files"), None);
+
+    // Even alongside a real Session on a Saved connection named "Files", only the Session counts.
+    tabs.open(
+        "Files".into(),
+        StandIn::session(1, "Files", Dot::Connected, Some(2)),
+    );
+    assert_eq!(find_live(&tabs, "Files"), Some(2));
+}
+
+#[test]
+fn a_closed_session_in_an_earlier_tab_does_not_hide_a_live_session_in_a_later_tab() {
+    let mut tabs = tab_set();
+    tabs.open(FIRST.into(), StandIn::session(1, FIRST, Dot::Closed, None));
+    tabs.open(
+        SECOND.into(),
+        StandIn::session(2, SECOND, Dot::Connected, Some(1)),
+    );
+    tabs.open(
+        FIRST.into(),
+        StandIn::session(3, FIRST, Dot::Connected, Some(2)),
+    );
+
+    assert_eq!(find_live(&tabs, FIRST), Some(2));
+    assert_eq!(find_live(&tabs, "cache-01"), None);
+}
+
+#[test]
+fn opened_from_a_pane_with_no_saved_connection_the_files_tab_reads_its_name_as_an_address() {
+    let dir = tempfile::tempdir().unwrap();
+    seed(dir.path(), &[FIRST]);
+    let mut shell = TestShell::open(dir.path());
+    let address = "deploy@127.0.0.1:2222";
+    let spec = spec_of(&shell, FIRST);
+    shell.update(|s, window, cx| {
+        let pane = s.focused_pane().unwrap();
+        s.split_with(
+            pane,
+            Direction::Right,
+            Launch::SshIdle(spec),
+            address,
+            window,
+            cx,
+        );
+    });
+
+    shell.update(|s, window, cx| s.open_files_tab(None, window, cx));
+
+    assert_eq!(right_target(&shell), Target::Host(address.into()));
+    let access = shell.read(|s, cx| s.host_access(address, cx)).unwrap();
+    assert_eq!(
+        (access.spec.user, access.spec.host, access.spec.port),
+        ("deploy".into(), "127.0.0.1".into(), 2222)
+    );
 }
