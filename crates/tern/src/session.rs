@@ -246,7 +246,19 @@ impl Session {
     pub fn start_logging(&mut self) -> std::io::Result<std::path::PathBuf> {
         let dir = session_log::directory()
             .ok_or_else(|| std::io::Error::other("no home directory for the log"))?;
-        let log = SessionLog::create(&dir, &self.name, std::time::SystemTime::now())?;
+        self.start_logging_in(&dir)
+    }
+
+    /// Starts writing this session's output to a new file in `dir`.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be created.
+    pub fn start_logging_in(
+        &mut self,
+        dir: &std::path::Path,
+    ) -> std::io::Result<std::path::PathBuf> {
+        let log = SessionLog::create(dir, &self.name, std::time::SystemTime::now())?;
         let path = log.path().to_owned();
         tracing::info!(path = %path.display(), "session_log_started");
         self.log = Some(log);

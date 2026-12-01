@@ -53,7 +53,12 @@ actions!(
         FocusPaneDown,
         OpenSettings,
         ShowAbout,
-        CheckForUpdates
+        CheckForUpdates,
+        OpenPortForwards,
+        ToggleBroadcast,
+        ToggleSessionLogging,
+        RenameTab,
+        OpenThemePicker
     ]
 );
 
@@ -113,6 +118,9 @@ mod themes_ui;
 
 pub(crate) use crate::theme_picker::ThemeTarget;
 
+#[cfg(test)]
+#[path = "shell_command_tests.rs"]
+mod command_tests;
 #[path = "shell_connections.rs"]
 pub(crate) mod connections_ui;
 #[path = "shell_hostlist.rs"]

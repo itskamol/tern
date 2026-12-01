@@ -1,6 +1,6 @@
 //! Tab editing on the strip: renaming a title in place and dragging a tab to a new slot.
 
-use gpui::{AppContext, Context, Entity, KeyDownEvent, Window};
+use gpui::{AppContext, Context, Entity, KeyDownEvent, Pixels, Point, Window, point, px};
 use tern_ssh::ConnectSpec;
 
 use super::Shell;
@@ -105,14 +105,70 @@ impl Shell {
 }
 
 impl Shell {
+    /// Active tab's index when a session tab is in front in the Main area: none with no tab,
+    /// a Files tab in front, or Settings open.
+    pub(super) fn active_session_tab(&self) -> Option<usize> {
+        if self.in_settings() {
+            return None;
+        }
+        self.tabs
+            .active_tab()
+            .is_some_and(|tab| tab.session().is_some())
+            .then(|| self.tabs.active())
+    }
+
+    /// Anchor for a popover opened from the menu bar or a chord: top-left of the Main area.
+    pub(super) fn main_area_popover_origin(&self) -> Point<Pixels> {
+        let x = if self.settings.sidebar_collapsed {
+            12.0
+        } else {
+            self.settings.sidebar_width + 12.0
+        };
+        point(px(x), px(crate::theme::TITLEBAR_HEIGHT + 8.0))
+    }
+
+    pub(super) fn rename_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        self.start_rename(self.tabs.active(), window, cx);
+    }
+
+    pub(super) fn toggle_active_logging(&mut self, cx: &mut Context<Self>) {
+        let Some(ix) = self.active_session_tab() else {
+            return;
+        };
+        let logging = self.tabs[ix]
+            .session()
+            .is_some_and(|session| session.read(cx).is_logging());
+        if logging {
+            self.stop_logging(ix, cx);
+        } else {
+            self.start_logging(ix, cx);
+        }
+    }
+
     pub(crate) fn start_logging(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(session) = self.tabs.get(ix).and_then(|t| t.session().cloned()) else {
             return;
         };
-        match session.update(cx, |s, cx| {
+        #[cfg(test)]
+        let result = {
+            let dir = self.config_dir.as_deref().map(|d| d.join("sessions"));
+            session.update(cx, |s, cx| {
+                cx.notify();
+                match dir {
+                    Some(dir) => s.start_logging_in(&dir),
+                    None => s.start_logging(),
+                }
+            })
+        };
+        #[cfg(not(test))]
+        let result = session.update(cx, |s, cx| {
             cx.notify();
             s.start_logging()
-        }) {
+        });
+        match result {
             // The file name, not the full path (it ran past the Alert), and a way to find it.
             Ok(path) => {
                 let name = path
