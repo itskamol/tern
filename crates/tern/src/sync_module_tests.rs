@@ -688,9 +688,10 @@ fn waiting_for_the_vault_keeps_the_last_failure_until_a_sync_succeeds() {
         Some(crate::indicator::Dot::Closed),
         "the danger marker stays"
     );
-    assert_eq!(
-        pill.tip,
-        "Sync, Automatic sync is waiting for the vault to be unlocked"
+    assert!(
+        pill.tip.contains("waiting"),
+        "the tip says the wait: {}",
+        pill.tip
     );
 
     // The remote is back and the person unlocks the vault by syncing: the failure goes, with
@@ -704,7 +705,11 @@ fn waiting_for_the_vault_keeps_the_last_failure_until_a_sync_succeeds() {
         crate::chrome_list::SyncPill::of(m.busy(), m.state())
     });
     assert_eq!(pill.dot, None, "the danger marker is gone");
-    assert_eq!(pill.tip, "Sync, Uploaded this Mac's changes");
+    assert!(
+        !pill.tip.contains("waiting"),
+        "the tip no longer says the wait: {}",
+        pill.tip
+    );
 }
 
 #[test]

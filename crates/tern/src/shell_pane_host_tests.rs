@@ -288,3 +288,48 @@ fn a_files_tabs_menu_renames_it_or_closes_it() {
         Some(files_tab)
     );
 }
+
+#[test]
+fn a_chord_is_named_in_the_active_tabs_menu_only() {
+    let dir = tempfile::tempdir().unwrap();
+    seed(dir.path(), &[FIRST]);
+    let mut shell = TestShell::open(dir.path());
+    shell.update(|s, window, cx| s.open_files_tab(None, window, cx));
+    let chipped = |shell: &mut TestShell, ix: usize| {
+        shell.update(|s, w, cx| {
+            s.close_menu(cx);
+            s.show_tab(1 - ix, w, cx);
+            s.show_tab(ix, w, cx);
+            s.open_tab_menu(ix, point(px(10.), px(10.)), cx)
+        });
+        shell.read(|s, _| s.menu_chipped_labels())
+    };
+    let other = |shell: &mut TestShell, ix: usize| {
+        shell.update(|s, w, cx| {
+            s.close_menu(cx);
+            s.show_tab(ix, w, cx);
+            s.open_tab_menu(1 - ix, point(px(10.), px(10.)), cx)
+        });
+        shell.read(|s, _| s.menu_chipped_labels())
+    };
+
+    assert_eq!(
+        chipped(&mut shell, 1),
+        ["Rename…"],
+        "the Files tab in front"
+    );
+    assert!(other(&mut shell, 1).is_empty(), "the session Tab behind it");
+    assert_eq!(
+        chipped(&mut shell, 0),
+        [
+            "Rename…",
+            "Broadcast input to…",
+            "Start logging…",
+            "Open Files tab",
+            "Port forwards…",
+            "Theme…"
+        ],
+        "the session Tab in front"
+    );
+    assert!(other(&mut shell, 0).is_empty(), "the Files tab behind it");
+}
