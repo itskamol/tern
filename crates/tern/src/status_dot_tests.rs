@@ -8,6 +8,7 @@ use crate::settings::Settings;
 use crate::shell::testing::TestShell;
 use crate::status_dot::Look;
 use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
+use crate::theme::surface::{Fill, Ground, Surface};
 use crate::theme::{Theme, contrast_ratio, flatten};
 
 /// A window with one Saved connection, `web`, open in a Tab, its Session not yet dialled.
@@ -119,7 +120,10 @@ fn an_idle_dot_holds_three_to_one_on_the_sidebar_and_on_a_filled_row() {
         // A row is drawn on the shell, or on the fill of the Host with the keyboard.
         for (what, surface) in [
             ("the shell", t.shell),
-            ("a filled row", flatten(t.ink(0.11), t.shell)),
+            (
+                "a filled row",
+                t.fill(Surface::on(Ground::Window, Fill::Filled)),
+            ),
         ] {
             let ratio = contrast_ratio(rgb_of(flatten(dot, surface)), rgb_of(surface));
             assert!(ratio >= 3.0, "light {} on {what}: {ratio}", t.light);

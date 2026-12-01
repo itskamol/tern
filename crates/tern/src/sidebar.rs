@@ -114,7 +114,7 @@ pub fn render(
                     .px(px(8.))
                     .pt(px(12.))
                     .text_size(px(12.))
-                    .text_color(t.muted)
+                    .text_color(colors::no_match(t))
                     .child("No hosts match"),
             );
         }
@@ -264,7 +264,7 @@ fn header(t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
             div()
                 .text_size(px(13.))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(t.text.opacity(crate::theme::by_dpi(0.8, 0.9)))
+                .text_color(colors::title(t))
                 .child("Hosts"),
         )
         .child(
@@ -285,7 +285,7 @@ fn section_header(
     cx: &mut Context<Shell>,
     on_toggle: impl Fn(&mut Shell, &mut Context<Shell>) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
-    let faint = t.secondary();
+    let label_color = colors::section_label(t);
     let id = id.into();
     div()
         .id(id)
@@ -301,14 +301,19 @@ fn section_header(
         .child(
             icon(icons::CHEVRON_RIGHT)
                 .size(px(12.))
-                .text_color(faint)
+                .text_color(label_color)
                 .with_transformation(Transformation::rotate(percentage(if collapsed {
                     0.0
                 } else {
                     0.25
                 }))),
         )
-        .child(div().text_size(px(12.)).text_color(faint).child(label))
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(label_color)
+                .child(label),
+        )
 }
 
 /// The leading 13 pt slot: a 6 pt dot for the Host's state, none when it has no Session.
@@ -329,7 +334,7 @@ fn status_slot(ix: usize, status: Option<Dot>, t: &Theme) -> impl IntoElement + 
         })
 }
 
-/// One host on one line: dot, name, the address faint at the end. As in Finder's and Mail's
+/// One host on one line: dot, name, the address at the end. As in Finder's and Mail's
 /// sidebars (HIG: Sidebars) pointing at a row changes nothing; only the active or keyboard-
 /// selected host is filled, and its actions are in the menu a secondary click opens.
 fn row(
@@ -344,6 +349,7 @@ fn row(
     let status = host.state;
     let active = lit.fill == Fill::Keyboard;
     let top = lit.fill == Fill::Selected;
+    let filled = active || top;
     let name = SharedString::from(lit.name.clone());
     let dragged = DraggedHost {
         ix,
@@ -363,7 +369,7 @@ fn row(
         .flex()
         .items_center()
         .gap(px(ROW_GAP))
-        .when(active || top, |el| el.bg(t.ink(0.11)))
+        .when(filled, |el| el.bg(colors::row_fill(t)))
         // Control-click is the secondary click on a Mac with one button.
         .on_click(cx.listener(move |shell, e: &gpui::ClickEvent, window, cx| {
             let Some(host) = shell.hosts(cx).get(ix).cloned() else {
@@ -408,11 +414,7 @@ fn row(
                         .whitespace_nowrap()
                         .text_size(px(NAME_SIZE))
                         .line_height(px(17.))
-                        .text_color(if active {
-                            t.text
-                        } else {
-                            t.text.opacity(crate::theme::by_dpi(0.8, 0.9))
-                        })
+                        .text_color(colors::row_name(t, active, filled))
                         .child(name),
                 )
                 .when(host.prod, |el| el.child(prod_mark::mark(t))),
@@ -424,7 +426,7 @@ fn row(
                 div()
                     .flex_none()
                     .text_size(px(meta_size))
-                    .text_color(t.secondary())
+                    .text_color(colors::row_address(t, filled))
                     .child(SharedString::from(text)),
             )
         })
@@ -561,6 +563,8 @@ pub fn tip<'a>(host: &'a HostDescription, meta: Option<&str>) -> Option<&'a str>
 
 #[path = "sidebar_a11y.rs"]
 mod a11y;
+#[path = "sidebar_colors.rs"]
+mod colors;
 #[path = "sidebar_drag.rs"]
 mod drag;
 
