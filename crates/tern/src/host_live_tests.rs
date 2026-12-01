@@ -118,17 +118,6 @@ fn a_question_is_shown_before_a_live_session_and_a_live_one_before_a_closed_one(
 }
 
 #[test]
-fn of_several_sessions_in_one_state_the_first_in_the_strip_is_the_source() {
-    let mut tabs = tabs();
-    tabs.open("web".into(), P(1, "web").at(Dot::Connected));
-    tabs.open("web".into(), P(2, "web").at(Dot::Connected));
-    assert_eq!(
-        live(&tabs).host("web").source(),
-        Some(((1, 1), Dot::Connected))
-    );
-}
-
-#[test]
 fn the_keyboard_is_on_the_host_of_the_active_tab_s_focused_pane() {
     let mut tabs = tabs();
     tabs.open("web".into(), P(1, "web").at(Dot::Connected));
@@ -141,5 +130,118 @@ fn the_keyboard_is_on_the_host_of_the_active_tab_s_focused_pane() {
             front.host("db").has_keyboard()
         ],
         [true, false]
+    );
+}
+
+/// A Tab with a Pane for each of `hosts` in a row, ids from `first_id` up.
+fn open_split(tabs: &mut TabSet<P>, first_id: PaneId, hosts: &[(&'static str, Dot)]) {
+    let (name, dot) = hosts[0];
+    tabs.open(name.into(), P(first_id, name).at(dot));
+    for (n, (name, dot)) in hosts.iter().enumerate().skip(1) {
+        tabs.split(
+            first_id + n as PaneId - 1,
+            Direction::Right,
+            P(first_id + n as PaneId, name).at(*dot),
+            Floor::cells(100.0, 20.0),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn connecting_to_a_host_goes_to_the_pane_its_state_comes_from() {
+    let mut tabs = tabs();
+    tabs.open("web".into(), P(1, "web").at(Dot::Closed));
+    tabs.open("db".into(), P(2, "db").at(Dot::Connected));
+    tabs.open("web".into(), P(3, "web").at(Dot::Connected));
+    tabs.activate(1);
+    let web = live(&tabs);
+    assert_eq!(
+        web.host("web").source(),
+        Some(((3, 3), Dot::Connected)),
+        "a live Pane before a closed one, in another Tab"
+    );
+}
+
+#[test]
+fn connecting_to_a_host_with_no_pane_finds_none() {
+    let mut tabs = tabs();
+    tabs.open("web".into(), P(1, "web").at(Dot::Connected));
+    assert_eq!(live(&tabs).host("db").source(), None);
+}
+
+#[test]
+fn of_several_panes_in_the_top_state_the_focused_pane_of_the_active_tab_is_picked() {
+    let mut tabs = tabs();
+    tabs.open("web".into(), P(1, "web").at(Dot::Connected));
+    open_split(
+        &mut tabs,
+        2,
+        &[("web", Dot::Connected), ("web", Dot::Connected)],
+    );
+    // Tab 2 holds panes 2 and 3; the keyboard is in pane 3, tab 1 comes first in the strip.
+    let web = live(&tabs);
+    assert_eq!(web.host("web").source(), Some(((2, 3), Dot::Connected)));
+}
+
+#[test]
+fn the_focused_pane_is_picked_only_when_it_is_in_the_top_state() {
+    let mut tabs = tabs();
+    open_split(
+        &mut tabs,
+        1,
+        &[
+            ("web", Dot::Connected),
+            ("web", Dot::Connected),
+            ("web", Dot::Closed),
+        ],
+    );
+    tabs.focus_pane(3);
+    assert_eq!(
+        live(&tabs).host("web").source(),
+        Some(((1, 1), Dot::Connected)),
+        "the focused pane is closed: the first in reading order in the Active tab"
+    );
+}
+
+#[test]
+fn when_the_focused_pane_is_not_in_the_top_state_the_first_in_the_active_tab_is_picked() {
+    let mut tabs = tabs();
+    tabs.open("web".into(), P(1, "web").at(Dot::Connected));
+    open_split(
+        &mut tabs,
+        2,
+        &[
+            ("db", Dot::Connected),
+            ("web", Dot::Connected),
+            ("web", Dot::Connected),
+        ],
+    );
+    tabs.focus_pane(2);
+    assert_eq!(
+        live(&tabs).host("web").source(),
+        Some(((2, 3), Dot::Connected)),
+        "the Active tab's first web Pane, not tab 1's"
+    );
+}
+
+#[test]
+fn when_the_active_tab_has_none_the_first_in_the_last_tab_that_has_one_is_picked() {
+    let mut tabs = tabs();
+    tabs.open("web".into(), P(1, "web").at(Dot::Connected));
+    open_split(
+        &mut tabs,
+        2,
+        &[
+            ("db", Dot::Connected),
+            ("web", Dot::Connected),
+            ("web", Dot::Connected),
+        ],
+    );
+    tabs.open("api".into(), P(5, "api").at(Dot::Connected));
+    assert_eq!(
+        live(&tabs).host("web").source(),
+        Some(((2, 3), Dot::Connected)),
+        "the last Tab with a web Pane, its first in reading order"
     );
 }

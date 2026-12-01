@@ -3,6 +3,8 @@
 //! and the footer. What is shown and what the buttons do live in `files_panel.rs` and
 //! `files_panel_model.rs`.
 
+use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
+
 use std::time::SystemTime;
 
 use gpui::AppContext as _;
@@ -59,7 +61,7 @@ impl FilesPanel {
             .items_center()
             .gap(px(8.))
             .text_size(px(11.))
-            .text_color(t.faint);
+            .text_color(t.text_on(Text::Secondary, Surface::TERMINAL));
         Some(match mode {
             Mode::Following => line
                 .child("Following the shell's folder")
@@ -71,7 +73,7 @@ impl FilesPanel {
                         action("files-panel-back", "Back to shell folder", false, &t)
                             .h(px(22.))
                             .text_size(px(11.))
-                            .text_color(t.accent)
+                            .text_color(t.text_on(Text::Plain(Status::Accent), Surface::TERMINAL))
                             .on_click(cx.listener(|this, _, _, cx| this.back_to_shell(cx))),
                     )
                 })
@@ -207,7 +209,7 @@ impl FilesPanel {
             .border_b_1()
             .border_color(t.hairline)
             .text_size(px(11.))
-            .text_color(t.faint)
+            .text_color(t.text_on(Text::Secondary, Surface::TERMINAL))
             .child(div().w(px(ICON_WIDTH)).flex_none())
             .child(
                 div()
@@ -279,6 +281,8 @@ impl FilesPanel {
             .into_any_element()
     }
 
+    /// A name being typed. It is always on a picked row, so it takes no fill of its own: a
+    /// field fill over the active fill is a surface where muted placeholder text falls short.
     fn edit_field(&self, input: Entity<TextInput>) -> AnyElement {
         let t = self.theme;
         div()
@@ -291,7 +295,6 @@ impl FilesPanel {
             .rounded(px(5.))
             .border_1()
             .border_color(t.accent)
-            .bg(t.row_hover)
             .overflow_hidden()
             .child(input)
             .into_any_element()
@@ -342,7 +345,7 @@ impl FilesPanel {
                 .child(
                     div()
                         .text_size(px(12.))
-                        .text_color(t.danger)
+                        .text_color(t.text_on(Text::Plain(Status::Danger), Surface::TERMINAL))
                         .child(SharedString::from(why)),
                 )
                 .child(
@@ -414,6 +417,13 @@ impl FilesPanel {
                     .map(|m| files_text::modified(m, now))
                     .unwrap_or_default();
                 let group: SharedString = format!("files-panel-row-{ix}").into();
+                let surface = if selected {
+                    Surface::on(Ground::Terminal, Fill::Active)
+                } else {
+                    Surface::TERMINAL
+                };
+                let secondary = t.text_on(Text::Secondary, surface);
+
                 div()
                     .id(("files-panel-row", ix))
                     .group(group.clone())
@@ -478,7 +488,9 @@ impl FilesPanel {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .when(doomed, |el| el.text_color(t.danger))
+                            .when(doomed, |el| {
+                                el.text_color(t.text_on(Text::Plain(Status::Danger), surface))
+                            })
                             .child(SharedString::from(e.name.clone()))
                             .into_any_element(),
                     })
@@ -497,7 +509,7 @@ impl FilesPanel {
                                 .flex()
                                 .justify_end()
                                 .text_size(px(11.))
-                                .text_color(t.muted)
+                                .text_color(secondary)
                                 .child(SharedString::from(if e.is_dir {
                                     String::new()
                                 } else {
@@ -511,7 +523,7 @@ impl FilesPanel {
                                     .flex_none()
                                     .truncate()
                                     .text_size(px(11.))
-                                    .text_color(t.muted)
+                                    .text_color(secondary)
                                     .child(SharedString::from(modified)),
                             )
                         })
@@ -535,7 +547,7 @@ impl FilesPanel {
             .child(
                 div()
                     .text_size(px(11.))
-                    .text_color(t.danger)
+                    .text_color(t.text_on(Text::Plain(Status::Danger), Surface::TERMINAL))
                     .child(SharedString::from(match n {
                         1 => "Delete?".to_owned(),
                         n => format!("Delete {n} items?"),

@@ -31,6 +31,13 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Glass | blur 44, saturate 1.8, brightness 1.18 | inventory §1.12 |
 | Type | Geist (UI), Geist Mono (terminal) | inventory §1.12 |
 | Surfaces | `bg` → `surface` (+1 step) → `surface_raised` → `overlay`; hairline white borders | `theme.rs:610-640` |
+| Text surfaces | The theme lists each opaque surface text is drawn on (window, popup, terminal background; field, hover, filled row, active fill, Settings card, buttons, Sync pill hover, a titlebar control's hover, a Tab badge on the active or hovered Tab (main only); a status wash at 0.14, LOG 0.18, BCAST 0.22 over any of them) and the text colours each may carry; a site asks `Theme::text_on(text, surface)` | tern: `theme_surface.rs` |
+| Text contrast | Every listed pairing 4.5:1, main on the window 7:1, a mark (dot, icon, close mark) 3:1: composited, rounded to 8 bits, WCAG ratio; in light and dark, with and without Increase contrast, at 1× and 2× | tern: `theme_tests.rs` |
+| Active fill | Light ink 0.09 (was 0.10), dark 0.10 | tern: `theme.rs` `row_active` |
+| Secondary, placeholder | The dimmest 5 % step of muted that holds on every surface listing it; full muted under Increase contrast; secondary also at 1× with Sharper text. Light: both are muted. Dark: secondary #929296, placeholder #8a8a8e | tern: `theme_surface.rs` `shades` |
+| Status text shade | A status colour as plain text, mixed toward main in 5 % steps by the fewest that hold everywhere it is listed: light danger 3 steps, warning and success 2; accent and every dark colour 0 | tern: `theme_surface.rs` `shades` |
+| Files panel name field | No fill of its own on the picked row, accent outline only (a field fill over the active fill held muted placeholder at 4.41 in light) | tern: `files_panel_view.rs` `edit_field` |
+| Named strengths | Sidebar title, row name, Sync word: main at 0.8 (0.9 at 1× with Sharper text); menu row: main at 0.9 | tern: `theme_surface.rs` |
 
 ## Sidebar (hosts instead of sessions)
 
@@ -100,6 +107,11 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Move and "for the rest" boxes | 12px, 3 radius, accent when on | the clash sheet's 14px box, less 2 to sit beside 11–12px text |
 | Transfer list | the Files tab's: 26px header with Cancel all, rows 12×4 padding, a 3px bar, 11px detail and route; at most 180 high, then it scrolls; under the panel's footer | the Files tab's transfer list (moved to `transfer_rows.rs`, shared by both) |
 | Clash in a row | 8 inset, 7 radius, warning at 0.08 behind it; Skip, Keep both, Replace as the footer's 26px buttons, wrapping when narrow | the panel's Finder drop tint (accent at 0.08); the footer's buttons |
+| Files metadata and transfer detail | Size, modified date, route and transfer detail use secondary. The conflict prompt uses main on a warning wash at 0.08, and the clipboard row uses main on accent at 0.08 | `files_tab_view.rs`, `files_panel_view.rs`, `transfer_rows.rs`, `files_panel_clip.rs` |
+| Settings navigation and search | Selected navigation uses main on ink at 0.06 in light and 0.11 in dark. Search hits use main on accent at 0.22 over the card | `shell_settings_nav.rs`, `settings_widgets.rs`, `theme_surface.rs` |
+| Settings buttons and Sync hover | Settings button ink at 0.06 at rest, active fill on hover and ink at 0.18 when selected. Sync hover uses ink at 0.09 | `settings_widgets.rs`, `shell_settings.rs`, `sidebar.rs` |
+| Secondary and placeholder labels | Broadcast availability, command history hints, off import rows and the Snippets shortcut hint use secondary. Empty queries in the Snippets and Theme pickers use placeholder | `shell_broadcast.rs`, `command_history_window.rs`, `import_sheet.rs`, `shell_snippets.rs`, `theme_picker.rs` |
+| Status words | Notices, destructive actions and slow or bad latency use the theme’s status text shade. Each shade uses the fewest 5% steps toward main needed for 4.5:1 on all its listed surfaces | `theme_surface.rs`, `statusline.rs` |
 
 ## Messages (ADR 0002)
 

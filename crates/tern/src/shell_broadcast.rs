@@ -2,6 +2,8 @@
 //! picked from a popover. Every tab that takes part carries a badge; Escape or the tab menu
 //! ends it. Input never goes to a closed session (see `Session::send_if_live`).
 
+use crate::theme::surface::{Status as TextStatus, Surface, Text};
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
@@ -253,7 +255,6 @@ impl Shell {
                             cx.listener(move |s, _, _, cx| s.toggle_broadcast_target(ix, cx)),
                         )
                     })
-                    .when(!live, |el| el.opacity(0.5))
                     .child(
                         div()
                             .flex_none()
@@ -266,7 +267,7 @@ impl Shell {
                             .items_center()
                             .justify_center()
                             .text_size(px(10.))
-                            .text_color(t.text)
+                            .text_color(t.on_accent)
                             .child(if on { "✓" } else { "" }),
                     )
                     .child(
@@ -280,7 +281,7 @@ impl Shell {
                         el.child(
                             div()
                                 .text_size(px(11.))
-                                .text_color(t.faint)
+                                .text_color(t.text_on(Text::Secondary, Surface::POPUP))
                                 .child("not connected"),
                         )
                     }),
@@ -308,7 +309,7 @@ impl Shell {
                     .py(px(6.))
                     .rounded(px(7.))
                     .cursor_pointer()
-                    .text_color(t.danger)
+                    .text_color(t.text_on(Text::Plain(TextStatus::Danger), Surface::POPUP))
                     .hover(|s| s.bg(t.row_active))
                     .on_click(cx.listener(|s, _, _, cx| s.stop_broadcast(cx)))
                     .child("Stop broadcasting"),

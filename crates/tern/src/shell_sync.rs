@@ -6,6 +6,8 @@
 //! the open question, the status), and the window's side of a sync (what it owns of what a sync
 //! changed). The sync itself is the module's.
 
+use crate::theme::surface::{Status, Surface, Text};
+
 use crate::hover::Accessible as _;
 
 use gpui::InteractiveElement as _;
@@ -402,7 +404,10 @@ impl Shell {
                 },
             ))
             .when_some(ask.as_ref().map(conflict_text), |el, text| {
-                el.child(w::page_subtitle(&t, SharedString::from(text)).text_color(t.danger))
+                el.child(
+                    w::page_subtitle(&t, SharedString::from(text))
+                        .text_color(t.text_on(Text::Plain(Status::Danger), Surface::WINDOW)),
+                )
             })
             .child(w::section(
                 &t,

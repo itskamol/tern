@@ -3,6 +3,8 @@
 //! The Settings page. ⌘, swaps the window body for it, as zeron does; Escape or Back returns.
 //! Every control writes `settings.json` at once.
 
+use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
+
 use crate::hover::Accessible as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -296,7 +298,8 @@ impl Shell {
             appearance_modes = appearance_modes.child(
                 w::button(&t, id, label)
                     .when(selected, |el| {
-                        el.bg(t.ink(0.18)).font_weight(gpui::FontWeight::MEDIUM)
+                        el.bg(t.fill(Surface::on(Ground::Window, Fill::ButtonSelected)))
+                            .font_weight(gpui::FontWeight::MEDIUM)
                     })
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.update_settings(|st| st.appearance = mode, cx);
@@ -451,7 +454,7 @@ impl Shell {
                 },
             ))
             .when_some(self.record_notice.clone(), |el, notice| {
-                el.child(w::page_subtitle(&t, notice).text_color(t.danger))
+                el.child(w::page_subtitle(&t, notice).text_color(t.text_on(Text::Plain(Status::Danger), Surface::WINDOW)))
             })
             .child(w::section(&t, "App", card))
             .child(w::section(
@@ -588,7 +591,9 @@ impl Shell {
                         ("settings-delete", ix),
                         if confirming { "Delete?" } else { "Remove" },
                     )
-                    .when(confirming, |el| el.text_color(t.danger))
+                    .when(confirming, |el| {
+                        el.text_color(t.text_on(Text::Plain(Status::Danger), Surface::WINDOW))
+                    })
                     .on_click(cx.listener(move |s, _, _, cx| s.delete_connection(ix, cx))),
                 );
             list = list.child(w::row(
@@ -630,7 +635,10 @@ impl Shell {
                 ),
             ))
             .when_some(Self::saved(cx).store_error().map(str::to_owned), |el, e| {
-                el.child(w::page_subtitle(&t, e).text_color(t.danger))
+                el.child(
+                    w::page_subtitle(&t, e)
+                        .text_color(t.text_on(Text::Plain(Status::Danger), Surface::WINDOW)),
+                )
             })
             .child(w::section(&t, "Saved in tern", list))
     }
