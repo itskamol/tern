@@ -177,6 +177,18 @@ impl SyncModule {
         &self.outcome
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_state_for_test(
+        &mut self,
+        busy: bool,
+        outcome: SyncOutcome,
+        cx: &mut Context<Self>,
+    ) {
+        self.busy = busy;
+        self.outcome = outcome;
+        cx.notify();
+    }
+
     /// Tells the module the sync settings: automatic sync on or off, and the git remote (none:
     /// a gist). Called when the window opens and after anything that can change them. The module
     /// keeps them until told again, so a closed window leaves the schedule as it was.
