@@ -4,8 +4,8 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use super::{Shell, connections_ui};
@@ -13,7 +13,7 @@ use crate::commands::{self, ShortcutId};
 use crate::host_description::HostDescription;
 use crate::hover::HoverFade as _;
 use crate::keymap::Keymap;
-use crate::prod_mark;
+use crate::picker::{HostRowColors, host_row};
 use crate::start_page::{StartPage, size};
 use crate::theme::surface::{Fill, Ground};
 use crate::theme::{Surface, TITLEBAR_HEIGHT, Text};
@@ -36,18 +36,6 @@ impl Shell {
             f32::from(window.viewport_size().height) - TITLEBAR_HEIGHT,
             self.error.as_deref(),
         ))
-    }
-
-    /// A click on a recent row: the Host is connected to, as a click in the host picker does.
-    pub(super) fn connect_recent(
-        &mut self,
-        name: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(host) = self.hosts(cx).iter().find(|h| h.alias == name).cloned() {
-            self.pick_host(&host, window, cx);
-        }
     }
 
     /// A click on a command row: the command runs as its chord runs it.
@@ -207,49 +195,21 @@ impl Shell {
         let t = self.theme;
         let under_pointer = Surface::on(Ground::Terminal, Fill::Active);
         let name = host.name.clone();
-        div()
-            .id(("start-recent", ix))
-            .role(Role::Button)
-            .aria_label(host.label())
-            .px(px(12.))
-            .py(px(size::RECENT_PAD_Y))
-            .min_h(px(size::RECENT_MIN))
-            .rounded(px(10.))
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(10.))
-            .cursor_pointer()
-            .hover_fade(
-                format!("start-recent-{ix}"),
-                gpui::transparent_black(),
-                t.row_active,
-            )
-            .on_click(cx.listener(move |s, _, w, cx| s.connect_recent(&name, w, cx)))
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(prod_mark::GAP))
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_on(Text::Main, under_pointer))
-                            .child(SharedString::from(host.name.clone())),
-                    )
-                    .when(host.prod, |el| el.child(prod_mark::mark(&t))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(t.text_on(Text::Muted, under_pointer))
-                    .child(SharedString::from(host.address.clone())),
-            )
+        let colors = HostRowColors {
+            name: t.text_on(Text::Main, under_pointer),
+            address: t.text_on(Text::Muted, under_pointer),
+            fill: t.row_active,
+        };
+        host_row(
+            ("start-recent", ix),
+            format!("start-recent-{ix}"),
+            host,
+            false,
+            colors,
+            &t,
+        )
+        .flex_shrink_0()
+        .on_click(cx.listener(move |s, _, w, cx| s.pick_host_named(&name, w, cx)))
     }
 }
 
@@ -411,7 +371,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         seed(dir.path());
         let mut shell = TestShell::open(dir.path());
-        shell.update(|s, window, cx| s.connect_recent("db", window, cx));
+        shell.update(|s, window, cx| s.pick_host_named("db", window, cx));
         assert_eq!(
             shell.read(|s, _| s
                 .tabs
@@ -421,5 +381,21 @@ mod tests {
             ["db"]
         );
         assert_eq!(shell.read(|s, _| s.recent_aliases())[0], "db");
+    }
+
+    #[test]
+    fn a_row_finds_its_host_by_name_wherever_the_list_holds_it_by_the_time_of_the_click() {
+        let dir = tempfile::tempdir().unwrap();
+        seed(dir.path());
+        let mut shell = TestShell::open(dir.path());
+        let place = |shell: &mut TestShell, name: &str| {
+            shell.read(|s, cx| s.host_named(name, cx).map(|(ix, host)| (ix, host.alias)))
+        };
+        assert_eq!(place(&mut shell, "db"), Some((1, "db".into())));
+        // The first Host is dragged below the second between the frame and the click.
+        shell.update(|s, _, cx| s.move_host(0, &connections::Spot::EndOf(None), cx));
+        assert_eq!(place(&mut shell, "db"), Some((0, "db".into())));
+        assert_eq!(place(&mut shell, "web"), Some((1, "web".into())));
+        assert_eq!(place(&mut shell, "removed"), None);
     }
 }

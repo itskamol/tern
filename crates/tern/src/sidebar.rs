@@ -373,6 +373,9 @@ fn row(
         color: t.text_on(Text::Main, Surface::POPUP),
     };
     let accent = t.accent;
+    // A click finds its Host by this name, not by its place: the list may change before it.
+    let host_name = host.name.clone();
+    let right_click_name = host.name.clone();
     div()
         .id((scope, ix))
         .role(Role::Button)
@@ -387,11 +390,11 @@ fn row(
         .when(filled, |el| el.bg(colors::row_fill(t)))
         // Control-click is the secondary click on a Mac with one button.
         .on_click(cx.listener(move |shell, e: &gpui::ClickEvent, window, cx| {
-            let Some(host) = shell.hosts(cx).get(ix).cloned() else {
+            let Some((at, host)) = shell.host_named(&host_name, cx) else {
                 return;
             };
             if e.modifiers().control {
-                shell.open_host_menu(&host, ix, e.position(), cx);
+                shell.open_host_menu(&host, at, e.position(), cx);
             } else {
                 shell.connect_host(&host, window, cx);
             }
@@ -408,8 +411,8 @@ fn row(
             MouseButton::Right,
             cx.listener(move |shell, e: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                if let Some(host) = shell.hosts(cx).get(ix).cloned() {
-                    shell.open_host_menu(&host, ix, e.position, cx);
+                if let Some((at, host)) = shell.host_named(&right_click_name, cx) {
+                    shell.open_host_menu(&host, at, e.position, cx);
                 }
             }),
         )

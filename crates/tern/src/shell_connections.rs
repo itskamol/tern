@@ -81,10 +81,8 @@ impl ConnectionForm {
     /// Whether what is typed in the Group and Tags fields makes the Host prod, as the sidebar
     /// will say it once saved.
     fn is_prod(&self, cx: &gpui::App) -> bool {
-        let group = read(&self.group, cx);
-        let group = group.trim();
         marks_prod(
-            (!group.is_empty()).then_some(group),
+            connections::typed_group(&read(&self.group, cx)).as_deref(),
             &connections::parse_tags(&read(&self.tags, cx)),
         )
     }

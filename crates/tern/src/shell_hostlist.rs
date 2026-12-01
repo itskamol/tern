@@ -172,6 +172,19 @@ impl Shell {
         picker::order(&self.picker_query(), &labels, &aliases, &recent)
     }
 
+    /// The Saved connection a row names, and where the list holds it now. A row finds its Host
+    /// this way when it is clicked, not by the place it was drawn at: the list may have changed
+    /// between the frame and the click.
+    pub(crate) fn host_named(
+        &self,
+        name: &str,
+        cx: &gpui::App,
+    ) -> Option<(usize, tern_ssh::HostEntry)> {
+        let hosts = self.hosts(cx);
+        let ix = hosts.iter().position(|h| h.alias == name)?;
+        Some((ix, hosts[ix].clone()))
+    }
+
     pub fn recent_aliases(&self) -> Vec<String> {
         self.hostlist.recent.aliases().map(str::to_owned).collect()
     }
