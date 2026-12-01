@@ -3,6 +3,7 @@
 
 use gpui::Hsla;
 
+use crate::indicator::Dot;
 use crate::theme::Theme;
 use crate::theme::surface::{Fill, Ground, Surface, Text};
 
@@ -39,6 +40,11 @@ pub(super) fn row_name(t: &Theme, active: bool, filled: bool) -> Hsla {
 /// A row's address at its end.
 pub(super) fn row_address(t: &Theme, filled: bool) -> Hsla {
     t.text_on(Text::Secondary, row_surface(filled))
+}
+
+/// A row's status dot, on the row's surface.
+pub(super) fn row_dot(t: &Theme, dot: Dot, filled: bool) -> Hsla {
+    dot.color(t, row_surface(filled))
 }
 
 /// "No hosts match".

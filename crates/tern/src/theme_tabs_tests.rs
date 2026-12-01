@@ -47,7 +47,7 @@ fn tab_close_mark_and_faint_dots_hold_three_to_one_at_full_strength() {
     for t in every_look() {
         assert_eq!(t.faint.a, 1.0, "{:?}", t.look());
         assert_eq!(
-            rgb_u32(crate::indicator::Dot::Idle.color(&t)),
+            rgb_u32(crate::indicator::Dot::Idle.color(&t, Surface::WINDOW)),
             rgb_u32(t.mark_on(Mark::Faint, Surface::WINDOW)),
             "{:?}",
             t.look()

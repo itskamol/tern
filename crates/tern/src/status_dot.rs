@@ -3,13 +3,13 @@
 
 use std::time::Duration;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, ElementId, Hsla, IntoElement as _, Styled as _, div,
+    Animation, AnimationExt as _, AnyElement, Div, ElementId, Hsla, IntoElement as _, Styled, div,
     pulsating_between, px,
 };
 
 use crate::indicator::Dot;
-use crate::theme::Theme;
 
 /// zeron's `zeron-pulse` loader: 2.4 s, opacity 0.08 → 1.
 const PULSE: Duration = Duration::from_millis(2400);
@@ -17,39 +17,36 @@ const PULSE: Duration = Duration::from_millis(2400);
 /// A Tab's and the status line's dot, in points: zeron's status dot.
 pub const SIZE: f32 = 6.0;
 
-/// How a state is drawn.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Look {
-    /// The state's colour at full strength.
-    pub color: Hsla,
-    /// An outline instead of a filled disc.
-    pub ring: bool,
-    /// The dot breathes, unless the person asked for Reduce motion.
-    pub breathes: bool,
+/// A `size` pt dot for `dot`, in `color` (the dot's own, `Dot::color` on the surface it is
+/// drawn on). gpui holds a breathing dot still under `App::reduce_motion`, and keeps every
+/// breathing dot in step, so a Host's dots in the sidebar, on its Tab and in the status line
+/// breathe together. `id` tells this dot's animation from the others on screen.
+pub fn draw(id: impl Into<ElementId>, dot: Dot, size: f32, color: Hsla) -> AnyElement {
+    breathe(id, dot, disc(dot, size, color))
 }
 
-impl Look {
-    pub fn of(dot: Dot, t: &Theme) -> Self {
-        Self {
-            color: dot.color(t),
-            ring: dot.hollow(),
-            breathes: dot.pulses(),
-        }
+/// The dot still: a filled disc, or a ring while it waits for the person.
+pub fn disc(dot: Dot, size: f32, color: Hsla) -> Div {
+    div()
+        .flex_none()
+        .size(px(size))
+        .rounded_full()
+        .when(dot.hollow(), |d| d.border_1())
+        .map(|d| paint(d, dot, color))
+}
+
+/// `style` with `dot` drawn in `color`: the disc's fill, or the ring's edge.
+pub fn paint<S: Styled>(style: S, dot: Dot, color: Hsla) -> S {
+    if dot.hollow() {
+        style.border_color(color)
+    } else {
+        style.bg(color)
     }
 }
 
-/// A `size` pt dot for `dot`. gpui holds a breathing dot still under `App::reduce_motion`, and
-/// keeps every breathing dot in step, so a Host's dots in the sidebar, on its Tab and in the
-/// status line breathe together. `id` tells this dot's animation from the others on screen.
-pub fn draw(id: impl Into<ElementId>, dot: Dot, size: f32, t: &Theme) -> AnyElement {
-    let look = Look::of(dot, t);
-    let disc = div().flex_none().size(px(size)).rounded_full();
-    let disc = if look.ring {
-        disc.border_1().border_color(look.color)
-    } else {
-        disc.bg(look.color)
-    };
-    if look.breathes {
+/// `disc` breathing while `dot` pulses.
+pub fn breathe(id: impl Into<ElementId>, dot: Dot, disc: Div) -> AnyElement {
+    if dot.pulses() {
         disc.with_animation(
             id,
             Animation::new(PULSE)
@@ -73,7 +70,6 @@ mod tests {
     use crate::indicator::Dot;
     use crate::settings::Settings;
     use crate::shell::testing::TestShell;
-    use crate::status_dot::Look;
     use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
     use crate::theme::surface::{Fill, Ground, Surface};
     use crate::theme::tests::every_look;
@@ -161,38 +157,63 @@ mod tests {
     }
 
     #[test]
-    fn an_idle_dot_is_drawn_at_full_strength() {
+    fn a_dot_is_drawn_at_full_strength() {
         for t in every_look() {
-            assert_eq!(Look::of(Dot::Idle, &t).color.a, 1.0, "light {}", t.light);
+            for dot in DOTS {
+                assert_eq!(dot.color(&t, Surface::WINDOW).a, 1.0, "{:?}", t.look());
+            }
+        }
+    }
+
+    const DOTS: [Dot; 5] = [
+        Dot::Idle,
+        Dot::Connecting,
+        Dot::WaitingForInput,
+        Dot::Connected,
+        Dot::Closed,
+    ];
+
+    #[test]
+    fn every_dot_holds_three_to_one_on_every_surface_a_dot_is_drawn_on() {
+        // A sidebar row is on the window colour, or on the fill of the Host with the keyboard; a
+        // Tab's dots are on the window colour, the hover fill under the pointer, the active
+        // fill, or the accent of a drop target while a drag is over the Tab; the Sync pill's on
+        // the window colour or its hover fill; the status line's on the terminal background.
+        let on = |fill| Surface::on(Ground::Window, fill);
+        for t in every_look() {
+            for surface in [
+                Surface::WINDOW,
+                on(Fill::Filled),
+                on(Fill::Hover),
+                on(Fill::Active),
+                on(Fill::DropTarget),
+                on(Fill::SyncHover),
+                Surface::TERMINAL,
+            ] {
+                let under = t.fill(surface);
+                for dot in DOTS {
+                    let c = dot.color(&t, surface);
+                    let ratio = contrast_ratio(rgb_u32(flatten(c, under)), rgb_u32(under));
+                    assert!(
+                        ratio >= 3.0,
+                        "{:?} {dot:?} on {surface:?}: {ratio:.2}",
+                        t.look()
+                    );
+                }
+            }
         }
     }
 
     #[test]
-    fn an_idle_dot_holds_three_to_one_on_every_surface_a_dot_is_drawn_on() {
+    fn an_idle_dot_on_a_drop_target_takes_the_icon_colour() {
         for t in every_look() {
-            let dot = Look::of(Dot::Idle, &t).color;
-            // A sidebar row is on the shell, or on the fill of the Host with the keyboard; a Tab's
-            // dots are on the shell, the hover fill under the pointer or the active fill; the
-            // status line's dot is on the terminal background.
-            for (what, surface) in [
-                ("the shell", t.shell),
-                (
-                    "a filled row",
-                    t.fill(Surface::on(Ground::Window, Fill::Filled)),
-                ),
-                (
-                    "a Tab under the pointer",
-                    t.fill(Surface::on(Ground::Window, Fill::Hover)),
-                ),
-                (
-                    "the active Tab",
-                    t.fill(Surface::on(Ground::Window, Fill::Active)),
-                ),
-                ("the status line", t.fill(Surface::TERMINAL)),
-            ] {
-                let ratio = contrast_ratio(rgb_u32(flatten(dot, surface)), rgb_u32(surface));
-                assert!(ratio >= 3.0, "light {} on {what}: {ratio}", t.light);
-            }
+            let drop = Surface::on(Ground::Window, Fill::DropTarget);
+            assert_eq!(
+                rgb_u32(Dot::Idle.color(&t, drop)),
+                rgb_u32(t.muted),
+                "{:?}",
+                t.look()
+            );
         }
     }
 }

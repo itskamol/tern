@@ -364,7 +364,7 @@ fn tab_pill(
             MouseButton::Middle,
             cx.listener(move |shell, _, window, cx| shell.close_tab_at(ix, window, cx)),
         )
-        .child(pane_dots(ix, &tab.dots, t))
+        .child(pane_dots(ix, &tab.dots, active, t))
         .child(match renaming {
             Some(input) => div()
                 .flex_1()
@@ -507,20 +507,29 @@ fn badge(text: SharedString, active: bool, t: &Theme) -> impl IntoElement + use<
         .child(text)
 }
 
-/// The tab's dots side by side, half a dot apart.
-fn pane_dots(ix: usize, dots: &[Dot], t: &Theme) -> impl IntoElement + use<> {
+/// The tab's dots side by side, half a dot apart: on the active fill, or on the window colour
+/// and the hover fill under the pointer; a drag that would land on the Tab lays the drop
+/// target under them.
+fn pane_dots(ix: usize, dots: &[Dot], active: bool, t: &Theme) -> impl IntoElement + use<> {
+    let on = |fill| Surface::on(Ground::Window, fill);
+    let drop = on(Fill::DropTarget);
+    let t = *t;
     div()
         .flex_none()
         .flex()
         .items_center()
         .gap(px(status_dot::SIZE / 2.0))
-        .children(dots.iter().enumerate().map(|(n, dot)| {
-            status_dot::draw(
-                SharedString::from(format!("tab-dot-{ix}-{n}")),
-                *dot,
-                status_dot::SIZE,
-                t,
-            )
+        .children(dots.iter().enumerate().map(move |(n, &dot)| {
+            let color = if active {
+                dot.color(&t, on(Fill::Active))
+            } else {
+                dot.color_on_hover(&t, Surface::WINDOW, on(Fill::Hover))
+            };
+            let on_drop = dot.color(&t, drop);
+            let disc = status_dot::disc(dot, status_dot::SIZE, color)
+                .group_drag_over::<DraggedTab>("tab", move |s| status_dot::paint(s, dot, on_drop))
+                .group_drag_over::<DraggedRows>("tab", move |s| status_dot::paint(s, dot, on_drop));
+            status_dot::breathe(SharedString::from(format!("tab-dot-{ix}-{n}")), dot, disc)
         }))
 }
 

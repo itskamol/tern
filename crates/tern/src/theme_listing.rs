@@ -17,6 +17,9 @@ const WARNING_MARK: Mark = Mark::Status(Status::Warning);
 const SUCCESS_MARK: Mark = Mark::Status(Status::Success);
 const ACCENT_MARK: Mark = Mark::Status(Status::Accent);
 
+/// What a status dot can be drawn as: the faint mark or a status colour.
+const DOTS: &[Mark] = &[Faint, DANGER_MARK, WARNING_MARK, SUCCESS_MARK, ACCENT_MARK];
+
 /// What one surface carries.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Listed {
@@ -99,7 +102,7 @@ pub(super) fn listed(surface: Surface) -> Listed {
         ),
         (Ground::Window, Fill::Field) => both(&[Main, Muted, Placeholder], &[Faint, Icon]),
         (Ground::Window, Fill::Hover) => {
-            both(&[Main, Muted, Secondary, Placeholder, RowName], &[Faint])
+            both(&[Main, Muted, Secondary, Placeholder, RowName], DOTS)
         }
         (Ground::Popup, Fill::Hover) => both(
             &[Main, Muted, Secondary, Placeholder, DANGER, ACCENT],
@@ -109,14 +112,11 @@ pub(super) fn listed(surface: Surface) -> Listed {
             &[Main, Muted, Secondary, Placeholder, DANGER, ACCENT],
             &[Faint, Icon, ACCENT_MARK],
         ),
-        (Ground::Window, Fill::Filled) => both(
-            &[Main, Muted, Secondary, RowName],
-            &[Faint, DANGER_MARK, WARNING_MARK, SUCCESS_MARK, ACCENT_MARK],
-        ),
+        (Ground::Window, Fill::Filled) => both(&[Main, Muted, Secondary, RowName], DOTS),
         (Ground::Terminal, Fill::Filled) => texts(&[Main, Muted]),
         (_, Fill::Danger) => texts(&[Text::OnDanger]),
         (_, Fill::Accent) => texts(&[Text::OnAccent]),
-        (Ground::Window, Fill::Active) => both(&[Main, Muted, Secondary, Placeholder], &[Faint]),
+        (Ground::Window, Fill::Active) => both(&[Main, Muted, Secondary, Placeholder], DOTS),
         (Ground::Terminal, Fill::Active) => both(
             &[Main, Muted, Secondary, Placeholder, DANGER, ACCENT],
             &[Faint, Icon, ACCENT_MARK],
@@ -135,8 +135,12 @@ pub(super) fn listed(surface: Surface) -> Listed {
         // Muted cannot hold on a button laid on a card: its texts are main.
         (Ground::Window, Fill::Button | Fill::ButtonHover) => texts(&[Main, DANGER]),
         (Ground::Window, Fill::ButtonSelected | Fill::SegmentPicked) => texts(&[Main]),
-        (Ground::Window, Fill::SyncHover) => both(&[Main, Muted, SyncWord], &[Faint, Icon]),
-        (Ground::Window, Fill::DropTarget) => texts(&[Main]),
+        (Ground::Window, Fill::SyncHover) => both(&[Main, Muted, SyncWord], ALL_MARKS),
+        // The faint mark cannot hold on the accent: a dot there takes the icon colour.
+        (Ground::Window, Fill::DropTarget) => both(
+            &[Main],
+            &[Icon, DANGER_MARK, WARNING_MARK, SUCCESS_MARK, ACCENT_MARK],
+        ),
         (Ground::Terminal, Fill::Upload) => both(
             &[Main, Muted, Secondary, ACCENT],
             &[Faint, Icon, ACCENT_MARK],

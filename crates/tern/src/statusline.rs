@@ -85,7 +85,12 @@ pub fn render(
 ) -> impl IntoElement + use<> {
     // `bg` is the terminal scheme's, which may be dark under the light appearance.
     let t = &t.on(bg);
-    let marker = status_dot::draw("status-line-dot", dot, status_dot::SIZE, t);
+    let marker = status_dot::draw(
+        "status-line-dot",
+        dot,
+        status_dot::SIZE,
+        dot.color(t, Surface::TERMINAL),
+    );
     let part = |text: String| div().flex_none().child(text);
     let mut row: Div = div()
         .flex_none()

@@ -335,7 +335,12 @@ fn section_header(
 }
 
 /// The leading 13 pt slot: a 6 pt dot for the Host's state, none when it has no Session.
-fn status_slot(ix: usize, status: Option<Dot>, t: &Theme) -> impl IntoElement + use<> {
+fn status_slot(
+    ix: usize,
+    status: Option<Dot>,
+    filled: bool,
+    t: &Theme,
+) -> impl IntoElement + use<> {
     div()
         .flex_none()
         .size(px(DOT_SLOT))
@@ -347,7 +352,7 @@ fn status_slot(ix: usize, status: Option<Dot>, t: &Theme) -> impl IntoElement + 
                 SharedString::from(format!("host-dot-{ix}")),
                 dot,
                 crate::theme::fit(DOT_SLOT, status_dot::SIZE),
-                t,
+                colors::row_dot(t, dot, filled),
             ))
         })
 }
@@ -416,7 +421,7 @@ fn row(
                 }
             }),
         )
-        .child(status_slot(ix, status, t))
+        .child(status_slot(ix, status, filled, t))
         // The name, and a prod Host's mark straight after it.
         .child(
             div()
@@ -494,7 +499,7 @@ fn footer(pill: &SyncPill, t: &Theme, cx: &mut Context<Shell>) -> impl IntoEleme
                         "footer-sync-dot",
                         dot,
                         status_dot::SIZE,
-                        t,
+                        dot.color_on_hover(t, Surface::WINDOW, sync_hover),
                     ))
                 }),
         )

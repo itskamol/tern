@@ -6,7 +6,7 @@ use gpui::Hsla;
 
 use crate::lifecycle::Status;
 use crate::theme::Theme;
-use crate::theme::surface::{Mark, Status as Hue, Surface};
+use crate::theme::surface::{Fill, Mark, Status as Hue, Surface};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dot {
@@ -50,17 +50,32 @@ impl Dot {
         }
     }
 
-    /// The dot's colour: a mark at full strength, so the same opaque colour on every surface a
-    /// dot is drawn on. It is asked for on the window colour, where every mark is listed.
-    pub fn color(self, t: &Theme) -> Hsla {
-        let mark = match self.tone() {
+    /// The mark the dot is drawn as.
+    pub fn mark(self) -> Mark {
+        match self.tone() {
             Tone::Faint => Mark::Faint,
             Tone::Accent => Mark::Status(Hue::Accent),
             Tone::Warning => Mark::Status(Hue::Warning),
             Tone::Success => Mark::Status(Hue::Success),
             Tone::Danger => Mark::Status(Hue::Danger),
-        };
-        t.mark_on(mark, Surface::WINDOW)
+        }
+    }
+
+    /// The dot's colour on `on`, the surface it is drawn on: its mark at full strength. On a
+    /// drop target, where the faint mark cannot hold 3:1, the icon colour, as a word there
+    /// takes main.
+    pub fn color(self, t: &Theme, on: Surface) -> Hsla {
+        let mark = self.mark();
+        if on.fill == Fill::DropTarget && !on.marks().contains(&mark) {
+            return t.mark_on(Mark::Icon, on);
+        }
+        t.mark_on(mark, on)
+    }
+
+    /// The dot's colour where a fill comes under the pointer: drawn on `rest`, and on
+    /// `pointed` while the pointer is over it.
+    pub fn color_on_hover(self, t: &Theme, rest: Surface, pointed: Surface) -> Hsla {
+        t.mark_on_hover(self.mark(), rest, pointed)
     }
 
     /// Drawn as an outline instead of a filled disc.
@@ -135,7 +150,8 @@ mod tests {
         for t in [Theme::zeron_dark(), crate::theme::tests::light()] {
             for (i, a) in ALL.iter().enumerate() {
                 for b in &ALL[i + 1..] {
-                    assert_ne!(a.color(&t), b.color(&t), "{a:?} and {b:?}");
+                    let on = |d: &Dot| d.color(&t, Surface::WINDOW);
+                    assert_ne!(on(a), on(b), "{a:?} and {b:?}");
                 }
             }
         }
