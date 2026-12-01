@@ -1,11 +1,12 @@
 //! What the main window's chrome lists, opened on a folder the test passes in.
 #![allow(clippy::unwrap_used)]
 
-use crate::chrome_list::{Fill, HostRow};
+use crate::chrome_list::{Fill, HostRow, SyncPill};
 use crate::connections::{self, Connection};
 use crate::host_description::HostDescription;
 use crate::indicator::Dot;
 use crate::shell::testing::TestShell;
+use crate::sync_module::{SyncModule, SyncOutcome};
 use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
 
 fn saved(name: &str) -> Connection {
@@ -51,5 +52,60 @@ fn the_sidebar_lists_each_saved_connection_lit_by_its_own_sessions() {
             row("db", Some(Dot::Idle), Fill::Keyboard),
             row("cache", None, Fill::None),
         ]
+    );
+}
+
+#[test]
+fn the_window_chrome_list_reflects_the_sync_module_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    let set_sync = |shell: &mut TestShell, busy: bool, outcome: SyncOutcome| {
+        shell.update(|_, _, cx| {
+            SyncModule::global(cx).update(cx, |m, cx| m.set_state_for_test(busy, outcome, cx));
+        });
+    };
+
+    assert_eq!(
+        shell.update(|s, w, cx| s.chrome_list(w, cx)).sync_pill,
+        SyncPill {
+            dot: None,
+            tip: "Sync".into(),
+        }
+    );
+
+    set_sync(&mut shell, true, SyncOutcome::None);
+    assert_eq!(
+        shell.update(|s, w, cx| s.chrome_list(w, cx)).sync_pill,
+        SyncPill {
+            dot: Some(Dot::Connecting),
+            tip: "Sync".into(),
+        }
+    );
+
+    set_sync(&mut shell, false, SyncOutcome::WaitingForChoice);
+    assert_eq!(
+        shell.update(|s, w, cx| s.chrome_list(w, cx)).sync_pill,
+        SyncPill {
+            dot: Some(Dot::WaitingForInput),
+            tip: "Sync, Waiting for your choice".into(),
+        }
+    );
+
+    set_sync(&mut shell, false, SyncOutcome::Failed("unreachable".into()));
+    assert_eq!(
+        shell.update(|s, w, cx| s.chrome_list(w, cx)).sync_pill,
+        SyncPill {
+            dot: Some(Dot::Closed),
+            tip: "Sync, Last sync failed: unreachable".into(),
+        }
+    );
+
+    set_sync(&mut shell, false, SyncOutcome::WaitingForVault);
+    assert_eq!(
+        shell.update(|s, w, cx| s.chrome_list(w, cx)).sync_pill,
+        SyncPill {
+            dot: None,
+            tip: "Sync, Automatic sync is waiting for the vault to be unlocked".into(),
+        }
     );
 }

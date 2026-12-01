@@ -16,7 +16,7 @@ use gpui::{
 };
 use tern_ssh::HostEntry;
 
-use crate::chrome_list::{ChromeList, Fill, HostRow};
+use crate::chrome_list::{ChromeList, Fill, HostRow, SyncPill};
 use crate::connections::{Connection, Spot};
 use crate::host_description::{HostDescription, shorten};
 use crate::icons::{self, icon};
@@ -195,7 +195,7 @@ pub fn render(
         .child(header(t, cx))
         .child(search_field(s.search, t, cx))
         .child(list)
-        .child(footer(t, cx))
+        .child(footer(&s.list.sync_pill, t, cx))
 }
 
 /// First run: no hosts, so say how to get some (the main panel shows the same two buttons).
@@ -445,7 +445,7 @@ fn row(
 }
 
 /// zeron's footer: a pill on the left (here: sync) and the settings gear on the right.
-fn footer(t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+fn footer(pill: &SyncPill, t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     div()
         .px(px(8.))
         .py(px(8.))
@@ -457,7 +457,8 @@ fn footer(t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
             div()
                 .id("footer-sync")
                 .role(Role::Button)
-                .aria_label("Sync")
+                .aria_label(pill.tip.clone())
+                .hint(pill.tip.clone(), t)
                 .h(px(28.))
                 .px(px(8.))
                 .flex()
@@ -474,7 +475,15 @@ fn footer(t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 )
                 .on_click(cx.listener(|s, _, w, cx| s.open_settings_at_sync(w, cx)))
                 .child(icon(icons::CLOUD).size(px(16.)).text_color(t.muted))
-                .child("Sync"),
+                .child("Sync")
+                .when_some(pill.dot, |el, dot| {
+                    el.child(status_dot::draw(
+                        "footer-sync-dot",
+                        dot,
+                        status_dot::SIZE,
+                        t,
+                    ))
+                }),
         )
         .child(
             icon_button("footer-settings", icons::SETTINGS, 28., 15., t)
