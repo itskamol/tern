@@ -45,6 +45,7 @@ fn row(c: &Connection, width: f32) -> HostRow {
         &live,
         &input,
         SyncPill::of(false, &SyncOutcome::None),
+        None,
     );
     list.sidebar.rows().next().unwrap().clone()
 }
