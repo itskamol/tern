@@ -11,6 +11,7 @@ use crate::keymap::Keymap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartPage {
+    pub heading: Heading,
     /// Newest first, each with a Saved connection behind it.
     pub recent: Vec<HostDescription>,
     /// Always the four commands that work with no Tab, in [`COMMANDS`] order.
@@ -25,6 +26,45 @@ pub const COMMANDS: [ShortcutId; 4] = [
     ShortcutId::Settings,
 ];
 
+/// What the page's heading says: why nothing is open, and what to do or what went wrong.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heading {
+    pub title: &'static str,
+    pub detail: Option<String>,
+}
+
+/// The title when an open failed with no Tab to report it in; the reason is the detail.
+pub const COULD_NOT_OPEN: &str = "Could not open that";
+
+impl Heading {
+    fn of(error: Option<&str>, nothing_saved: bool) -> Self {
+        match error {
+            Some(e) => Self {
+                title: COULD_NOT_OPEN,
+                detail: Some(e.to_owned()),
+            },
+            None if nothing_saved => Self {
+                title: "No hosts yet",
+                detail: Some("Add a connection, or copy your hosts over from ~/.ssh/config".into()),
+            },
+            None => Self {
+                title: "No session open",
+                detail: None,
+            },
+        }
+    }
+
+    /// The lines the detail is drawn in, and counted at: a failure's reason may wrap and is
+    /// held to two, ending in an ellipsis, so the recent Hosts below stay whole rows.
+    pub fn detail_lines(&self) -> usize {
+        match (&self.detail, self.title) {
+            (None, _) => 0,
+            (Some(_), COULD_NOT_OPEN) => 2,
+            (Some(_), _) => 1,
+        }
+    }
+}
+
 /// A command row: what it runs, its name in the Commands table and its chord now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandRow {
@@ -35,22 +75,25 @@ pub struct CommandRow {
 }
 
 impl StartPage {
-    /// `recent` is newest first. `height` is the Main area's, in points; `failed` is set when
-    /// an open failed and the heading gives its reason.
+    /// `recent` is newest first. `height` is the Main area's, in points; `error` is why an open
+    /// failed, which the heading gives.
     pub fn of(
         connections: &[Connection],
         recent: &[&str],
         keymap: &Keymap,
         height: f32,
-        failed: bool,
+        error: Option<&str>,
     ) -> Self {
+        let nothing_saved = connections.is_empty();
+        let heading = Heading::of(error, nothing_saved);
         let recent = recent
             .iter()
             .filter_map(|name| connections.iter().find(|c| c.name == *name))
-            .take(recent_rows(height, failed, connections.is_empty()))
+            .take(recent_rows(height, &heading, nothing_saved))
             .map(|c| HostDescription::saved(c, None))
             .collect();
         Self {
+            heading,
             recent,
             commands: COMMANDS
                 .iter()
@@ -76,26 +119,25 @@ pub(crate) mod size {
     /// "New connection" and "Import from ~/.ssh/config…".
     pub const BUTTON: f32 = 28.;
     /// The host picker row: at least 30, and a `text_sm` line with 4 above and below.
-    pub const RECENT_ROW: f32 = 31.;
+    pub const RECENT_MIN: f32 = 30.;
+    pub const RECENT_PAD_Y: f32 = 4.;
+    pub const RECENT_ROW: f32 = {
+        let row = DETAIL_LINE + 2. * RECENT_PAD_Y;
+        if row > RECENT_MIN { row } else { RECENT_MIN }
+    };
     pub const RECENT_GAP: f32 = 2.;
     /// The sidebar Host row.
     pub const COMMAND_ROW: f32 = 29.;
-    /// Today's gap between the hints.
+    /// The gap the hints that came before these rows had.
     pub const COMMAND_GAP: f32 = 8.;
     /// Kept clear above and below the column, so it never touches the Main area's edges.
     pub const MARGIN: f32 = 16.;
 }
 
-/// How many recent rows fit in a Main area `height` tall. A failed open's reason may wrap, so
-/// it is given two lines.
-fn recent_rows(height: f32, failed: bool, nothing_saved: bool) -> usize {
-    let detail_lines = if failed {
-        2.
-    } else if nothing_saved {
-        1.
-    } else {
-        0.
-    };
+/// How many recent rows fit in a Main area `height` tall, below `heading` in the lines it is
+/// drawn in.
+fn recent_rows(height: f32, heading: &Heading, nothing_saved: bool) -> usize {
+    let detail_lines = heading.detail_lines() as f32;
     let heading = size::TITLE_LINE
         + if detail_lines > 0. {
             size::HEADING_GAP + detail_lines * size::DETAIL_LINE

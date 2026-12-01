@@ -395,7 +395,7 @@ fn row(
             if e.modifiers().control {
                 shell.open_host_menu(&host, ix, e.position(), cx);
             } else {
-                shell.connect_host(host, window, cx);
+                shell.connect_host(&host, window, cx);
             }
         }))
         // Only the full list reorders: a search result's place says nothing about the order.
@@ -425,10 +425,10 @@ fn row(
                 .items_center()
                 .gap(px(prod_mark::GAP))
                 .child(
+                    // Glyphs wider than the estimate end in an ellipsis, never a silent clip.
                     div()
                         .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
+                        .truncate()
                         .text_size(px(NAME_SIZE))
                         .line_height(px(17.))
                         .text_color(colors::row_name(t, active, filled))
@@ -572,7 +572,7 @@ const NAME_SIZE: f32 = 13.;
 /// A row's name, shortened once in the middle to what the row has left beside `meta`, and to
 /// 26 at most, so the row never cuts it again at its end. Measured as `fit_meta` measures.
 pub fn fit_name(name: &str, inner: f32, meta: Option<&str>, meta_size: f32) -> String {
-    let beside = meta.map_or(0., |m| m.chars().count() as f32 * meta_size * 0.6 + ROW_GAP);
+    let beside = meta.map_or(0., |m| m.chars().count() as f32 * meta_size * 0.6);
     let room = ((inner - beside) / (NAME_SIZE * 0.6)).max(0.) as usize;
     shorten(name, room.min(26))
 }

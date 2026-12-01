@@ -32,7 +32,8 @@ pub enum Fill {
     Field,
     /// `Theme::row_hover`, also the fill of most text fields.
     Hover,
-    /// The sidebar's filled row.
+    /// The sidebar's filled row; on the terminal ground, a Start page command row under the
+    /// pointer.
     Filled,
     /// The `PROD` badge: the danger colour, solid, on any ground.
     Danger,
@@ -315,6 +316,7 @@ impl Surface {
                 SUCCESS_MARK,
                 ACCENT_MARK,
             ],
+            (Ground::Terminal, Fill::Filled) => &[Main, Muted],
             (_, Fill::Danger) => &[Text::OnDanger],
             (_, Fill::Accent) => &[Text::OnAccent],
             (Ground::Window, Fill::Active) => &[Main, Muted, Secondary, Placeholder, Mark],
@@ -355,10 +357,10 @@ impl Surface {
             (Ground::Terminal, Fill::Upload) => {
                 &[Main, Muted, Secondary, ACCENT, Mark, Icon, ACCENT_MARK]
             }
-            (
+            (Ground::Popup, Fill::Filled)
+            | (
                 Ground::Popup | Ground::Terminal,
                 Fill::Field
-                | Fill::Filled
                 | Fill::Card
                 | Fill::CardField
                 | Fill::Badge

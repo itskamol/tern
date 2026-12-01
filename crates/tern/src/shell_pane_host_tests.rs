@@ -215,7 +215,7 @@ fn a_click_in_the_host_picker_opened_for_a_split_opens_the_host_in_the_new_pane(
     shell.update(|s, window, cx| s.pick_host_for_split(Direction::Right, window, cx));
     assert!(shell.read(|s, _| s.picker.is_some()), "the picker is open");
 
-    shell.update(|s, window, cx| s.pick_host(picked, window, cx));
+    shell.update(|s, window, cx| s.pick_host(&picked, window, cx));
 
     assert!(
         shell.read(|s, _| !s.picker.is_some()),
@@ -252,5 +252,24 @@ fn a_return_in_the_host_picker_opened_for_a_split_opens_the_host_in_the_new_pane
         shell.read(|s, _| s.tabs.active_tab().unwrap().panes().len()),
         2,
         "the pick is a Pane beside the first"
+    );
+}
+
+#[test]
+fn a_files_tabs_menu_renames_it_or_closes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    seed(dir.path(), &[FIRST]);
+    let mut shell = TestShell::open(dir.path());
+    shell.update(|s, window, cx| s.open_files_tab(None, window, cx));
+    shell.update(|s, _, cx| s.open_tab_menu(1, point(px(10.), px(10.)), cx));
+    assert_eq!(shell.read(|s, _| s.menu_labels()), ["Rename…", "Close tab"]);
+
+    let chosen = shell.update(|s, w, cx| s.choose_menu_item("Rename…", w, cx));
+
+    assert!(chosen);
+    let files_tab = shell.read(|s, _| s.tabs.get(1).unwrap().id);
+    assert_eq!(
+        shell.read(|s, _| s.renaming.as_ref().map(|r| r.id)),
+        Some(files_tab)
     );
 }

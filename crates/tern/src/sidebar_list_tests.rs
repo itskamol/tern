@@ -233,8 +233,8 @@ fn a_grouped_row_drops_an_address_that_fits_ungrouped_at_the_same_sidebar_width(
         conn(long, "10.0.0.5", 22, Some("ops")),
     ];
     let list = chrome(&short_addr, &live, &input("", &[], None, 256., false));
-    assert_eq!(list.sidebar.ungrouped[0].name, "produ…-replica-01");
-    assert_eq!(list.sidebar.groups[0].rows[0].name, "prod…replica-01");
+    assert_eq!(list.sidebar.ungrouped[0].name, "produ…e-replica-01");
+    assert_eq!(list.sidebar.groups[0].rows[0].name, "produ…replica-01");
 }
 
 #[test]

@@ -261,6 +261,7 @@ pub(crate) fn open_main_window_in(
                 update_subs: Vec::new(),
                 _clock: None,
                 config_dir,
+                session_logs: crate::session_log::directory(),
             };
             shell._subs = vec![
                 cx.subscribe(
@@ -344,6 +345,9 @@ pub struct Shell {
     focus: FocusHandle,
     /// The configuration folder this window and its stores were given; `None` when there is none.
     config_dir: Option<PathBuf>,
+    /// Where a session log the person starts is written: the log directory's `sessions`
+    /// folder, a test's own folder under `TestShell`. `None` when there is no home directory.
+    session_logs: Option<PathBuf>,
     settings: Settings,
     theme: Theme,
     form: Option<connections_ui::ConnectionForm>,
@@ -638,12 +642,13 @@ impl Shell {
         self.picker.as_mut()
     }
 
-    pub(super) const COULD_NOT_OPEN: &str = "Could not open that";
-
     fn fail(&mut self, error: String, cx: &mut Context<Self>) {
         tracing::warn!(error = %error, "connect_target_invalid");
         if self.tabs.active_tab().is_some() {
-            self.alert_failed(format!("{}: {error}", Self::COULD_NOT_OPEN), cx);
+            self.alert_failed(
+                format!("{}: {error}", crate::start_page::COULD_NOT_OPEN),
+                cx,
+            );
         } else {
             self.error = Some(error);
             cx.notify();

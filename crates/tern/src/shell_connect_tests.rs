@@ -124,7 +124,7 @@ fn a_click_on_the_row_of_a_host_that_is_a_pane_in_another_hosts_tab_goes_to_that
     let db = entry(&shell, DB);
 
     // The row's click handler calls this.
-    shell.update(|s, window, cx| s.connect_host(db, window, cx));
+    shell.update(|s, window, cx| s.connect_host(&db, window, cx));
 
     assert_went_to_its_pane(&shell, DB, WEB);
 }
@@ -167,7 +167,7 @@ fn a_click_in_the_host_picker_goes_to_the_pane_of_its_host() {
     let db = entry(&shell, DB);
     shell.update(|s, window, cx| s.toggle_picker(window, cx));
 
-    shell.update(|s, window, cx| s.pick_host(db, window, cx));
+    shell.update(|s, window, cx| s.pick_host(&db, window, cx));
 
     assert_went_to_its_pane(&shell, DB, WEB);
 }
@@ -201,7 +201,7 @@ fn a_host_with_no_pane_opens_a_new_tab() {
     let mut shell = window(dir.path());
     let cache = entry(&shell, CACHE);
 
-    shell.update(|s, window, cx| s.connect_host(cache, window, cx));
+    shell.update(|s, window, cx| s.connect_host(&cache, window, cx));
 
     assert_eq!(front(&shell), (2, CACHE.to_owned()));
     assert_eq!(panes(&shell), [2, 1, 1]);
@@ -213,8 +213,8 @@ fn a_host_connected_to_twice_is_not_opened_a_second_time() {
     let mut shell = window(dir.path());
     let cache = entry(&shell, CACHE);
 
-    shell.update(|s, window, cx| s.connect_host(cache.clone(), window, cx));
-    shell.update(|s, window, cx| s.connect_host(cache, window, cx));
+    shell.update(|s, window, cx| s.connect_host(&cache, window, cx));
+    shell.update(|s, window, cx| s.connect_host(&cache, window, cx));
 
     assert_eq!(
         panes(&shell),

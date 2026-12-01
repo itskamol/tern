@@ -2,8 +2,8 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    Styled, Window, div,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Render, Styled,
+    Window, div,
 };
 
 use super::forwards_ui::{ClearTerminal, FillPassword};
@@ -22,6 +22,7 @@ use crate::host_live::HostLive;
 use crate::picker::{self, ToggleHostPicker};
 use crate::settings;
 use crate::sidebar;
+use crate::start_page::StartPage;
 use crate::tabs::{self, ActivateTab, CloseTab, NextTab, PrevTab, TabInfo};
 use crate::theme::{Surface, Text, UI_FONT};
 
@@ -71,24 +72,13 @@ impl Shell {
         )
     }
 
-    /// Heading and detail shown when no tab is open.
-    pub(super) fn empty_window_message(&self, cx: &App) -> (SharedString, Option<SharedString>) {
-        match &self.error {
-            Some(e) => (Self::COULD_NOT_OPEN.into(), Some(e.clone().into())),
-            None if Self::saved(cx).hosts().is_empty() => (
-                "No hosts yet".into(),
-                Some("Add a connection, or copy your hosts over from ~/.ssh/config".into()),
-            ),
-            None => ("No session open".into(), None),
-        }
-    }
-
-    /// The main panel's content: the active tab's panes, or the Start page.
-    fn panel_content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The main panel's content: the active tab's panes, or the Start page the frame's chrome
+    /// list worked out.
+    fn panel_content(&self, start_page: Option<StartPage>, cx: &mut Context<Self>) -> AnyElement {
         if let Some(tab) = self.tabs.active_tab() {
             return self.render_panes(tab, cx);
         }
-        match self.chrome_list(window, cx).start_page {
+        match start_page {
             Some(page) => self.render_start_page(page, cx),
             None => div().into_any_element(),
         }
@@ -109,7 +99,8 @@ impl Render for Shell {
         self.sync_sample(window, cx);
         self.sync_frame(window);
         let t = self.theme;
-        let chrome_list = self.chrome_list(window, cx);
+        let mut chrome_list = self.chrome_list(window, cx);
+        let start_page = chrome_list.start_page.take();
         let infos = self.tab_infos(&chrome_list, cx);
         let strip = tabs::strip(&infos, self.tabs.active(), &self.tab_scroll, &t, cx);
         let sidebar = sidebar::render(
@@ -266,7 +257,7 @@ impl Render for Shell {
                                 div()
                                     .flex_1()
                                     .min_h_0()
-                                    .child(self.panel_content(window, cx)),
+                                    .child(self.panel_content(start_page, cx)),
                             )
                             .when_some(status_line, |el, line| el.child(line)),
                     )

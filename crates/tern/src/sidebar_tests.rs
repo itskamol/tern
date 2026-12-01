@@ -40,15 +40,16 @@ fn the_hover_tip_gives_the_full_address_whenever_the_row_does_not_show_it_whole(
 #[test]
 fn a_long_name_is_shortened_once_to_what_the_row_has_beside_its_address() {
     let name = "production-database-replica-01";
-    // A wide row: today's 26.
+    // A wide row: the 26 a row keeps at most.
     assert_eq!(
         fit_name(name, 400., Some("10.0.0.5"), 11.),
         "producti…tabase-replica-01"
     );
-    // The default sidebar, beside an address: (195 - 8 x 6.6 - 8) / 7.8 = 17 characters.
+    // The default sidebar, beside an address: (195 - 8 x 6.6) / 7.8 = 18 characters. The
+    // gap before the address is already out of the inner width.
     assert_eq!(
         fit_name(name, 256. - 61., Some("10.0.0.5"), 11.),
-        "produ…-replica-01"
+        "produ…e-replica-01"
     );
     // With no address it takes the whole row.
     assert_eq!(fit_name(name, 256. - 61., None, 11.).chars().count(), 25);

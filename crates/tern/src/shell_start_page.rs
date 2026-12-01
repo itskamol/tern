@@ -33,7 +33,7 @@ impl Shell {
             &recent,
             cx.global::<Keymap>(),
             f32::from(window.viewport_size().height) - TITLEBAR_HEIGHT,
-            self.error.is_some(),
+            self.error.as_deref(),
         ))
     }
 
@@ -45,7 +45,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if let Some(host) = self.hosts(cx).iter().find(|h| h.alias == name).cloned() {
-            self.pick_host(host, window, cx);
+            self.pick_host(&host, window, cx);
         }
     }
 
@@ -60,7 +60,8 @@ impl Shell {
     /// recent Hosts and the commands.
     pub(super) fn render_start_page(&self, page: StartPage, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
-        let (title, detail) = self.empty_window_message(cx);
+        let heading = page.heading;
+        let detail_lines = heading.detail_lines();
         let recent = page
             .recent
             .iter()
@@ -68,6 +69,9 @@ impl Shell {
             .map(|(ix, host)| self.recent_row(ix, host, cx))
             .collect::<Vec<_>>();
         let shown_recent = !page.recent.is_empty();
+        // A command row is a sidebar row made a button: the filled row's layer under the
+        // pointer, so its texts are asked on that surface.
+        let command_surface = Surface::on(Ground::Terminal, Fill::Filled);
         let commands = page
             .commands
             .into_iter()
@@ -88,7 +92,7 @@ impl Shell {
                     .hover_fade(
                         format!("start-command-{ix}"),
                         gpui::transparent_black(),
-                        t.row_hover,
+                        t.layer(Fill::Filled),
                     )
                     .on_click(cx.listener(move |s, _, w, cx| s.run_start_command(id, w, cx)))
                     .child(
@@ -97,13 +101,13 @@ impl Shell {
                             .flex()
                             .justify_end()
                             .text_sm()
-                            .text_color(t.text_on(Text::Main, Surface::TERMINAL))
+                            .text_color(t.text_on(Text::Main, command_surface))
                             .child(SharedString::from(row.chord)),
                     )
                     .child(
                         div()
                             .text_sm()
-                            .text_color(t.text_on(Text::Muted, Surface::TERMINAL))
+                            .text_color(t.text_on(Text::Muted, command_surface))
                             .child(row.name),
                     )
             })
@@ -134,27 +138,33 @@ impl Shell {
                     .child(
                         div()
                             .text_size(px(15.))
+                            .line_height(px(size::TITLE_LINE))
                             .text_color(t.text_on(Text::Main, Surface::TERMINAL))
-                            .child(title),
+                            .child(heading.title),
                     )
-                    .when_some(detail, |el, d| {
+                    .when_some(heading.detail, |el, d| {
                         el.child(
                             div()
                                 .text_sm()
+                                .line_height(px(size::DETAIL_LINE))
+                                .text_center()
+                                .line_clamp(detail_lines)
+                                .text_ellipsis()
                                 .text_color(t.text_on(Text::Muted, Surface::TERMINAL))
-                                .child(d),
+                                .child(SharedString::from(d)),
                         )
                     }),
             )
             .when(Self::saved(cx).hosts().is_empty(), |el| {
                 el.child(
                     div()
+                        .h(px(size::BUTTON))
                         .flex()
                         .gap(px(8.))
                         .child(
                             connections_ui::button_on(
                                 Ground::Terminal,
-                                "empty-main-new",
+                                "start-page-new",
                                 "New connection",
                                 true,
                                 &t,
@@ -164,7 +174,7 @@ impl Shell {
                         .child(
                             connections_ui::button_on(
                                 Ground::Terminal,
-                                "empty-main-import",
+                                "start-page-import",
                                 "Import from ~/.ssh/config…",
                                 false,
                                 &t,
@@ -174,8 +184,6 @@ impl Shell {
                 )
             })
             .when(shown_recent, |el| {
-                // The one block that may give up height, so a reason that wraps further than
-                // the count allowed for clips a recent row and never a command.
                 el.child(
                     list()
                         .flex_shrink(1.)
@@ -204,8 +212,8 @@ impl Shell {
             .role(Role::Button)
             .aria_label(host.label())
             .px(px(12.))
-            .py(px(4.))
-            .min_h(px(30.))
+            .py(px(size::RECENT_PAD_Y))
+            .min_h(px(size::RECENT_MIN))
             .rounded(px(10.))
             .flex()
             .flex_shrink_0()

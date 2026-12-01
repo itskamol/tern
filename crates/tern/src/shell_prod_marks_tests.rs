@@ -145,7 +145,7 @@ mod tabs {
     }
 
     #[test]
-    fn the_title_shortens_to_leave_room_for_the_mark() {
+    fn a_prod_tab_keeps_the_eighteen_characters_a_plain_tab_keeps() {
         let dir = tempfile::tempdir().unwrap();
         let mut shell = open(
             dir.path(),
@@ -153,8 +153,7 @@ mod tabs {
             &["production-database-01"],
         );
         let prod = infos(&mut shell).remove(0);
-        assert_eq!(prod.title(), "pro…base-01");
-        // The same name on a Host that is not prod keeps what it had.
+        assert_eq!(prod.title(), "produ…-database-01");
         let plain = TabInfo {
             prod: false,
             ..prod

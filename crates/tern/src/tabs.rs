@@ -63,7 +63,7 @@ pub fn bindings() -> Vec<KeyBinding> {
 pub struct TabInfo {
     /// What the tab is called and how many other panes it holds.
     pub heading: Heading,
-    /// The focused pane's Host is prod: the title shortens and the `PROD` mark follows it.
+    /// The focused pane's Host is prod: the `PROD` mark follows the title.
     pub prod: bool,
     /// The session's output is being written to a file.
     pub logging: bool,
@@ -85,10 +85,10 @@ impl TabInfo {
         &self.heading.text
     }
 
-    /// The title as the strip draws it: cut once in the middle, to fewer characters when the
-    /// mark takes room beside it.
+    /// The title as the strip draws it: cut once in the middle. A prod Tab keeps as many
+    /// characters; on a crowded strip the title's own box gives way before the mark does.
     pub fn title(&self) -> String {
-        shorten(self.label(), title_chars(self.prod))
+        shorten(self.label(), TITLE_CHARS)
     }
 
     /// The focused pane's dot.
@@ -101,18 +101,6 @@ impl TabInfo {
 const MIN_WIDTH: f32 = 72.;
 /// How many characters a title keeps before the middle is cut.
 const TITLE_CHARS: usize = 18;
-/// What a character of the title takes, in points, at the strip's text size.
-const TITLE_CHAR_WIDTH: f32 = 7.5;
-
-/// The characters a title keeps: the mark's room comes off them, so the title shortens before
-/// the mark is dropped.
-fn title_chars(prod: bool) -> usize {
-    if prod {
-        TITLE_CHARS - (prod_mark::room() / TITLE_CHAR_WIDTH).ceil() as usize
-    } else {
-        TITLE_CHARS
-    }
-}
 
 /// A tab's dots from its panes, in order; a pane with no session (a Files tab) is idle.
 pub fn tab_dots(panes: impl IntoIterator<Item = Option<Dot>>) -> Vec<Dot> {

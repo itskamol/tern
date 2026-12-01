@@ -152,21 +152,13 @@ impl Shell {
         let Some(session) = self.tabs.get(ix).and_then(|t| t.session().cloned()) else {
             return;
         };
-        #[cfg(test)]
-        let result = {
-            let dir = self.config_dir.as_deref().map(|d| d.join("sessions"));
-            session.update(cx, |s, cx| {
-                cx.notify();
-                match dir {
-                    Some(dir) => s.start_logging_in(&dir),
-                    None => s.start_logging(),
-                }
-            })
-        };
-        #[cfg(not(test))]
+        let dir = self.session_logs.clone();
         let result = session.update(cx, |s, cx| {
             cx.notify();
-            s.start_logging()
+            match dir {
+                Some(dir) => s.start_logging_in(&dir),
+                None => Err(std::io::Error::other("no home directory for the log")),
+            }
         });
         match result {
             // The file name, not the full path (it ran past the Alert), and a way to find it.

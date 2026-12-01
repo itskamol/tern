@@ -126,7 +126,7 @@ impl Shell {
                     .copied();
                 if let Some(host) = at.and_then(|ix| Self::saved(cx).hosts().get(ix).cloned()) {
                     self.clear_search(cx);
-                    self.connect_host(host, window, cx);
+                    self.connect_host(&host, window, cx);
                 }
             }
             _ => return,

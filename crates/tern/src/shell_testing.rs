@@ -85,12 +85,17 @@ impl TestShell {
                 false,
                 cx,
             );
-            open_main_window_in(
+            let window = open_main_window_in(
                 cx,
                 Some(dir.to_path_buf()),
                 Box::new(DiskTabs::new(Some(dir.to_path_buf()))),
             )
-            .unwrap()
+            .unwrap();
+            // A log the person starts goes in the test's folder, not the real log directory.
+            window
+                .update(cx, |s, _, _| s.session_logs = Some(dir.join("sessions")))
+                .unwrap();
+            window
         });
         app.run_until_parked();
         Self {
