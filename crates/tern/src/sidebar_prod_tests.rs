@@ -1,5 +1,5 @@
-//! A prod Host on the sidebar: the word VoiceOver reads after its name, and the `PROD` mark
-//! kept on a row too narrow for the mark and the address.
+//! A prod Host on the sidebar: the word VoiceOver reads after its name, and the room the `PROD`
+//! mark takes from the address and the name of a narrow row.
 #![allow(clippy::unwrap_used)]
 
 use super::a11y::host_label;
@@ -20,8 +20,8 @@ fn conn(name: &str, host: &str, tags: &[&str]) -> Connection {
     }
 }
 
-/// The one row of a sidebar `width` wide listing `c`.
-fn row(c: &Connection, width: f32) -> HostRow {
+/// The one row of a sidebar `width` wide listing `c`, and whether the list marks its Host prod.
+fn row(c: &Connection, width: f32) -> (HostRow, bool) {
     let live = live_of(&tabs_of([]));
     let input = SidebarInput {
         query: "",
@@ -31,7 +31,9 @@ fn row(c: &Connection, width: f32) -> HostRow {
         low_dpi: false,
     };
     let list = chrome_list(std::slice::from_ref(c), &live, &input);
-    list.sidebar.rows().next().unwrap().clone()
+    let row = list.sidebar.rows().next().unwrap().clone();
+    let prod = list.host(&row).prod;
+    (row, prod)
 }
 
 #[test]
@@ -49,33 +51,43 @@ fn a_prod_host_is_read_as_production_straight_after_its_name() {
 }
 
 #[test]
-fn a_narrow_row_drops_the_address_before_the_mark() {
+fn the_mark_takes_the_room_of_the_address_on_a_narrow_row() {
     // 224 is the narrowest sidebar. Beside the plain host's name `10.20.30.40` fits; the same
-    // row marked prod has less room, so the address goes and the mark stays.
-    let plain = row(&conn("web", "10.20.30.40", &["eu"]), 224.);
+    // row marked prod has less room, so the address goes.
+    let (plain, prod_plain) = row(&conn("web", "10.20.30.40", &["eu"]), 224.);
     assert_eq!(plain.address.as_deref(), Some("10.20.30.40"));
-    assert!(!plain.host.prod);
+    assert!(!prod_plain);
 
-    let prod = row(&conn("web", "10.20.30.40", &["prod"]), 224.);
-    assert!(prod.host.prod, "the mark stays");
+    let (prod, marked) = row(&conn("web", "10.20.30.40", &["prod"]), 224.);
+    assert!(marked);
     assert_eq!(prod.address, None);
 
     // Wide enough for both: both show.
-    let wide = row(&conn("web", "10.20.30.40", &["prod"]), 400.);
-    assert!(wide.host.prod);
+    let (wide, marked) = row(&conn("web", "10.20.30.40", &["prod"]), 400.);
+    assert!(marked);
     assert_eq!(wide.address.as_deref(), Some("10.20.30.40"));
 }
 
 #[test]
 fn the_mark_takes_room_from_a_long_name_before_it_is_shortened() {
     let name = "production-database-replica-01";
-    let plain = row(&conn(name, name, &[]), 224.);
-    let prod = row(&conn(name, name, &["prod"]), 224.);
-    assert!(prod.host.prod);
+    let (plain, _) = row(&conn(name, name, &[]), 224.);
+    let (prod, marked) = row(&conn(name, name, &["prod"]), 224.);
+    assert!(marked);
     assert!(
         prod.name.chars().count() < plain.name.chars().count(),
         "{} vs {}",
         prod.name,
         plain.name
     );
+}
+
+#[test]
+fn a_host_is_prod_on_the_sidebar_by_its_group_as_by_a_tag() {
+    let in_group = |group: &str| Connection {
+        group: Some(group.into()),
+        ..conn("web", "10.20.30.40", &[])
+    };
+    assert!(row(&in_group("Production"), 400.).1);
+    assert!(!row(&in_group("staging"), 400.).1);
 }

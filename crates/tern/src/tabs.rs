@@ -299,7 +299,7 @@ fn tab_pill(
     let popup = Surface::on(Ground::Popup, Fill::None);
     let dragged = DraggedTab {
         ix,
-        label: SharedString::from(shorten(tab.label(), TITLE_CHARS)),
+        label: SharedString::from(tab.title()),
         background: t.fill(popup),
         color: t.text_on(Text::Main, popup),
     };

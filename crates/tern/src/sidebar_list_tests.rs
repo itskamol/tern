@@ -2,7 +2,7 @@
 //! keyboard ↑/↓ movement, and grouped vs ungrouped row width/address fitting.
 #![allow(clippy::unwrap_used)]
 
-use crate::chrome_list::{RowFill, SidebarInput, row_inner_width};
+use crate::chrome_list::{RowFill, SidebarInput};
 use crate::connections::{self, Connection};
 use crate::host_live::HostLive;
 use crate::shell::testing::TestShell;
@@ -55,7 +55,7 @@ fn folded_groups_are_left_out_of_both_the_drawn_list_and_arrow_order() {
     assert_eq!(
         open.sidebar
             .rows()
-            .map(|r| r.host.name.as_str())
+            .map(|r| open.host(r).name.as_str())
             .collect::<Vec<_>>(),
         ["laptop", "ci", "web", "db"]
     );
@@ -75,7 +75,7 @@ fn folded_groups_are_left_out_of_both_the_drawn_list_and_arrow_order() {
     assert_eq!(
         list.sidebar
             .rows()
-            .map(|r| r.host.name.as_str())
+            .map(|r| list.host(r).name.as_str())
             .collect::<Vec<_>>(),
         ["laptop", "ci"]
     );
@@ -96,7 +96,7 @@ fn folded_groups_are_left_out_of_both_the_drawn_list_and_arrow_order() {
     assert_eq!(
         list.sidebar
             .rows()
-            .map(|r| (r.host.name.as_str(), r.fill))
+            .map(|r| (list.host(r).name.as_str(), r.fill))
             .collect::<Vec<_>>(),
         [
             ("laptop", RowFill::None),
@@ -142,11 +142,11 @@ fn up_and_down_arrows_in_the_window_walk_the_drawn_list_skipping_folded_groups()
 
     let selected_name = |shell: &mut TestShell| {
         shell.update(|s, window, cx| {
-            s.chrome_list(window, cx)
-                .sidebar
+            let list = s.chrome_list(window, cx);
+            list.sidebar
                 .rows()
                 .find(|r| r.fill == RowFill::Selected)
-                .map(|r| r.host.name.clone())
+                .map(|r| list.host(r).name.clone())
         })
     };
 
@@ -182,8 +182,6 @@ fn a_grouped_row_drops_an_address_that_fits_ungrouped_at_the_same_sidebar_width(
     let list = chrome(&narrow, &live, &input("", &[], None, 224., false));
     let plain = &list.sidebar.ungrouped[0];
     let nested = &list.sidebar.groups[0].rows[0];
-    assert_eq!(row_inner_width(224., false), 163.);
-    assert_eq!(row_inner_width(224., true), 151.);
     assert_eq!(plain.address.as_deref(), Some("103.50.20.106"));
     assert_eq!(plain.tip, None);
     assert_eq!(nested.address, None);

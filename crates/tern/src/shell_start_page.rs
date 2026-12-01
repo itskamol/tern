@@ -47,9 +47,9 @@ impl Shell {
 
     /// The Main area with no Tab open: the heading, the two buttons when nothing is saved, the
     /// recent Hosts and the commands.
-    pub(super) fn render_start_page(&self, page: StartPage, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_start_page(&self, page: &StartPage, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
-        let heading = page.heading;
+        let heading = &page.heading;
         let detail_lines = heading.detail_lines();
         let recent = page
             .recent
@@ -63,7 +63,7 @@ impl Shell {
         let command_surface = Surface::on(Ground::Terminal, Fill::Filled);
         let commands = page
             .commands
-            .into_iter()
+            .iter()
             .enumerate()
             .map(|(ix, row)| {
                 let id = row.id;
@@ -91,7 +91,7 @@ impl Shell {
                             .justify_end()
                             .text_sm()
                             .text_color(t.text_on(Text::Main, command_surface))
-                            .child(SharedString::from(row.chord)),
+                            .child(SharedString::from(row.chord.clone())),
                     )
                     .child(
                         div()
@@ -131,7 +131,7 @@ impl Shell {
                             .text_color(t.text_on(Text::Main, Surface::TERMINAL))
                             .child(heading.title),
                     )
-                    .when_some(heading.detail, |el, d| {
+                    .when_some(heading.detail.as_deref(), |el, d| {
                         el.child(
                             div()
                                 .text_sm()
@@ -139,7 +139,7 @@ impl Shell {
                                 .line_clamp(detail_lines)
                                 .text_ellipsis()
                                 .text_color(t.text_on(Text::Muted, Surface::TERMINAL))
-                                .child(SharedString::from(d)),
+                                .child(SharedString::from(d.to_owned())),
                         )
                     }),
             )
@@ -331,39 +331,68 @@ mod tests {
         assert_eq!(page(&mut shell).unwrap().commands[0].chord, shown);
     }
 
-    /// The window on `seed`'s folder after the command of the row `id` ran, with the folder it
-    /// keeps its files in, which lives as long as the window.
-    fn after_command(id: ShortcutId) -> (TestShell, tempfile::TempDir) {
+    /// The window on `seed`'s folder after the command of the page's row `at` ran, with the folder
+    /// it keeps its files in, which lives as long as the window. The command is the one the row
+    /// carries, as a click on it runs it.
+    fn after_command(at: usize) -> (TestShell, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         seed(dir.path());
         let mut shell = TestShell::open(dir.path());
         shell.draw();
+        let id = page(&mut shell).unwrap().commands[at].id;
         shell.update(|_, window, cx| Shell::run_start_command(id, window, cx));
         (shell, dir)
     }
 
     #[test]
     fn the_new_tab_row_s_command_opens_the_host_picker() {
-        let (shell, _dir) = after_command(ShortcutId::HostPicker);
+        let (shell, _dir) = after_command(0);
         assert!(shell.read(|s, _| s.picker.is_some()));
     }
 
     #[test]
     fn the_new_connection_row_s_command_opens_the_connection_form() {
-        let (shell, _dir) = after_command(ShortcutId::NewConnection);
+        let (shell, _dir) = after_command(1);
         assert!(shell.read(|s, _| s.form.is_some()));
     }
 
     #[test]
     fn the_files_tab_row_s_command_opens_the_files_tab() {
-        let (shell, _dir) = after_command(ShortcutId::BrowseFiles);
+        let (shell, _dir) = after_command(2);
         assert!(shell.read(|s, _| s.tabs.active_tab().is_some_and(|t| !t.is_session())));
     }
 
     #[test]
     fn the_open_settings_row_s_command_opens_settings() {
-        let (shell, _dir) = after_command(ShortcutId::Settings);
+        let (shell, _dir) = after_command(3);
         assert!(shell.read(|s, _| s.in_settings()));
+    }
+
+    #[test]
+    fn a_prod_host_among_the_recent_ones_is_marked_and_read_as_production() {
+        let dir = tempfile::tempdir().unwrap();
+        let prod = Connection {
+            tags: vec!["prod".into()],
+            ..host("web")
+        };
+        connections::save(dir.path(), &[prod, host("db")]).unwrap();
+        let mut opened = Recent::default();
+        opened.touch("db", 1);
+        opened.touch("web", 2);
+        opened.save(dir.path()).unwrap();
+        let mut shell = TestShell::open(dir.path());
+        let page = page(&mut shell).unwrap();
+        assert_eq!(
+            page.recent.iter().map(|h| h.prod).collect::<Vec<_>>(),
+            [true, false]
+        );
+        assert_eq!(
+            recent(&page),
+            [
+                "web, production, deploy@127.0.0.1:1",
+                "db, deploy@127.0.0.1:1"
+            ]
+        );
     }
 
     #[test]

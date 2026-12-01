@@ -1,6 +1,6 @@
 //! Host description: what the window shows of a Host (its name, address, short address,
 //! group, tags, prod and state), from a Saved connection, or from a name and an address when
-//! no Saved connection is behind it. Each place that draws a Host keeps its own layout and
+//! no Saved connection is behind it (the import sheet's rows). Each place that draws a Host keeps its own layout and
 //! width; the words come from here, so an address is written by one rule and a name is
 //! shortened by one. Reading `~/.ssh/config` is the caller's: this module is given values.
 
@@ -34,9 +34,8 @@ impl HostDescription {
         }
     }
 
-    /// A Host with no Saved connection behind it: one only in `~/.ssh/config`, or a Pane
-    /// opened under a name no Saved connection has, described from the address it dialled.
-    /// It has no group and no tags, so it is never prod.
+    /// A Host with no Saved connection behind it: a row of the import sheet, read from
+    /// `~/.ssh/config`. It has no group and no tags, so it is never prod.
     pub fn unsaved(
         name: &str,
         user: Option<&str>,
@@ -90,8 +89,9 @@ pub fn format_address(user: Option<&str>, host: &str, port: u16) -> String {
 }
 
 /// Whether a group and tags make a Host prod: one of them, whole and whatever its case, is
-/// `prod` or `production`. The one place the rule is written; the connection form asks it of
-/// what is typed before anything is saved.
+/// `prod` or `production`. The window's rule, written once here: every place the chrome marks a
+/// Host asks it, and the connection form asks it of what is typed before anything is saved. The
+/// Agent Decision card is outside it.
 pub fn marks_prod(group: Option<&str>, tags: &[String]) -> bool {
     let is_prod =
         |word: &str| word.eq_ignore_ascii_case("prod") || word.eq_ignore_ascii_case("production");
@@ -103,7 +103,8 @@ pub fn marks_prod(group: Option<&str>, tags: &[String]) -> bool {
 
 /// A name longer than `max_chars` loses its middle, not its end: Hosts named alike
 /// ("db-replica-01", "db-replica-02") usually differ at the end, which an end cut would drop.
-/// A name already shortened to `max_chars` comes back as it is.
+/// A name already shortened to `max_chars` comes back as it is, and so does any name when
+/// `max_chars` is under five: there is no room for a head, an ellipsis and a tail.
 pub fn shorten(name: &str, max_chars: usize) -> String {
     let count = name.chars().count();
     if count <= max_chars || max_chars < 5 {
@@ -212,23 +213,12 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_with_no_saved_connection_is_described_from_the_pane_and_its_session() {
-        // A typed address, and names no Saved connection has: never prod, with no group or tags.
-        for name in ["deploy@10.0.0.9:2222", "prod", "production", "preprod"] {
-            let d = HostDescription::unsaved(
-                name,
-                Some("deploy"),
-                "10.0.0.9",
-                2222,
-                Some(Dot::Connected),
-            );
-            assert_eq!(d.name, name);
-            assert_eq!(d.address, "deploy@10.0.0.9:2222");
-            assert_eq!(d.state, Some(Dot::Connected));
-            assert!(!d.prod, "{name}");
-            assert_eq!(d.group, None);
-            assert!(d.tags.is_empty());
-        }
+    fn a_saved_connection_is_prod_by_its_group_through_the_description() {
+        let prod = |group: &str| HostDescription::saved(&tagged(Some(group), &["eu"]), None).prod;
+        assert!(prod("Production"));
+        assert!(prod("prod"));
+        assert!(!prod("preprod"));
+        assert!(!prod("production-eu"));
     }
 
     #[test]

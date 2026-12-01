@@ -336,53 +336,6 @@ pub fn now() -> u64 {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::connections::Connection;
-
-    fn conn(name: &str, group: Option<&str>) -> Connection {
-        Connection {
-            name: name.into(),
-            host: format!("{name}.example.com"),
-            group: group.map(Into::into),
-            ..Connection::default()
-        }
-    }
-
-    fn visible_order(query: &str, connections: &[Connection], folded: &[String]) -> Vec<usize> {
-        use crate::tab_set::stand_in::{chrome_list, live_of, tabs_of};
-        chrome_list(
-            connections,
-            &live_of(&tabs_of([])),
-            &crate::chrome_list::SidebarInput {
-                query,
-                folded,
-                cursor: None,
-                width: crate::settings::SIDEBAR_DEFAULT,
-                low_dpi: false,
-            },
-        )
-        .sidebar
-        .visible_order()
-    }
-
-    #[test]
-    fn arrows_walk_the_rows_in_screen_order_skipping_folded_groups() {
-        let all = [
-            conn("web", Some("prod")),
-            conn("laptop", None),
-            conn("db", Some("prod")),
-            conn("ci", Some("build")),
-        ];
-        assert_eq!(visible_order("", &all, &[]), [1, 3, 0, 2]);
-        assert_eq!(visible_order("", &all, &["prod".into()]), [1, 3]);
-        assert_eq!(visible_order("  ", &all, &["build".into()]), [1, 0, 2]);
-    }
-
-    #[test]
-    fn with_a_query_the_arrows_walk_the_matches_even_in_folded_groups() {
-        let all = [conn("web", Some("prod")), conn("laptop", None)];
-        assert_eq!(visible_order("web", &all, &["prod".into()]), [0]);
-    }
-
     fn aliases(r: &Recent) -> Vec<&str> {
         r.aliases().collect()
     }

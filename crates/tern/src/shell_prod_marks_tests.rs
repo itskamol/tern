@@ -137,7 +137,7 @@ mod tabs {
     }
 
     #[test]
-    fn a_prod_tab_keeps_the_eighteen_characters_a_plain_tab_keeps() {
+    fn a_prod_tab_s_title_is_cut_once_in_the_middle_to_eighteen_characters() {
         let dir = tempfile::tempdir().unwrap();
         let mut shell = open(
             dir.path(),
@@ -145,12 +145,9 @@ mod tabs {
             &["production-database-01"],
         );
         let prod = infos(&mut shell).remove(0);
+        assert!(prod.prod);
         assert_eq!(prod.title(), "produ…-database-01");
-        let plain = TabInfo {
-            prod: false,
-            ..prod
-        };
-        assert_eq!(plain.title(), "produ…-database-01");
+        assert_eq!(prod.title().chars().count(), 18);
     }
 }
 
@@ -242,7 +239,7 @@ mod broadcast {
     }
 
     #[test]
-    fn the_source_is_not_listed_and_a_row_not_connected_says_so_without_losing_the_mark() {
+    fn the_source_is_not_listed() {
         let dir = tempfile::tempdir().unwrap();
         let mut shell = open(dir.path(), &["web", "staging"]);
         let rows = shell.update(|s, window, cx| {
@@ -250,8 +247,57 @@ mod broadcast {
             let source = s.tabs[1].id;
             s.broadcast_rows(source, &list, cx)
         });
-        assert_eq!(rows.len(), 1);
-        assert_eq!((rows[0].prod, rows[0].live), (true, false));
+        assert_eq!(rows.iter().map(|r| r.ix).collect::<Vec<_>>(), [0]);
+        assert_eq!(rows[0].label, "web");
+    }
+
+    #[test]
+    fn a_row_not_connected_says_so_without_losing_the_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = open(dir.path(), &["web", "staging"]);
+        let rows = shell.update(|s, window, cx| {
+            let list = s.chrome_list(window, cx);
+            let source = s.tabs[1].id;
+            s.broadcast_rows(source, &list, cx)
+        });
+        assert_eq!(rows[0].spoken(), "web, production, not connected");
+        assert!(rows[0].prod && !rows[0].live);
+    }
+
+    /// `web` (prod) and `staging` as one Tab split in two, `focus_web` saying which pane holds
+    /// the focus, beside a second Tab `scratch` to broadcast from.
+    fn split(dir: &std::path::Path, focus_web: bool) -> TestShell {
+        let mut shell = open(dir, &["scratch", "web"]);
+        let first = shell.read(|s, _| s.focused_pane().unwrap());
+        let spec = crate::shell::testing::spec("deploy@10.0.0.2");
+        shell.update(|s, window, cx| {
+            s.split_with(
+                first,
+                crate::split::Direction::Right,
+                crate::session::Launch::SshIdle(spec),
+                "staging",
+                window,
+                cx,
+            );
+        });
+        if focus_web {
+            shell.update(|s, window, cx| s.focus_pane(first, window, cx));
+        }
+        shell
+    }
+
+    #[test]
+    fn a_split_tab_s_row_is_marked_by_the_host_of_its_focused_pane() {
+        for (focus_web, prod) in [(false, false), (true, true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut shell = split(dir.path(), focus_web);
+            let rows = shell.update(|s, window, cx| {
+                let list = s.chrome_list(window, cx);
+                let source = s.tabs[0].id;
+                s.broadcast_rows(source, &list, cx)
+            });
+            assert_eq!(rows[0].prod, prod, "focus on web: {focus_web}");
+        }
     }
 }
 
@@ -297,5 +343,47 @@ mod status_line {
             s.tabs.activate(1);
             assert!(!s.active_host_is_prod(&list));
         });
+    }
+
+    #[test]
+    fn the_status_line_of_a_split_tab_asks_the_host_of_its_focused_pane() {
+        let dir = tempfile::tempdir().unwrap();
+        connections::save(
+            dir.path(),
+            &[
+                saved("web", "10.0.0.5", &["prod"]),
+                saved("staging", "10.0.0.6", &["preprod"]),
+            ],
+        )
+        .unwrap();
+        let mut shell = TestShell::open(dir.path());
+        let open = |shell: &mut TestShell, name: &str| {
+            let spec = crate::shell::testing::spec("deploy@10.0.0.1");
+            shell.update(|s, window, cx| {
+                s.open_tab(crate::session::Launch::SshIdle(spec), name, window, cx);
+            });
+        };
+        open(&mut shell, "web");
+        let web = shell.read(|s, _| s.focused_pane().unwrap());
+        let spec = crate::shell::testing::spec("deploy@10.0.0.2");
+        shell.update(|s, window, cx| {
+            s.split_with(
+                web,
+                crate::split::Direction::Right,
+                crate::session::Launch::SshIdle(spec),
+                "staging",
+                window,
+                cx,
+            );
+        });
+        let asks = |shell: &mut TestShell| {
+            shell.update(|s, window, cx| {
+                let list = s.chrome_list(window, cx);
+                s.active_host_is_prod(&list)
+            })
+        };
+        assert!(!asks(&mut shell), "the new pane, on staging, has the focus");
+        shell.update(|s, window, cx| s.focus_pane(web, window, cx));
+        assert!(asks(&mut shell), "the focus is back on web");
     }
 }

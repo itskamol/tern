@@ -1,5 +1,6 @@
-//! The `PROD` mark: how a prod Host is marked wherever the window shows it. One drawing, so a
-//! place that lists a Host only chooses where the mark goes and how much room it keeps.
+//! The `PROD` mark: how the chrome marks a prod Host. The one drawing of it in the chrome, so a
+//! place that lists a Host only chooses where the mark goes and how much room it keeps. The
+//! Agent Decision card is outside it.
 
 use gpui::{FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
 
