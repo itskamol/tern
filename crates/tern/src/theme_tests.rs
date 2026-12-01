@@ -297,6 +297,52 @@ fn the_walk_reaches_every_wash() {
     assert!(reached(Wash::Log) && reached(Wash::Broadcast) && reached(Wash::Selection));
 }
 
+#[test]
+fn a_tabs_wash_is_listed_on_a_tabs_surfaces_and_a_selection_on_a_fields_only() {
+    use surface::{Fill, Ground, Status, Wash};
+    let on = Surface::on;
+    // A Tab at rest, under the pointer, active, and under a drag that would land on it.
+    let tab = [
+        on(Ground::Window, Fill::None),
+        on(Ground::Window, Fill::Hover),
+        on(Ground::Window, Fill::Active),
+        on(Ground::Window, Fill::DropTarget),
+    ];
+    // Every surface a text field is built on (`Theme::input_colors_on`).
+    let field = [
+        Surface::WINDOW,
+        Surface::POPUP,
+        Surface::SEARCH_FIELD,
+        Surface::POPUP_FIELD,
+        Surface::CARD_FIELD,
+        Surface::TERMINAL_FIELD,
+        Surface::TAB_FIELD,
+        on(Ground::Terminal, Fill::Active),
+        on(Ground::Terminal, Fill::UploadPicked),
+    ];
+    let bases = |w: Wash| -> Vec<Surface> {
+        Surface::all()
+            .filter(|s| s.wash == Some(w))
+            .map(|s| Surface { wash: None, ..s })
+            .collect()
+    };
+    for w in [Wash::Log, Wash::Broadcast] {
+        let mut got = bases(w);
+        got.sort_by_key(|s| format!("{s:?}"));
+        let mut want = tab.to_vec();
+        want.sort_by_key(|s| format!("{s:?}"));
+        assert_eq!(got, want, "{w:?}");
+    }
+    let mut got = bases(Wash::Selection);
+    got.sort_by_key(|s| format!("{s:?}"));
+    let mut want = field.to_vec();
+    want.sort_by_key(|s| format!("{s:?}"));
+    assert_eq!(got, want);
+    // The general status wash stays general: on a Settings button as on the window.
+    let button = on(Ground::Window, Fill::Button);
+    assert!(bases(Wash::Status(Status::Danger)).contains(&button));
+}
+
 /// Each channel of `a` within one 8-bit step of `b`: the palette's HSL round trip may land
 /// a channel one step off a value worked out in RGB.
 pub(crate) fn near(a: u32, b: u32) -> bool {

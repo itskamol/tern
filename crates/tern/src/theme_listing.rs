@@ -2,7 +2,7 @@
 //! The match is exhaustive, so a new ground or fill does not build until what it carries is
 //! listed here, and `Surface::all` walks every variant there is.
 
-use super::{Fill, Ground, Mark, Status, Surface, Text};
+use super::{Fill, Ground, Mark, Status, Surface, Text, Wash};
 
 use Mark::{Faint, Icon};
 use Text::{Main, MenuRow, Muted, Placeholder, RowName, Secondary, SyncWord, Title};
@@ -54,12 +54,44 @@ const ALL_MARKS: &[Mark] = &[
     ACCENT_MARK,
 ];
 
+/// A Tab at rest, under the pointer, active, and under a drag that would land on it: where its
+/// LOG and BCAST badges are drawn.
+const TAB: &[(Ground, Fill)] = &[
+    (Ground::Window, Fill::None),
+    (Ground::Window, Fill::Hover),
+    (Ground::Window, Fill::Active),
+    (Ground::Window, Fill::DropTarget),
+];
+
+/// Every surface a text field is built on (`Theme::input_colors_on`): where a selection is drawn.
+const FIELD: &[(Ground, Fill)] = &[
+    (Ground::Window, Fill::None),
+    (Ground::Popup, Fill::None),
+    (Ground::Window, Fill::Field),
+    (Ground::Popup, Fill::Hover),
+    (Ground::Window, Fill::CardField),
+    (Ground::Terminal, Fill::Hover),
+    (Ground::Window, Fill::Active),
+    (Ground::Terminal, Fill::Active),
+    (Ground::Terminal, Fill::UploadPicked),
+];
+
 /// What `surface` carries. A washed surface carries main only, and only over a fill that
-/// carries text: a solid fill takes no wash.
+/// carries text: a solid fill takes no wash. A status wash may lie on any such fill; a Tab's
+/// washes lie on a Tab, a selection in a text field.
 pub(super) fn listed(surface: Surface) -> Listed {
-    if surface.wash.is_some() {
+    if let Some(wash) = surface.wash {
+        let at = (surface.ground, surface.fill);
+        let reaches = match wash {
+            Wash::Status(_) => true,
+            Wash::Log | Wash::Broadcast => TAB.contains(&at),
+            Wash::Selection => FIELD.contains(&at),
+        };
         let base = listed(Surface::on(surface.ground, surface.fill));
-        return if matches!(surface.fill, Fill::Danger | Fill::Accent) || base.texts.is_empty() {
+        return if !reaches
+            || matches!(surface.fill, Fill::Danger | Fill::Accent)
+            || base.texts.is_empty()
+        {
             NOTHING
         } else {
             texts(&[Main])
