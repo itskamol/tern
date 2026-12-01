@@ -20,7 +20,7 @@ use super::{
     ToggleBroadcast, ToggleFilesPanel, ToggleSessionLogging, ToggleSidebar,
 };
 use crate::chrome::{self, SidebarResize};
-use crate::chrome_list::ChromeList;
+use crate::chrome_list::{ChromeList, SyncPill};
 use crate::host_live::HostLive;
 use crate::picker::{self, ToggleHostPicker};
 use crate::settings;
@@ -55,10 +55,13 @@ impl Shell {
     /// What the chrome lists, as it is drawn now.
     pub(super) fn chrome_list(&self, window: &Window, cx: &App) -> ChromeList {
         let live = HostLive::of(&self.tabs, |p| p.session().map(|s| s.read(cx).dot()));
+        let sync = crate::sync_module::SyncModule::global(cx).read(cx);
+        let sync_pill = SyncPill::of(sync.busy(), sync.outcome());
         ChromeList::of(
             Self::saved(cx).hosts(),
             &live,
             self.sidebar_selection(window, cx),
+            sync_pill,
         )
     }
 
