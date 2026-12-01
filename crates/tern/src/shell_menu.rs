@@ -310,6 +310,7 @@ impl Shell {
         }
     }
 
+    /// The labels of the open menu's actions, in order; separators left out.
     #[cfg(test)]
     pub(super) fn menu_labels(&self) -> Vec<String> {
         self.context_menu

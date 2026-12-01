@@ -182,7 +182,8 @@ impl TestShell {
     }
 
     /// Draws a frame and says how many animation frames the window asks for next: how many
-    /// things on the screen are in motion. Nothing is asked for while the screen is still.
+    /// things on the screen are in motion. A window's first frame asks for one more on its own,
+    /// so a test of a still screen draws once before it counts.
     pub fn frames_asked(&mut self) -> usize {
         let handle: gpui::AnyWindowHandle = self.window.into();
         let asked = self.app.update(|cx| {

@@ -67,7 +67,8 @@ pub fn draw(id: impl Into<ElementId>, dot: Dot, size: f32, t: &Theme) -> AnyElem
 #[allow(clippy::unwrap_used)]
 mod tests {
     //! The status dot where a person sees it: the sidebar, a Tab and the status line, drawn in the
-    //! main window opened on a folder the test passes in.
+    //! main window opened on a folder the test passes in. The contrast tests draw nothing: they
+    //! ask the palettes for the colours.
 
     use crate::connections::{self, Connection};
     use crate::indicator::Dot;
