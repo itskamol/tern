@@ -157,7 +157,7 @@ does not. See `docs/ui.md` and the project memory on verifying by eye.
 ## Running everything
 
 ```sh
-scripts/gates.sh                             # what a push must pass, one line per gate (about three minutes)
+scripts/gates.sh                             # what a push must pass, one line per gate (about a minute)
 cargo test --workspace                       # the suite
 scripts/test-gate.sh                         # the suite as the push gate runs it: a hung test is stopped and named
 scripts/slow-tests.sh                        # the same run with every test timed: which ones take the time
