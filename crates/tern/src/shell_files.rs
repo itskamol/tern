@@ -13,6 +13,7 @@ use crate::files_tab::{FilesView, HostAccess};
 use crate::messages::Work;
 use crate::shell::connections_ui::button;
 use crate::statusline;
+use crate::tab_set::Paned as _;
 use crate::transfers::{self, Finished};
 
 /// The first live connection among `sessions` (label, connection) whose label is `label`: a
@@ -47,7 +48,7 @@ impl Shell {
             .tabs
             .get(from)
             .filter(|t| t.is_session())
-            .map(|t| t.alias.clone())
+            .map(|t| t.front().host().to_owned())
             .and_then(|alias| {
                 let access = self.host_access(&alias, cx)?;
                 Some((alias, access))
@@ -300,6 +301,10 @@ impl Shell {
         Some(self.sheet(window, card))
     }
 }
+
+#[cfg(test)]
+#[path = "shell_files_tests.rs"]
+mod files_tests;
 
 #[cfg(test)]
 mod tests {
