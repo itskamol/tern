@@ -154,7 +154,11 @@ fn a_click_on_a_recent_host_opens_a_tab_on_it_and_makes_it_the_newest() {
     let mut shell = TestShell::open(dir.path());
     shell.update(|s, window, cx| s.connect_recent("db", window, cx));
     assert_eq!(
-        shell.read(|s, _| s.tabs.iter().map(|t| t.alias.clone()).collect::<Vec<_>>()),
+        shell.read(|s, _| s
+            .tabs
+            .iter()
+            .map(|t| t.front().host.clone())
+            .collect::<Vec<_>>()),
         ["db"]
     );
     assert_eq!(shell.read(|s, _| s.recent_aliases())[0], "db");
