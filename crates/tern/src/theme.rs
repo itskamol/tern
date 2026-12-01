@@ -85,12 +85,6 @@ pub struct Look {
     pub standard_density: bool,
 }
 
-/// `retina` normally, `standard` on a 1x display: used for opacities that need a step more
-/// contrast where grayscale-only text is thin.
-pub fn by_dpi(retina: f32, standard: f32) -> f32 {
-    if low_dpi() { standard } else { retina }
-}
-
 const ANSI_DARK: [u32; 16] = [
     0x242424, 0xf87171, 0x4ade80, 0xfacc15, 0x60a5fa, 0xc084fc, 0x22d3ee, 0xd4d4d8, 0x52525b,
     0xfca5a5, 0x86efac, 0xfde047, 0x93c5fd, 0xd8b4fe, 0x67e8f9, 0xfafafa,
