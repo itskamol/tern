@@ -12,8 +12,10 @@ use tern_ssh::{ConnectSpec, HostEntry};
 
 use super::*;
 
-/// Where a Session's Pane is: its Tab's slot and id, its own id and its Host's name.
-struct PaneAt {
+/// Where the Pane of a Session that ended is: its Tab's slot and id, its own id and its Host's
+/// name.
+#[derive(Debug)]
+struct EndedAt {
     slot: usize,
     tab: TabId,
     pane: PaneId,
@@ -32,8 +34,8 @@ impl Shell {
         {
             let session = self
                 .tabs
-                .get(ix)
-                .and_then(|t| t.pane(pane)?.session().cloned());
+                .pane_at(tab, pane)
+                .and_then(|p| p.session().cloned());
             if let Some(session) = session {
                 session.update(cx, |s, cx| {
                     if s.status().is_dormant() {
@@ -132,14 +134,14 @@ impl Shell {
             if status == Status::Closed && last != Status::Closed {
                 let found = shell.tabs.iter().enumerate().find_map(|(slot, tab)| {
                     let pane = tab.panes().iter().find(|p| p.session() == Some(&session))?;
-                    Some(PaneAt {
+                    Some(EndedAt {
                         slot,
                         tab: tab.id,
                         pane: pane.id,
                         host: pane.host.clone(),
                     })
                 });
-                if let Some(PaneAt {
+                if let Some(EndedAt {
                     tab: tab_id,
                     pane: pane_id,
                     host,

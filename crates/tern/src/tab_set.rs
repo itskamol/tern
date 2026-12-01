@@ -210,6 +210,11 @@ impl<P: Paned> TabSet<P> {
         self.tabs.is_empty()
     }
 
+    /// The Pane `pane` of the Tab `tab`.
+    pub fn pane_at(&self, tab: TabId, pane: PaneId) -> Option<&P> {
+        self.tabs.iter().find(|t| t.id == tab)?.pane(pane)
+    }
+
     pub fn get(&self, ix: usize) -> Option<&Tab<P>> {
         self.tabs.get(ix)
     }

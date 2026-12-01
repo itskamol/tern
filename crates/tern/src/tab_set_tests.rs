@@ -710,3 +710,19 @@ fn a_number_with_no_pane_names_none() {
     assert_eq!(tab.pane_numbered(3), None);
     assert_eq!(tab.pane_numbered(0), None);
 }
+
+#[test]
+fn a_pane_is_found_by_its_tab_and_its_id_and_by_nothing_else() {
+    let (mut tabs, _) = set(&["a", "b"]);
+    let id = tabs.new_pane_id();
+    let second_tab = tabs.get(1).unwrap().id;
+    tabs.split(2, Direction::Right, stand_in(id, "c"), floor())
+        .unwrap();
+
+    assert_eq!(tabs.pane_at(second_tab, id).map(Paned::host), Some("c"));
+    assert!(
+        tabs.pane_at(second_tab, 1).is_none(),
+        "1 is in the other Tab"
+    );
+    assert!(tabs.pane_at(99, id).is_none(), "no such Tab");
+}
