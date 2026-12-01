@@ -53,6 +53,8 @@ objc2-user-notifications = { version = "0.3.2", default-features = false, featur
 dev-keys = []
 
 [dev-dependencies]
+# The tests seal vaults, PINs and bundles; at the real work factor each costs seconds.
+tern-vault = { workspace = true, features = ["cheap-seals"] }
 tempfile = "3"
 # Layout and scroll tests drive a real gpui window through its test platform.
 gpui = { package = "gpui-pre", version = "=0.3.8", features = ["test-support"] }

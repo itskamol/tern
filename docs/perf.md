@@ -219,7 +219,7 @@ The vault scene cannot open a vault with a shipped binary and no typing: the Key
 person's and typed input needs an Accessibility grant a script does not have. That scene runs a copy
 whose binary is built from the same tree with `--features dev-keys`, which compiles in the
 `TERN_DEV_KEYS` replay (`devkeys.rs`) that types the passphrase of a vault written by
-`crates/tern/examples/throwaway_vault.rs` into the prompt of a host with a vault key. The feature is
+`crates/tern-vault/examples/throwaway_vault.rs` into the prompt of a host with a vault key. The feature is
 off by default and the script refuses a bundle whose binary carries the replay, so the other scenes
 and every shipped build are as shipped.
 

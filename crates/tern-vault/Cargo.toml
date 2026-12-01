@@ -15,6 +15,12 @@ ssh-key.workspace = true
 thiserror = "2"
 zeroize = { version = "1", features = ["derive"] }
 
+[features]
+# Seals at a low work factor, for the tests of other crates. Only a `[dev-dependencies]` table
+# may turn it on (`scripts/check-craft.sh`), a build without debug assertions refuses it, and
+# the app refuses to start when it was built with it (`cap::CHEAP_SEALS`).
+cheap-seals = []
+
 [dev-dependencies]
 tempfile = "3"
 proptest = "1"

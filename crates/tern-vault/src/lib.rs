@@ -11,7 +11,7 @@
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-mod cap;
+pub mod cap;
 mod gate;
 pub mod keys;
 pub mod pin;
@@ -110,7 +110,7 @@ impl Vault {
         Self {
             passphrase,
             entries: Vec::new(),
-            work_factor: WORK_FACTOR,
+            work_factor: cap::sealed_at(WORK_FACTOR),
         }
     }
 
@@ -160,7 +160,7 @@ impl Vault {
         Ok(Self {
             passphrase,
             entries,
-            work_factor: WORK_FACTOR,
+            work_factor: cap::sealed_at(WORK_FACTOR),
         })
     }
 
@@ -206,7 +206,7 @@ impl Vault {
         current: SecretString,
         new: SecretString,
     ) -> Result<Vault, VaultError> {
-        Self::change_passphrase_with(path, current, new, WORK_FACTOR)
+        Self::change_passphrase_with(path, current, new, cap::sealed_at(WORK_FACTOR))
     }
 
     fn change_passphrase_with(
