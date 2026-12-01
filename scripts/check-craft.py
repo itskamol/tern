@@ -27,13 +27,15 @@ longer form such as `#[cfg(all(test, unix))] mod`) in any other file.
    `mark_on(..)` and their `_hover` and `_each` forms), the call wrapped over lines or not;
    and no text colour (the argument of `text_color(`, or a style's `color: Some(..)`) that
    reads a palette colour off the theme anywhere in it (`t.muted`,
-   `if a { t.muted } else { th.text }`, `self.theme.danger.opacity(0.8)` and the like). A
+   `if a { t.muted } else { th.text }`, `self.theme.danger.opacity(0.8)`, `palette.accent`:
+   whatever the receiver is called). A
    status colour given an opacity is a fill elsewhere (`.bg(t.accent.opacity(0.22))`) and is
    left alone there. A text asks `Theme::text_on` for its colour on a named surface, so the
    theme's contrast test knows it. A colour put in a variable first is not seen. The opacity
    half holds in every file; the Agents' files keep the palette they read and are left out of
-   the other half by name; the snackbar and the drag of files draw on colours of their own,
-   not the palette's. `--self-test` runs the rule on the samples in scripts/craft-fixtures/
+   the other half by name, and so is the Alert's file (`shell_toast.rs`), whose colours are its
+   own and not the palette's; the drag of files draws on white. An element's own opacity
+   (`div().opacity(..)`) is not a text colour and is left alone. `--self-test` runs the rule on the samples in scripts/craft-fixtures/
    and says whether it finds each break they mark, and nothing else.
 
 Run from the repository root. Prints one line per break and exits 1 when there is one.
@@ -61,7 +63,7 @@ OPACITY_NEXT = re.compile(r"(?:\s|//[^\n]*)*\.opacity\(")
 TEXT_COLOUR_AT = re.compile(r"\.text_color\(|\bcolor\s*:\s*Some\(")
 # Rule 10: a palette colour read off the theme, anywhere in a text colour's argument.
 PALETTE_COLOUR = re.compile(
-    r"\b(?:t|th|theme|self\.theme)\s*\.\s*"
+    r"[\w)\]]\s*\.\s*"
     r"(?:text|muted|faint|on_accent|danger|warning|success|accent)\b(?!\s*\()"
 )
 # A character literal, so `'('` is not counted as a parenthesis.
@@ -119,6 +121,9 @@ def argument(code, open_at):
 
 # Where a text colour may be made: the theme.
 THEME_FILES = {"theme.rs", "theme_surface.rs"}
+# The Alert's file: its colours are its own (seed-design's inverted surface), named like the
+# palette's.
+OWN_COLOURS = {"shell_toast.rs"}
 # The Agents' files, which keep the palette they read.
 AGENTS_FILES = {
     "agent_menu.rs",
@@ -148,7 +153,7 @@ def check_text_colours(path, lines, tests_from):
         for m in ASKED.finditer(code)
         if OPACITY_NEXT.match(code, closing(code, m.end()) + 1)
     ]
-    if name in AGENTS_FILES or "/agents/" in path:
+    if name in AGENTS_FILES or name in OWN_COLOURS or "/agents/" in path:
         return found
     found += [
         f"a text colour is read off the palette at a draw site, not asked on a surface: {path}:{line(m.start())}"
@@ -170,6 +175,7 @@ def self_test():
     for sample, stands_for in [
         ("rule10.rs", "crates/tern/src/fixture.rs"),
         ("rule10_agents.rs", "crates/tern/src/agents/fixture.rs"),
+        ("rule10_own_colours.rs", "crates/tern/src/shell_toast.rs"),
     ]:
         lines = open(f"{FIXTURES}/{sample}", encoding="utf-8").read().split("\n")
         want = {n for n, text in enumerate(lines, 1) if EXPECT in text}

@@ -441,13 +441,11 @@ impl Shell {
             })
             // Only a split tab marks its focus; a lone pane would just wear a frame.
             .when(split, |el| {
-                el.border(px(FOCUS_BORDER))
-                    .border_color(if focused {
-                        t.accent
-                    } else {
-                        transparent_black()
-                    })
-                    .when(!focused, |el| el.opacity(UNFOCUSED_OPACITY))
+                el.border(px(FOCUS_BORDER)).border_color(if focused {
+                    t.accent
+                } else {
+                    transparent_black()
+                })
             })
             // Before the terminal sees the click, so selecting text in a pane also gives it the
             // keyboard.
@@ -461,18 +459,27 @@ impl Shell {
                 cx.listener(move |s, from: &DraggedHost, w, cx| s.drop_host(id, from.ix, w, cx)),
             )
             .on_drop(cx.listener(move |s, rows: &DraggedRows, w, cx| s.drop_rows(id, rows, w, cx)))
-            .child(match &pane.content {
-                Content::Session(term) => {
-                    tern_term::TerminalView::cached_child(&term.session.read(cx).view)
-                        .into_any_element()
-                }
-                Content::Files(files) => files.clone().into_any_element(),
-            })
-            .when_some(hint, |el, side| el.child(drop_zone(side, &t)))
-            // Only during a drag, so the layer is never over the terminal's mouse otherwise.
-            .when(
-                cx.has_active_drag() && matches!(pane.content, Content::Session(_)),
-                |el| el.child(rows_drop_zone(&t)),
+            // An unfocused pane of a split is dimmed; its badges below are drawn over it at full
+            // strength, as the theme's contrast test checks them.
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .when(split && !focused, |el| el.opacity(UNFOCUSED_OPACITY))
+                    .child(match &pane.content {
+                        Content::Session(term) => {
+                            tern_term::TerminalView::cached_child(&term.session.read(cx).view)
+                                .into_any_element()
+                        }
+                        Content::Files(files) => files.clone().into_any_element(),
+                    })
+                    .when_some(hint, |el, side| el.child(drop_zone(side, &t)))
+                    // Only during a drag, so the layer is never over the terminal's mouse
+                    // otherwise.
+                    .when(
+                        cx.has_active_drag() && matches!(pane.content, Content::Session(_)),
+                        |el| el.child(rows_drop_zone(&t)),
+                    ),
             )
             .when(asking, |el| el.child(password_badge(combo, &t)))
             .when_some(
