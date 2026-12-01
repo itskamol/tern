@@ -298,3 +298,16 @@ fn a_broadcast_row_picks_its_tab_after_the_list_changed_under_it() {
 
     assert!(shell.read(|s, _| s.broadcast.as_ref().unwrap().targets == [gamma]));
 }
+
+#[test]
+fn a_broadcast_row_whose_tab_closed_picks_nothing() {
+    let (mut shell, _dir) = two_tabs();
+    let alpha = shell.read(|s, _| s.tabs[0].id);
+    shell.update(|s, _, cx| s.open_broadcast_picker(1, gpui::Point::default(), cx));
+    // The row's own Tab closes between the frame and the click.
+    shell.update(|s, window, cx| s.close_tab_at(0, window, cx));
+
+    shell.update(|s, _, cx| s.toggle_broadcast_target(alpha, cx));
+
+    assert!(shell.read(|s, _| s.broadcast.as_ref().unwrap().targets.is_empty()));
+}

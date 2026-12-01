@@ -166,6 +166,10 @@ impl Shell {
     }
 
     pub(crate) fn toggle_broadcast_target(&mut self, id: TabId, cx: &mut Context<Self>) {
+        // A row drawn for a Tab that has closed since picks nothing.
+        if !self.tabs.iter().any(|t| t.id == id) {
+            return;
+        }
         if let Some(broadcast) = self.broadcast.as_mut() {
             broadcast.toggle(id);
         }
