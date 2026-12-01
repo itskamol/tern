@@ -17,12 +17,15 @@ pub struct HostState {
     /// Each Session on the Host, in strip order and each Tab's reading order, with its state.
     sessions: Vec<(PaneAt, Dot)>,
     keyboard: bool,
+    /// The Active tab and its Focused pane: where a choice among equal Sessions starts.
+    front: Option<PaneAt>,
 }
 
 /// A Host no Pane is on.
 static NONE: HostState = HostState {
     sessions: Vec::new(),
     keyboard: false,
+    front: None,
 };
 
 impl HostState {
@@ -30,11 +33,23 @@ impl HostState {
         &self.sessions
     }
 
-    /// The Session the Host's state comes from: the first in the state that comes first.
+    /// The Session the Host's state comes from: one in the state that comes first. Of several
+    /// in it, the Active tab's Focused pane if it is one, else the first in reading order in
+    /// the Active tab, else the first in reading order in the last Tab of the strip that has
+    /// one. The row's dot and the connect action both read this.
     pub fn source(&self) -> Option<(PaneAt, Dot)> {
-        self.sessions()
-            .iter()
-            .min_by_key(|(_, dot)| rank(*dot))
+        let top = self.sessions().iter().map(|(_, dot)| rank(*dot)).min()?;
+        let shown = || {
+            self.sessions()
+                .iter()
+                .filter(move |(_, dot)| rank(*dot) == top)
+        };
+        let active = self.front.map(|(tab, _)| tab);
+        let last = shown().last().map(|((tab, _), _)| *tab);
+        shown()
+            .find(|(at, _)| Some(*at) == self.front)
+            .or_else(|| shown().find(|((tab, _), _)| Some(*tab) == active))
+            .or_else(|| shown().find(|((tab, _), _)| Some(*tab) == last))
             .copied()
     }
 
@@ -72,10 +87,15 @@ impl HostLive {
                     .push(((tab.id, pane.pane_id()), dot));
             }
         }
-        if let Some(front) = tabs.active_tab().map(|tab| tab.front())
-            && let Some(host) = hosts.get_mut(front.host())
-        {
-            host.keyboard = front.is_session();
+        if let Some(tab) = tabs.active_tab() {
+            let front = tab.front();
+            let at = (tab.id, front.pane_id());
+            for host in hosts.values_mut() {
+                host.front = Some(at);
+            }
+            if let Some(host) = hosts.get_mut(front.host()) {
+                host.keyboard = front.is_session();
+            }
         }
         Self { hosts }
     }
