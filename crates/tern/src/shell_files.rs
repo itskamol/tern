@@ -113,6 +113,7 @@ impl Shell {
             None => (self.read_address)(alias),
         }
         .ok()?;
+        let spec = self.dialled(spec);
         let label = statusline::host_label(&spec.user, &spec.host, spec.port);
         let session = live_session_for(
             &self.tabs,
