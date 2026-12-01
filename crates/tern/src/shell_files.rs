@@ -110,7 +110,7 @@ impl Shell {
     pub(crate) fn host_access(&self, alias: &str, cx: &App) -> Option<HostAccess> {
         let spec = match Self::saved(cx).hosts().iter().find(|h| h.alias == alias) {
             Some(host) => ConnectSpec::from_host_entry(host),
-            None => ConnectSpec::parse(alias),
+            None => (self.read_address)(alias),
         }
         .ok()?;
         let label = statusline::host_label(&spec.user, &spec.host, spec.port);

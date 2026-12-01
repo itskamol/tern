@@ -133,15 +133,16 @@ fn the_keyboard_is_on_the_host_of_the_active_tab_s_focused_pane() {
     );
 }
 
-/// A Tab with a Pane for each of `hosts` in a row, ids from `first_id` up.
-fn open_split(tabs: &mut TabSet<P>, first_id: PaneId, hosts: &[(&'static str, Dot)]) {
-    let (name, dot) = hosts[0];
-    tabs.open(P(first_id, name).at(dot));
-    for (n, (name, dot)) in hosts.iter().enumerate().skip(1) {
+/// A Tab with `panes` in a row, each split off the one before it.
+fn open_split(tabs: &mut TabSet<P>, panes: &[(PaneId, &'static str, Dot)]) {
+    let (id, name, dot) = panes[0];
+    tabs.open(P(id, name).at(dot));
+    for pair in panes.windows(2) {
+        let ((before, _, _), (id, name, dot)) = (pair[0], pair[1]);
         tabs.split(
-            first_id + n as PaneId - 1,
+            before,
             Direction::Right,
-            P(first_id + n as PaneId, name).at(*dot),
+            P(id, name).at(dot),
             Floor::cells(100.0, 20.0),
         )
         .unwrap();
@@ -176,8 +177,7 @@ fn of_several_panes_in_the_top_state_the_focused_pane_of_the_active_tab_is_picke
     tabs.open(P(1, "web").at(Dot::Connected));
     open_split(
         &mut tabs,
-        2,
-        &[("web", Dot::Connected), ("web", Dot::Connected)],
+        &[(2, "web", Dot::Connected), (3, "web", Dot::Connected)],
     );
     // Tab 2 holds panes 2 and 3; the keyboard is in pane 3, tab 1 comes first in the strip.
     let web = live(&tabs);
@@ -189,11 +189,10 @@ fn the_focused_pane_is_picked_only_when_it_is_in_the_top_state() {
     let mut tabs = tabs();
     open_split(
         &mut tabs,
-        1,
         &[
-            ("web", Dot::Connected),
-            ("web", Dot::Connected),
-            ("web", Dot::Closed),
+            (1, "web", Dot::Connected),
+            (2, "web", Dot::Connected),
+            (3, "web", Dot::Closed),
         ],
     );
     tabs.focus_pane(3);
@@ -210,11 +209,10 @@ fn when_the_focused_pane_is_not_in_the_top_state_the_first_in_the_active_tab_is_
     tabs.open(P(1, "web").at(Dot::Connected));
     open_split(
         &mut tabs,
-        2,
         &[
-            ("db", Dot::Connected),
-            ("web", Dot::Connected),
-            ("web", Dot::Connected),
+            (2, "db", Dot::Connected),
+            (3, "web", Dot::Connected),
+            (4, "web", Dot::Connected),
         ],
     );
     tabs.focus_pane(2);
@@ -231,11 +229,10 @@ fn when_the_active_tab_has_none_the_first_in_the_last_tab_that_has_one_is_picked
     tabs.open(P(1, "web").at(Dot::Connected));
     open_split(
         &mut tabs,
-        2,
         &[
-            ("db", Dot::Connected),
-            ("web", Dot::Connected),
-            ("web", Dot::Connected),
+            (2, "db", Dot::Connected),
+            (3, "web", Dot::Connected),
+            (4, "web", Dot::Connected),
         ],
     );
     tabs.open(P(5, "api").at(Dot::Connected));

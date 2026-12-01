@@ -201,7 +201,7 @@ fn behind_a_files_tab_the_main_area_has_the_default_background() {
 }
 
 #[test]
-fn a_click_in_the_host_picker_opened_for_a_split_opens_the_host_in_the_new_pane() {
+fn picking_a_host_in_the_picker_opened_for_a_split_opens_it_in_the_new_pane() {
     let dir = tempfile::tempdir().unwrap();
     seed(dir.path(), &[FIRST, SECOND]);
     let mut shell = TestShell::open(dir.path());
@@ -252,6 +252,25 @@ fn a_return_in_the_host_picker_opened_for_a_split_opens_the_host_in_the_new_pane
         shell.read(|s, _| s.tabs.active_tab().unwrap().panes().len()),
         2,
         "the pick is a Pane beside the first"
+    );
+}
+
+#[test]
+fn a_return_on_typed_text_in_the_picker_opened_for_a_split_opens_the_address_beside() {
+    let dir = tempfile::tempdir().unwrap();
+    seed(dir.path(), &[FIRST, SECOND]);
+    let mut shell = TestShell::open(dir.path());
+    shell.update(|s, window, cx| s.pick_host_for_split(Direction::Right, window, cx));
+    shell.draw();
+
+    shell.type_text("root@127.0.0.2:1");
+    shell.dispatch_keystroke("enter");
+
+    assert_eq!(tab_hosts(&shell), ["root@127.0.0.2:1"], "no new Tab");
+    assert_eq!(
+        shell.read(|s, _| s.tabs.active_tab().unwrap().panes().len()),
+        2,
+        "the address is a Pane beside the first"
     );
 }
 

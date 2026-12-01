@@ -49,7 +49,7 @@ mod tabs {
         connections::save(dir, saved).unwrap();
         let mut shell = TestShell::open(dir);
         for name in names {
-            let spec = tern_ssh::ConnectSpec::parse("deploy@10.0.0.1").unwrap();
+            let spec = crate::shell::testing::spec("deploy@10.0.0.1");
             shell.update(|s, window, cx| {
                 s.open_tab(crate::session::Launch::SshIdle(spec), name, window, cx);
             });
@@ -97,7 +97,7 @@ mod tabs {
         let dir = tempfile::tempdir().unwrap();
         let mut shell = open(dir.path(), &catalog(), &["web"]);
         let first = shell.read(|s, _| s.focused_pane().unwrap());
-        let spec = tern_ssh::ConnectSpec::parse("deploy@10.0.0.2").unwrap();
+        let spec = crate::shell::testing::spec("deploy@10.0.0.2");
         shell.update(|s, window, cx| {
             s.split_with(
                 first,
@@ -178,7 +178,7 @@ mod broadcast {
         .unwrap();
         let mut shell = TestShell::open(dir);
         for name in names {
-            let spec = tern_ssh::ConnectSpec::parse("deploy@10.0.0.1").unwrap();
+            let spec = crate::shell::testing::spec("deploy@10.0.0.1");
             shell.update(|s, window, cx| {
                 s.open_tab(crate::session::Launch::SshIdle(spec), name, window, cx);
             });
@@ -300,7 +300,7 @@ mod status_line {
         .unwrap();
         let mut shell = TestShell::open(dir.path());
         for name in ["web", "staging", "scratch"] {
-            let spec = tern_ssh::ConnectSpec::parse("deploy@10.0.0.1").unwrap();
+            let spec = crate::shell::testing::spec("deploy@10.0.0.1");
             shell.update(|s, window, cx| {
                 s.open_tab(crate::session::Launch::SshIdle(spec), name, window, cx);
             });

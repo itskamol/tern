@@ -43,11 +43,12 @@ impl Shell {
 
     /// `tern <target>`: a `~/.ssh/config` alias or `user@host:port`.
     pub fn connect_target(&mut self, target: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.connect_target_with(target, ConnectSpec::parse, window, cx)
+        self.connect_target_with(target, self.read_address, window, cx)
     }
 
     /// [`Self::connect_target`] with the way a name that is no Saved connection's is read
-    /// (`~/.ssh/config` and the address in it) given, so a test reads no SSH config.
+    /// given. It stays for tests: a closure that reads no SSH config and gives the address a
+    /// test wants is the only way to that parse.
     pub(super) fn connect_target_with(
         &mut self,
         target: &str,

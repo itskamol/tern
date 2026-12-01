@@ -91,9 +91,13 @@ impl TestShell {
                 Box::new(DiskTabs::new(Some(dir.to_path_buf()))),
             )
             .unwrap();
-            // A log the person starts goes in the test's folder, not the real log directory.
+            // A log the person starts goes in the test's folder, not the real log directory,
+            // and a typed address is read without the person's SSH config.
             window
-                .update(cx, |s, _, _| s.session_logs = Some(dir.join("sessions")))
+                .update(cx, |s, _, _| {
+                    s.session_logs = Some(dir.join("sessions"));
+                    s.read_address = address;
+                })
                 .unwrap();
             window
         });
@@ -186,6 +190,13 @@ impl TestShell {
         self.app.run_until_parked();
     }
 
+    /// Types `text` a character at a time, each a keystroke that produces it.
+    pub fn type_text(&mut self, text: &str) {
+        for c in text.chars() {
+            self.dispatch_keystroke(&format!("{c}->{c}"));
+        }
+    }
+
     pub fn dispatch_event(&mut self, event: gpui::PlatformInput) {
         let window = self.window;
         self.app.update(|cx| {
@@ -196,4 +207,37 @@ impl TestShell {
         });
         self.app.run_until_parked();
     }
+}
+
+/// `user@host:port` read as `ConnectSpec::parse` reads it when no `~/.ssh/config` names the
+/// host (the user and the port may be left out), and never reading the config: what a
+/// `TestShell` reads a typed address with.
+pub(crate) fn address(target: &str) -> tern_ssh::Result<tern_ssh::ConnectSpec> {
+    let (user, rest) = match target.split_once('@') {
+        Some((user, rest)) => (Some(user.to_owned()), rest),
+        None => (None, target),
+    };
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((host, port)) => (
+            host,
+            port.parse()
+                .map_err(|_| tern_ssh::Error::InvalidPort(port.to_owned()))?,
+        ),
+        None => (rest, 22),
+    };
+    if host.is_empty() {
+        return Err(tern_ssh::Error::InvalidTarget(target.to_owned()));
+    }
+    tern_ssh::ConnectSpec::from_host_entry(&tern_ssh::HostEntry {
+        alias: target.to_owned(),
+        host_name: host.to_owned(),
+        port,
+        user,
+        ..tern_ssh::HostEntry::default()
+    })
+}
+
+/// The spec a Session on `target` (`user@host[:port]`) dials, read without the SSH config.
+pub(crate) fn spec(target: &str) -> tern_ssh::ConnectSpec {
+    address(target).unwrap()
 }

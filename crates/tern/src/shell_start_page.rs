@@ -50,7 +50,7 @@ impl Shell {
     }
 
     /// A click on a command row: the command runs as its chord runs it.
-    pub(super) fn run_start_command(&self, id: ShortcutId, window: &mut Window, cx: &mut App) {
+    pub(super) fn run_start_command(id: ShortcutId, window: &mut Window, cx: &mut App) {
         if let Some(action) = commands::by_id(id).and_then(|c| c.action) {
             window.dispatch_action(action(), cx);
         }
@@ -94,7 +94,7 @@ impl Shell {
                         gpui::transparent_black(),
                         t.layer(Fill::Filled),
                     )
-                    .on_click(cx.listener(move |s, _, w, cx| s.run_start_command(id, w, cx)))
+                    .on_click(cx.listener(move |_, _, w, cx| Self::run_start_command(id, w, cx)))
                     .child(
                         div()
                             .min_w(px(44.))

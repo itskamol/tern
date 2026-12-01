@@ -208,7 +208,7 @@ impl Shell {
             };
             let spec = match Self::saved(cx).hosts().iter().find(|h| &h.alias == alias) {
                 Some(host) => ConnectSpec::from_host_entry(host),
-                None => ConnectSpec::parse(alias),
+                None => (self.read_address)(alias),
             };
             match spec {
                 Ok(spec) => {

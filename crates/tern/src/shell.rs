@@ -262,6 +262,7 @@ pub(crate) fn open_main_window_in(
                 _clock: None,
                 config_dir,
                 session_logs: crate::session_log::directory(),
+                read_address: tern_ssh::ConnectSpec::parse,
             };
             shell._subs = vec![
                 cx.subscribe(
@@ -348,6 +349,9 @@ pub struct Shell {
     /// Where a session log the person starts is written: the log directory's `sessions`
     /// folder, a test's own folder under `TestShell`. `None` when there is no home directory.
     session_logs: Option<PathBuf>,
+    /// How a name that is no Saved connection's is read as an address: `~/.ssh/config` and
+    /// `user@host:port`, or under `TestShell` the address alone, so no test reads the config.
+    read_address: fn(&str) -> tern_ssh::Result<tern_ssh::ConnectSpec>,
     settings: Settings,
     theme: Theme,
     form: Option<connections_ui::ConnectionForm>,

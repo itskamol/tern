@@ -9,8 +9,8 @@ use crate::connections;
 
 /// using idle sessions so no network dial runs.
 fn open_split_tab(shell: &mut TestShell, first: &str, second: &str) {
-    let spec_a = tern_ssh::ConnectSpec::parse("deploy@10.0.0.1").unwrap();
-    let spec_b = tern_ssh::ConnectSpec::parse("deploy@10.0.0.2").unwrap();
+    let spec_a = crate::shell::testing::spec("deploy@10.0.0.1");
+    let spec_b = crate::shell::testing::spec("deploy@10.0.0.2");
     shell.update(|s, window, cx| {
         s.open_tab(crate::session::Launch::SshIdle(spec_a), first, window, cx);
     });
@@ -96,7 +96,7 @@ fn disconnect_alert_names_closed_panes_host_and_show_focuses_it() {
 
     // Leave focus on the first pane of tab 0, then bring another tab in front.
     shell.update(|s, window, cx| s.focus_pane(first_pane, window, cx));
-    let other_spec = tern_ssh::ConnectSpec::parse("deploy@10.0.0.3").unwrap();
+    let other_spec = crate::shell::testing::spec("deploy@10.0.0.3");
     shell.update(|s, window, cx| {
         s.open_tab(
             crate::session::Launch::SshIdle(other_spec),

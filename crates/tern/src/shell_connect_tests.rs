@@ -118,7 +118,7 @@ fn assert_went_to_its_pane(shell: &TestShell, name: &str, other: &str) {
 }
 
 #[test]
-fn a_click_on_the_row_of_a_host_that_is_a_pane_in_another_hosts_tab_goes_to_that_pane() {
+fn connecting_a_host_that_is_a_pane_in_another_hosts_tab_goes_to_that_pane() {
     let dir = tempfile::tempdir().unwrap();
     let mut shell = window(dir.path());
     let db = entry(&shell, DB);
@@ -161,7 +161,7 @@ fn connect_in_a_rows_menu_goes_to_the_pane_of_its_host() {
 }
 
 #[test]
-fn a_click_in_the_host_picker_goes_to_the_pane_of_its_host() {
+fn picking_a_host_in_the_host_picker_goes_to_the_pane_of_its_host() {
     let dir = tempfile::tempdir().unwrap();
     let mut shell = window(dir.path());
     let db = entry(&shell, DB);
@@ -271,4 +271,41 @@ fn an_address_that_is_no_saved_connections_name_opens_a_new_tab_every_time() {
         Status::Idle,
         "web-01's Session is not dialled for it"
     );
+}
+
+/// An address no Saved connection's name or address matches.
+const TYPED: &str = "root@127.0.0.2:1";
+
+/// The user, host and port the Session of the front Tab's Focused pane dials.
+fn dialled(shell: &TestShell) -> (String, String, u16) {
+    shell.read(|s, cx| {
+        let session = s
+            .tabs
+            .active_tab()
+            .unwrap()
+            .front()
+            .session()
+            .unwrap()
+            .read(cx);
+        let spec = session.spec();
+        (spec.user.clone(), spec.host.clone(), spec.port)
+    })
+}
+
+#[test]
+fn a_return_on_typed_text_that_matches_no_row_opens_the_address_in_a_new_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = window(dir.path());
+    shell.update(|s, window, cx| s.toggle_picker(window, cx));
+    shell.draw();
+
+    shell.type_text(TYPED);
+    shell.dispatch_keystroke("enter");
+
+    assert_eq!(
+        front(&shell),
+        (2, TYPED.to_owned()),
+        "a third Tab, named as typed"
+    );
+    assert_eq!(dialled(&shell), ("root".into(), "127.0.0.2".into(), 1));
 }

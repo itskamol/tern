@@ -6,6 +6,7 @@ use std::path::Path;
 
 use gpui::{px, size};
 
+use super::super::Shell;
 use super::super::hostlist::Recent;
 use super::super::testing::TestShell;
 use crate::commands::ShortcutId;
@@ -113,42 +114,43 @@ fn the_page_shows_a_chord_rebound_in_the_keymap_file() {
     assert_eq!(page(&mut shell).unwrap().commands[0].chord, shown);
 }
 
-/// The window on `seed`'s folder after a click on the command row `id`.
-fn after_command(id: ShortcutId) -> TestShell {
+/// The window on `seed`'s folder after the command of the row `id` ran, with the folder it
+/// keeps its files in, which lives as long as the window.
+fn after_command(id: ShortcutId) -> (TestShell, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     seed(dir.path());
     let mut shell = TestShell::open(dir.path());
     shell.draw();
-    shell.update(|s, window, cx| s.run_start_command(id, window, cx));
-    shell
+    shell.update(|_, window, cx| Shell::run_start_command(id, window, cx));
+    (shell, dir)
 }
 
 #[test]
-fn a_click_on_new_tab_opens_the_host_picker() {
-    let shell = after_command(ShortcutId::HostPicker);
+fn the_new_tab_row_s_command_opens_the_host_picker() {
+    let (shell, _dir) = after_command(ShortcutId::HostPicker);
     assert!(shell.read(|s, _| s.picker.is_some()));
 }
 
 #[test]
-fn a_click_on_new_connection_opens_the_connection_form() {
-    let shell = after_command(ShortcutId::NewConnection);
+fn the_new_connection_row_s_command_opens_the_connection_form() {
+    let (shell, _dir) = after_command(ShortcutId::NewConnection);
     assert!(shell.read(|s, _| s.form.is_some()));
 }
 
 #[test]
-fn a_click_on_files_tab_opens_the_files_tab() {
-    let shell = after_command(ShortcutId::BrowseFiles);
+fn the_files_tab_row_s_command_opens_the_files_tab() {
+    let (shell, _dir) = after_command(ShortcutId::BrowseFiles);
     assert!(shell.read(|s, _| s.tabs.active_tab().is_some_and(|t| !t.is_session())));
 }
 
 #[test]
-fn a_click_on_open_settings_opens_settings() {
-    let shell = after_command(ShortcutId::Settings);
+fn the_open_settings_row_s_command_opens_settings() {
+    let (shell, _dir) = after_command(ShortcutId::Settings);
     assert!(shell.read(|s, _| s.in_settings()));
 }
 
 #[test]
-fn a_click_on_a_recent_host_opens_a_tab_on_it_and_makes_it_the_newest() {
+fn connecting_a_recent_host_opens_a_tab_on_it_and_makes_it_the_newest() {
     let dir = tempfile::tempdir().unwrap();
     seed(dir.path());
     let mut shell = TestShell::open(dir.path());

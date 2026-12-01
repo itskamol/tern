@@ -32,7 +32,7 @@ pub(super) struct Panels {
 }
 
 pub(super) struct ForwardsPanel {
-    pub(super) tab: TabId,
+    tab: TabId,
     position: Point<Pixels>,
     input: Entity<TextInput>,
     error: Option<String>,
