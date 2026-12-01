@@ -4,7 +4,9 @@
 use crate::connections::Connection;
 use crate::host_description::HostDescription;
 use crate::host_live::HostLive;
+use crate::indicator::Dot;
 use crate::sidebar;
+use crate::sync_module::SyncOutcome;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChromeList {
@@ -13,6 +15,8 @@ pub struct ChromeList {
     /// What the sidebar lists: order, group headers, folded groups, and each row's description,
     /// fill, width and fitted texts.
     pub sidebar: SidebarList,
+    /// The sidebar footer's Sync pill.
+    pub sync_pill: SyncPill,
 }
 
 /// Inputs that shape the sidebar's list outside drawing.
@@ -51,6 +55,44 @@ pub struct SidebarGroup {
     pub rows: Vec<HostRow>,
 }
 
+/// The sidebar footer's Sync pill: its optional status marker, and its hover tip / VoiceOver
+/// label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncPill {
+    /// The 6 pt marker drawn after "Sync", or none when the last sync went well, is waiting for
+    /// the vault, or sync was never run.
+    pub dot: Option<Dot>,
+    /// Hover tip and VoiceOver accessibility label.
+    pub tip: String,
+}
+
+impl SyncPill {
+    /// First matching state wins: running (accent, breathing), waiting for a choice (still warning
+    /// ring), failed (danger); anything else draws no marker.
+    #[must_use]
+    pub(crate) fn of(running: bool, outcome: &SyncOutcome) -> Self {
+        let dot = if running {
+            Some(Dot::Connecting)
+        } else {
+            match outcome {
+                SyncOutcome::WaitingForChoice => Some(Dot::WaitingForInput),
+                SyncOutcome::Failed(_) => Some(Dot::Closed),
+                SyncOutcome::None
+                | SyncOutcome::UpToDate
+                | SyncOutcome::Uploaded
+                | SyncOutcome::Downloaded
+                | SyncOutcome::Merged
+                | SyncOutcome::WaitingForVault => None,
+            }
+        };
+        let tip = match outcome.sentence() {
+            Some(sentence) => format!("Sync, {sentence}"),
+            None => "Sync".to_owned(),
+        };
+        Self { dot, tip }
+    }
+}
+
 /// One visible sidebar row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HostRow {
@@ -79,13 +121,22 @@ pub enum Fill {
 }
 
 impl ChromeList {
-    pub fn of(connections: &[Connection], live: &HostLive, sidebar: &SidebarInput<'_>) -> Self {
+    pub(crate) fn of(
+        connections: &[Connection],
+        live: &HostLive,
+        sidebar: &SidebarInput<'_>,
+        sync_pill: SyncPill,
+    ) -> Self {
         let hosts: Vec<HostDescription> = connections
             .iter()
             .map(|c| HostDescription::saved(c, live.host(&c.name).dot()))
             .collect();
         let sidebar = SidebarList::of(connections, &hosts, live, sidebar);
-        Self { hosts, sidebar }
+        Self {
+            hosts,
+            sidebar,
+            sync_pill,
+        }
     }
 }
 
@@ -218,7 +269,7 @@ mod tests {
     fn lit(panes: Vec<P>, cursor: Option<usize>) -> Vec<(Option<Dot>, Fill)> {
         let mut tabs = TabSet::new(Box::new(Nowhere), false);
         for pane in panes {
-            tabs.open(String::new(), pane);
+            tabs.open(pane);
         }
         let live = HostLive::of(&tabs, |p| Some(p.state));
         let input = SidebarInput {
@@ -228,11 +279,16 @@ mod tests {
             width: crate::settings::SIDEBAR_DEFAULT,
             low_dpi: false,
         };
-        ChromeList::of(&[saved("web"), saved("db")], &live, &input)
-            .sidebar
-            .rows()
-            .map(|row| (row.host.state, row.fill))
-            .collect()
+        ChromeList::of(
+            &[saved("web"), saved("db")],
+            &live,
+            &input,
+            SyncPill::of(false, &SyncOutcome::None),
+        )
+        .sidebar
+        .rows()
+        .map(|row| (row.host.state, row.fill))
+        .collect()
     }
 
     #[test]
@@ -266,3 +322,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "sync_pill_tests.rs"]
+mod sync_pill_tests;

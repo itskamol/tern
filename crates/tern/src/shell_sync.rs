@@ -245,7 +245,7 @@ impl Shell {
             let sync = SyncModule::global(cx).read(cx);
             (
                 sync.busy(),
-                sync.status().map(str::to_owned),
+                sync.outcome().sentence().map(std::borrow::Cow::into_owned),
                 sync.ask().cloned(),
             )
         };

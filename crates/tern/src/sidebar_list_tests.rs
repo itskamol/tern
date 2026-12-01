@@ -2,10 +2,11 @@
 //! keyboard ↑/↓ movement, and grouped vs ungrouped row width/address fitting.
 #![allow(clippy::unwrap_used)]
 
-use crate::chrome_list::{ChromeList, Fill, SidebarInput};
+use crate::chrome_list::{ChromeList, Fill, SidebarInput, SyncPill};
 use crate::connections::{self, Connection};
 use crate::host_live::HostLive;
 use crate::shell::testing::TestShell;
+use crate::sync_module::SyncOutcome;
 use crate::tab_set::{TabSet, TabStore};
 use crate::tabs_store::SavedTabs;
 
@@ -18,6 +19,15 @@ impl TabStore for Nowhere {
 fn empty_live() -> HostLive {
     let tabs = TabSet::<crate::tab_set::tests::P>::new(Box::new(Nowhere), false);
     HostLive::of(&tabs, |p| Some(p.state))
+}
+
+fn chrome(connections: &[Connection], live: &HostLive, sidebar: &SidebarInput<'_>) -> ChromeList {
+    ChromeList::of(
+        connections,
+        live,
+        sidebar,
+        SyncPill::of(false, &SyncOutcome::None),
+    )
 }
 
 fn conn(name: &str, host: &str, port: u16, group: Option<&str>) -> Connection {
@@ -58,7 +68,7 @@ fn folded_groups_are_left_out_of_both_the_drawn_list_and_arrow_order() {
     let live = empty_live();
 
     // Nothing folded: ungrouped first, then groups sorted by name, hosts in saved order.
-    let open = ChromeList::of(&all, &live, &input("", &[], None, 256., false));
+    let open = chrome(&all, &live, &input("", &[], None, 256., false));
     assert!(!open.sidebar.searching);
     assert_eq!(
         open.sidebar
@@ -79,7 +89,7 @@ fn folded_groups_are_left_out_of_both_the_drawn_list_and_arrow_order() {
 
     // Fold "prod": header keeps its count, rows are omitted from both drawing and ↑/↓ order.
     let folded_prod = [String::from("prod")];
-    let list = ChromeList::of(&all, &live, &input("", &folded_prod, None, 256., false));
+    let list = chrome(&all, &live, &input("", &folded_prod, None, 256., false));
     assert_eq!(
         list.sidebar
             .rows()
@@ -99,7 +109,7 @@ fn folded_groups_are_left_out_of_both_the_drawn_list_and_arrow_order() {
 
     // Fold "build" and put ↑/↓ cursor at position 1: skips folded "build" and lights "web".
     let folded_build = [String::from("build")];
-    let list = ChromeList::of(&all, &live, &input("", &folded_build, Some(1), 256., false));
+    let list = chrome(&all, &live, &input("", &folded_build, Some(1), 256., false));
     assert_eq!(list.sidebar.visible_order(), [1, 0, 2]);
     assert_eq!(
         list.sidebar
@@ -115,7 +125,7 @@ fn folded_groups_are_left_out_of_both_the_drawn_list_and_arrow_order() {
 
     // With a search query: matches inside a folded group show in a flat list, and all saved
     // hosts remain in `hosts` for the host picker.
-    let searched = ChromeList::of(
+    let searched = chrome(
         &all,
         &live,
         &input("web", &folded_prod, Some(0), 256., false),
@@ -187,7 +197,7 @@ fn a_grouped_row_drops_an_address_that_fits_ungrouped_at_the_same_sidebar_width(
         conn("plain", "103.50.20.106", 22, None),
         conn("nested", "103.50.20.106", 22, Some("prod")),
     ];
-    let list = ChromeList::of(&narrow, &live, &input("", &[], None, 224., false));
+    let list = chrome(&narrow, &live, &input("", &[], None, 224., false));
     let plain = &list.sidebar.ungrouped[0];
     let nested = &list.sidebar.groups[0].rows[0];
     assert_eq!(plain.width, 163.);
@@ -205,7 +215,7 @@ fn a_grouped_row_drops_an_address_that_fits_ungrouped_at_the_same_sidebar_width(
         conn(long, "103.50.205.106", 22, None),
         conn(long, "103.50.205.106", 22, Some("prod")),
     ];
-    let list = ChromeList::of(&wide, &live, &input("", &[], None, 256., true));
+    let list = chrome(&wide, &live, &input("", &[], None, 256., true));
     let plain = &list.sidebar.ungrouped[0];
     let nested = &list.sidebar.groups[0].rows[0];
     assert_eq!(plain.address.as_deref(), Some("103.50.205.106"));
@@ -222,7 +232,7 @@ fn a_grouped_row_drops_an_address_that_fits_ungrouped_at_the_same_sidebar_width(
         conn(long, "10.0.0.5", 22, None),
         conn(long, "10.0.0.5", 22, Some("prod")),
     ];
-    let list = ChromeList::of(&short_addr, &live, &input("", &[], None, 256., false));
+    let list = chrome(&short_addr, &live, &input("", &[], None, 256., false));
     assert_eq!(list.sidebar.ungrouped[0].name, "produ…-replica-01");
     assert_eq!(list.sidebar.groups[0].rows[0].name, "prod…replica-01");
 }
@@ -237,7 +247,7 @@ fn a_grouped_row_drops_its_port_before_its_host_and_never_cuts_an_address() {
 
     // At 256 px (2x): "10.0.0.100:22222" (16 chars = 105.6 px) fits ungrouped (107.25)
     // but exceeds grouped (100.65), so the grouped row falls back to the bare host.
-    let list = ChromeList::of(&hosts, &live, &input("", &[], None, 256., false));
+    let list = chrome(&hosts, &live, &input("", &[], None, 256., false));
     assert_eq!(
         list.sidebar.ungrouped[0].address.as_deref(),
         Some("10.0.0.100:22222")
@@ -254,7 +264,7 @@ fn a_grouped_row_drops_its_port_before_its_host_and_never_cuts_an_address() {
 
     // Narrow enough that even the bare host ("10.0.0.100" = 66 px) exceeds grouped budget (58.85):
     // dropped completely, never truncated.
-    let tighter = ChromeList::of(&hosts, &live, &input("", &[], None, 180., false));
+    let tighter = chrome(&hosts, &live, &input("", &[], None, 180., false));
     assert_eq!(tighter.sidebar.groups[0].rows[0].address, None);
     assert_eq!(
         tighter.sidebar.groups[0].rows[0].tip.as_deref(),
@@ -266,7 +276,7 @@ fn a_grouped_row_drops_its_port_before_its_host_and_never_cuts_an_address() {
 fn a_search_match_for_a_grouped_host_is_unindented_and_gets_the_ungrouped_width() {
     let live = empty_live();
     let hosts = [conn("nested", "103.50.20.106", 22, Some("prod"))];
-    let list = ChromeList::of(&hosts, &live, &input("nested", &[], None, 224., false));
+    let list = chrome(&hosts, &live, &input("nested", &[], None, 224., false));
     assert!(list.sidebar.searching);
     assert_eq!(list.sidebar.ungrouped[0].width, 163.);
     assert_eq!(

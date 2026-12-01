@@ -175,9 +175,8 @@ impl Mac {
         })
     }
 
-    fn status(&self) -> Option<String> {
-        self.app
-            .read(|cx| self.module.read(cx).status().map(str::to_owned))
+    fn outcome(&self) -> SyncOutcome {
+        self.app.read(|cx| self.module.read(cx).outcome().clone())
     }
 
     fn ask(&self) -> Option<Ask> {
@@ -257,7 +256,7 @@ fn two_in_step(hub: &Hub) -> (Mac, tempfile::TempDir) {
     a.write("settings.json", r#"{"appearance":"dark"}"#);
     a.write("snippets.json", r#"["ls"]"#);
     a.sync_now();
-    assert_eq!(a.status().as_deref(), Some("Uploaded this Mac's changes"));
+    assert_eq!(a.outcome(), SyncOutcome::Uploaded);
     let b = tempfile::tempdir().unwrap();
     let out = Mac::other_mac(hub, b.path());
     assert_eq!(out, Ok(Outcome::Pulled));
@@ -271,11 +270,11 @@ fn an_outcome_becomes_the_status_and_the_activity_a_person_reads() {
     a.write("hosts.json", HOSTS);
 
     a.sync_now();
-    assert_eq!(a.status().as_deref(), Some("Uploaded this Mac's changes"));
+    assert_eq!(a.outcome(), SyncOutcome::Uploaded);
     assert_eq!(a.log(), [(Kind::Activity, "Uploaded to the remote".into())]);
 
     a.sync_now();
-    assert_eq!(a.status().as_deref(), Some("Up to date"));
+    assert_eq!(a.outcome(), SyncOutcome::UpToDate);
     assert_eq!(text(&a.log(), Kind::Activity)[1], "Already up to date");
 
     // Another Mac changes something; this one takes it.
@@ -284,10 +283,7 @@ fn an_outcome_becomes_the_status_and_the_activity_a_person_reads() {
     std::fs::write(b.path().join("snippets.json"), r#"["ls"]"#).unwrap();
     assert_eq!(Mac::other_mac(&hub, b.path()), Ok(Outcome::Pushed));
     a.sync_now();
-    assert_eq!(
-        a.status().as_deref(),
-        Some("Downloaded the remote's changes")
-    );
+    assert_eq!(a.outcome(), SyncOutcome::Downloaded);
     assert_eq!(
         text(&a.log(), Kind::Activity)[2],
         "Downloaded from the remote"
@@ -334,7 +330,7 @@ fn a_background_sync_is_quiet_unless_it_changed_something_here() {
     let before = a.log().len();
 
     a.background();
-    assert_eq!(a.status().as_deref(), Some("Up to date"));
+    assert_eq!(a.outcome(), SyncOutcome::UpToDate);
     assert_eq!(a.log().len(), before, "an up to date run says nothing");
     assert!(
         a.take_told().is_empty(),
@@ -346,10 +342,7 @@ fn a_background_sync_is_quiet_unless_it_changed_something_here() {
     std::fs::write(b.path().join("snippets.json"), r#"["ls"]"#).unwrap();
     assert_eq!(Mac::other_mac(&hub, b.path()), Ok(Outcome::Pushed));
     a.background();
-    assert_eq!(
-        a.status().as_deref(),
-        Some("Downloaded the remote's changes")
-    );
+    assert_eq!(a.outcome(), SyncOutcome::Downloaded);
     assert_eq!(
         text(&a.log(), Kind::Activity).last(),
         Some(&"Downloaded from the remote"),
@@ -372,7 +365,13 @@ fn a_failure_the_person_started_alerts_every_time() {
     a.sync_now();
     a.sync_now();
     assert_eq!(a.alerts(), ["unreachable", "unreachable"]);
-    assert_eq!(a.status().as_deref(), Some("Last sync failed: unreachable"));
+    assert_eq!(a.outcome(), SyncOutcome::Failed("unreachable".into()));
+    assert!(
+        a.outcome()
+            .sentence()
+            .is_some_and(|s| s.contains("unreachable")),
+        "the failure sentence carries its reason"
+    );
     assert_eq!(a.take_told().last(), Some(&SyncEvent::Ended { ok: false }));
 }
 
@@ -387,7 +386,7 @@ fn a_failure_that_keeps_repeating_in_the_background_alerts_once() {
     a.background();
     a.background();
     assert_eq!(a.alerts(), ["unreachable"], "the same failure, one Alert");
-    assert_eq!(a.status().as_deref(), Some("Last sync failed: unreachable"));
+    assert_eq!(a.outcome(), SyncOutcome::Failed("unreachable".into()));
 
     hub.down(Some("rate limited"));
     a.background();
@@ -410,7 +409,7 @@ fn a_background_sync_with_the_vault_locked_never_asks_for_the_passphrase() {
     let hub = Hub::default();
     let mut a = Mac::new(&hub);
     a.background();
-    assert_eq!(a.status(), None, "it did not even start");
+    assert_eq!(a.outcome(), SyncOutcome::None, "it did not even start");
     assert!(a.log().is_empty(), "and said nothing");
     assert!(hub.bundle.lock().unwrap().is_none());
 
@@ -444,7 +443,7 @@ fn a_conflict_met_in_the_background_waits_for_the_person_and_alerts_once() {
     let ask = a.ask().unwrap();
     assert!(!ask.whole);
     assert_eq!(ask.items, ["settings.json", "snippets.json"]);
-    assert_eq!(a.status().as_deref(), Some("Waiting for your choice"));
+    assert_eq!(a.outcome(), SyncOutcome::WaitingForChoice);
     assert_eq!(
         a.alerts(),
         ["Sync needs your decision: open Settings, Sync"]
@@ -470,10 +469,7 @@ fn a_conflict_is_asked_answered_item_by_item_and_run_again() {
 
     a.with(|m, cx| m.choose("snippets.json", Side::Remote, "", cx));
     assert!(a.ask().is_none(), "answered");
-    assert_eq!(
-        a.status().as_deref(),
-        Some("Merged this Mac with the remote")
-    );
+    assert_eq!(a.outcome(), SyncOutcome::Merged);
     assert_eq!(a.read("settings.json"), r#"{"appearance":"light"}"#, "kept");
     assert_eq!(a.read("snippets.json"), r#"["top"]"#, "taken");
     assert_eq!(
@@ -505,15 +501,12 @@ fn a_whole_bundle_conflict_is_settled_with_this_mac_or_the_remote() {
     a.write("hosts.json", r#"{"version":1,"connections":[]}"#);
     a.sync_now();
     assert!(a.ask().unwrap().whole);
-    assert_eq!(a.status().as_deref(), Some("Waiting for your choice"));
+    assert_eq!(a.outcome(), SyncOutcome::WaitingForChoice);
     assert_eq!(a.alerts(), Vec::<String>::new(), "a person is looking");
 
     a.with(|m, cx| m.use_side(Plan::Pull, PASS, cx));
     assert!(a.ask().is_none());
-    assert_eq!(
-        a.status().as_deref(),
-        Some("Downloaded the remote's changes")
-    );
+    assert_eq!(a.outcome(), SyncOutcome::Downloaded);
     assert_eq!(a.hosts(), ["web"], "the remote's copy is the catalog now");
 
     // The other way: keeping this Mac replaces the remote's copy.
@@ -522,7 +515,7 @@ fn a_whole_bundle_conflict_is_settled_with_this_mac_or_the_remote() {
     c.sync_now();
     assert!(c.ask().unwrap().whole);
     c.with(|m, cx| m.use_side(Plan::Push, PASS, cx));
-    assert_eq!(c.status().as_deref(), Some("Uploaded this Mac's changes"));
+    assert_eq!(c.outcome(), SyncOutcome::Uploaded);
 }
 
 #[test]
@@ -582,8 +575,8 @@ fn automatic_sync_keeps_its_schedule_with_no_window() {
     assert!(a.timer());
     a.polls(1);
     assert_eq!(
-        a.status().as_deref(),
-        Some("Downloaded the remote's changes"),
+        a.outcome(),
+        SyncOutcome::Downloaded,
         "the sync ran when it was due"
     );
     assert_eq!(a.read("snippets.json"), r#"["top"]"#);
@@ -601,4 +594,13 @@ fn automatic_sync_keeps_its_schedule_with_no_window() {
     assert_eq!(Mac::other_mac(&hub, b.path()), Ok(Outcome::Pushed));
     a.polls(200);
     assert_eq!(a.read("snippets.json"), r#"["top"]"#);
+}
+
+#[test]
+fn an_automatic_sync_with_the_vault_locked_records_waiting_for_vault() {
+    let hub = Hub::default();
+    let mut a = Mac::new(&hub);
+    a.with(|m, cx| m.configure(true, Some("git@example.test:tern.git".into()), cx));
+    a.polls(1);
+    assert_eq!(a.outcome(), SyncOutcome::WaitingForVault);
 }

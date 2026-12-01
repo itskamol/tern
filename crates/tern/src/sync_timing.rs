@@ -23,8 +23,8 @@ pub(super) struct Facts<'a> {
 pub(super) enum Next {
     Run,
     Wait,
-    /// Wait, and say why in Settings → Sync.
-    WaitSaying(&'static str),
+    /// Wait because the vault is locked.
+    WaitForVault,
 }
 
 /// Edits are batched this long, so typing a host name is one sync, not twenty.
@@ -133,7 +133,7 @@ impl Timing {
         }
         if !facts.vault_open {
             // Never ask for a passphrase from the background.
-            return Next::WaitSaying("Automatic sync is waiting for the vault to be unlocked");
+            return Next::WaitForVault;
         }
         self.remote_due = false;
         self.deadline = None;
@@ -288,9 +288,8 @@ mod tests {
             vault_open: false,
             ..settled(now)
         };
-        let waiting = Next::WaitSaying("Automatic sync is waiting for the vault to be unlocked");
-        assert_eq!(timing.look(&locked(t0)), waiting);
-        assert_eq!(timing.look(&locked(t0 + secs(2))), waiting);
+        assert_eq!(timing.look(&locked(t0)), Next::WaitForVault);
+        assert_eq!(timing.look(&locked(t0 + secs(2))), Next::WaitForVault);
         assert_eq!(timing.look(&settled(t0 + secs(4))), Next::Run);
     }
 

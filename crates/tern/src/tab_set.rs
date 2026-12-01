@@ -53,7 +53,6 @@ pub trait TabStore {
 
 pub struct Tab<P> {
     pub id: TabId,
-    pub alias: String,
     /// The user's name for the tab. It belongs to the tab, not the session, so a reconnect
     /// keeps it.
     title: Option<String>,
@@ -68,11 +67,10 @@ pub struct Tab<P> {
 }
 
 impl<P: Paned> Tab<P> {
-    fn new(id: TabId, alias: String, title: Option<String>, pane: P) -> Self {
+    fn new(id: TabId, title: Option<String>, pane: P) -> Self {
         let first = pane.pane_id();
         Self {
             id,
-            alias,
             title,
             tree: Node::Leaf(first),
             focused: first,
@@ -230,22 +228,22 @@ impl<P: Paned> TabSet<P> {
     }
 
     /// Opens a tab with one pane and brings it to the front.
-    pub fn open(&mut self, alias: String, pane: P) -> usize {
+    pub fn open(&mut self, pane: P) -> usize {
         self.next_tab += 1;
-        self.tabs.push(Tab::new(self.next_tab, alias, None, pane));
+        self.tabs.push(Tab::new(self.next_tab, None, pane));
         self.active = self.tabs.len() - 1;
         self.changed();
         self.active
     }
 
     /// The last run's tabs, all at once, so a half-restored list is never saved.
-    pub fn restore(&mut self, tabs: Vec<(String, Option<String>, P)>, active: usize) {
+    pub fn restore(&mut self, tabs: Vec<(Option<String>, P)>, active: usize) {
         if tabs.is_empty() {
             return;
         }
-        for (alias, title, pane) in tabs {
+        for (title, pane) in tabs {
             self.next_tab += 1;
-            self.tabs.push(Tab::new(self.next_tab, alias, title, pane));
+            self.tabs.push(Tab::new(self.next_tab, title, pane));
         }
         self.active = active.min(self.tabs.len() - 1);
         self.changed();
@@ -496,7 +494,6 @@ impl<P> std::fmt::Debug for Tab<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Tab")
             .field("id", &self.id)
-            .field("alias", &self.alias)
             .field("title", &self.title)
             .field("focused", &self.focused)
             .field("panes", &self.panes.len())

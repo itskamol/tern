@@ -105,7 +105,7 @@ fn a_pane_with_no_saved_connection_is_described_from_the_pane_and_its_session() 
         assert!(d.tags.is_empty());
 
         let mut tabs = TabSet::new(Box::new(Nowhere), false);
-        tabs.open(String::new(), P(1, name).at(Dot::Connected));
+        tabs.open(P(1, name).at(Dot::Connected));
         let live = HostLive::of(&tabs, |p| Some(p.state));
         let list = ChromeList::of(
             &[saved("web", 22), saved("db", 22)],
@@ -117,6 +117,7 @@ fn a_pane_with_no_saved_connection_is_described_from_the_pane_and_its_session() 
                 width: crate::settings::SIDEBAR_DEFAULT,
                 low_dpi: false,
             },
+            crate::chrome_list::SyncPill::of(false, &crate::sync_module::SyncOutcome::None),
         );
         assert!(
             list.sidebar

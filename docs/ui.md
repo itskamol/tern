@@ -60,6 +60,8 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Row dot | the Host's own state, from every Pane whose name is the Saved connection's (never its address), in any Tab: waiting for input, then connecting, connected, closed, idle; no dot with no Session; the Files tab's Panes never count | `host_live.rs` `HostLive`, read through `chrome_list.rs` `ChromeList` |
 | Row fill | the Host whose Pane is the Active tab's Focused pane (the keyboard's), or the row ↑/↓ reached; only the keyboard's row has full-strength text | `chrome_list.rs` `Fill`, `sidebar.rs` `row` |
 | Row label (VoiceOver) | name, address when it differs, then the words of the dot's state (none for idle) | `sidebar_a11y.rs` `host_label` |
+| Sync pill marker | 6 pt status dot after "Sync" at the pill's 8 px gap: accent breathing while running, still warning ring while waiting for a choice, danger after failure, none otherwise; still under Reduce motion, nothing ticks when idle | `status_dot.rs` `draw`, `chrome_list.rs` `SyncPill`, `sidebar.rs` `footer` |
+| Sync pill tip & label (VoiceOver) | "Sync" when no sync has run, else "Sync, <Settings → Sync sentence>" from the last sync outcome (including automatic sync waiting for the vault) | `sync_module.rs` `SyncOutcome`, `chrome_list.rs` `SyncPill`, `hover.rs` `Tip` |
 
 ## Tabs and terminal
 
@@ -82,6 +84,9 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Tab menu, host | "New tab to this host" and "Theme…" act on the Focused pane's Host | spec #108, `open_tab_menu` in `shell_menu.rs` |
 | Host picker for a split | a pick opens in the new Pane whether made with ↩ or a click; a click does not open a Tab | spec #108, `pick_host` in `picker.rs` |
 | Reconnect | backoff, keeps scrollback | §1.10 |
+| Status line address | The Session's dialled `user@host`, with the port when it differs from 22, retained when a Saved connection is edited | Spec #108 stories 32 and 95, `Session::label`, `host_description::format_address` |
+| Settings → Connections address | Each Saved connection's name and address from its Host description | Spec #108 Host description, `HostDescription::saved` |
+| Vault password entry title | Host name when the address and port match a Host, otherwise the host with the port when it differs from 22 | Spec #108 Host description, `describe_entry` in `shell_vault.rs` |
 
 ## Overlays and motion
 

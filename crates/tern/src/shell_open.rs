@@ -15,6 +15,7 @@ impl Shell {
     /// Goes to the Pane the host's row takes its state from: its Tab is brought to the front, the
     /// Pane is focused and a Session that is closed or idle is dialled again. A host with no Pane
     /// opens a new tab.
+    #[allow(clippy::needless_pass_by_value)]
     pub fn connect_host(&mut self, host: HostEntry, window: &mut Window, cx: &mut Context<Self>) {
         self.record_recent(&host.alias);
         let live = HostLive::of(&self.tabs, |p| p.session().map(|s| s.read(cx).dot()));
@@ -36,7 +37,7 @@ impl Shell {
             return self.focus_pane(pane, window, cx);
         }
         match ConnectSpec::from_host_entry(&host) {
-            Ok(spec) => self.open_tab(Launch::Ssh(spec), host.alias, window, cx),
+            Ok(spec) => self.open_tab(Launch::Ssh(spec), &host.alias, window, cx),
             Err(e) => self.fail(e.to_string(), cx),
         }
     }
@@ -66,7 +67,7 @@ impl Shell {
             return self.connect_host(host, window, cx);
         }
         match parse(target) {
-            Ok(spec) => self.open_tab(Launch::Ssh(spec), target.to_string(), window, cx),
+            Ok(spec) => self.open_tab(Launch::Ssh(spec), target, window, cx),
             Err(e) => self.fail(e.to_string(), cx),
         }
     }
@@ -74,12 +75,12 @@ impl Shell {
     pub(super) fn open_tab(
         &mut self,
         launch: Launch,
-        alias: String,
+        alias: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pane = self.make_pane(launch, &alias, window, cx);
-        self.tabs.open(alias, pane);
+        let pane = self.make_pane(launch, alias, window, cx);
+        self.tabs.open(pane);
         self.error = None;
         self.go_route(Route::ActiveTab, cx);
         self.front_tab_changed(window, cx);
