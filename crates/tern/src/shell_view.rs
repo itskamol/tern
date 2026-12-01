@@ -22,11 +22,12 @@ use crate::host_live::HostLive;
 use crate::picker::{self, ToggleHostPicker};
 use crate::settings;
 use crate::sidebar;
+use crate::tab_set::Paned as _;
 use crate::tabs::{self, ActivateTab, CloseTab, NextTab, PrevTab, TabInfo};
 use crate::theme::UI_FONT;
 
 impl Shell {
-    pub(super) fn tab_infos(&self, cx: &App) -> Vec<TabInfo> {
+    pub(super) fn tab_infos(&self, list: &ChromeList, cx: &App) -> Vec<TabInfo> {
         self.tabs
             .iter()
             .map(|tab| {
@@ -35,6 +36,7 @@ impl Shell {
             })
             .map(|(tab, panes)| TabInfo {
                 heading: tab.heading(),
+                prod: list.is_prod(tab.front().host()),
                 logging: tab.session().is_some_and(|s| s.read(cx).is_logging()),
                 broadcast: self.is_broadcasting(tab.id),
                 dots: tabs::tab_dots(panes.iter().map(|p| p.session().map(|s| s.read(cx).dot()))),
@@ -108,9 +110,9 @@ impl Render for Shell {
         self.sync_sample(window, cx);
         self.sync_frame(window);
         let t = self.theme;
-        let infos = self.tab_infos(cx);
-        let strip = tabs::strip(&infos, self.tabs.active(), &self.tab_scroll, &t, cx);
         let chrome_list = self.chrome_list(window, cx);
+        let infos = self.tab_infos(&chrome_list, cx);
+        let strip = tabs::strip(&infos, self.tabs.active(), &self.tab_scroll, &t, cx);
         let sidebar = sidebar::render(
             &sidebar::SidebarState {
                 list: &chrome_list,
@@ -125,7 +127,7 @@ impl Render for Shell {
         let snippet_form = self.render_snippet_form(window, cx);
         let panel_bg = self.panel_background();
         let (line_activity, bar_activity) = self.activity_slots(cx);
-        let status_line = self.render_status_line(panel_bg, line_activity, cx);
+        let status_line = self.render_status_line(&chrome_list, panel_bg, line_activity, cx);
         let toast = self.render_top_right(window, cx);
         let activity_list = self.render_activity_list(window, cx);
         let context_menu = self.render_menu(cx);
@@ -280,7 +282,9 @@ impl Render for Shell {
             .when_some(snippet_form, |el, f| el.child(f))
             .when_some(self.theme_picker(), |el, p| el.child(p))
             .when_some(context_menu, |el, m| el.child(m))
-            .when_some(self.render_broadcast_picker(cx), |el, p| el.child(p))
+            .when_some(self.render_broadcast_picker(&chrome_list, cx), |el, p| {
+                el.child(p)
+            })
             .children(self.render_panels(cx))
             .children(self.render_conflict_sheet(window, cx))
             .children(self.render_quit_sheet(window, cx))

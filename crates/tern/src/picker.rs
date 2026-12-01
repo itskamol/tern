@@ -7,7 +7,7 @@ use crate::hover::HoverFade as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Pixels, ScrollHandle, SharedString, Size,
+    KeyDownEvent, ParentElement, Pixels, Role, ScrollHandle, SharedString, Size,
     StatefulInteractiveElement, Styled, Window, actions, anchored, deferred, div, point, px,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
@@ -16,6 +16,7 @@ use tern_ssh::HostEntry;
 
 use crate::empty_state;
 use crate::host_description::HostDescription;
+use crate::prod_mark;
 use crate::shell::Shell;
 use crate::shell::connections_ui::button;
 use crate::theme::surface::{Fill, Ground};
@@ -250,6 +251,8 @@ pub fn render(
         let host = &hosts[ix];
         div()
             .id(("pick", row))
+            .role(Role::Button)
+            .aria_label(host.label())
             .mx(px(4.))
             .px(px(12.))
             .py(px(4.))
@@ -272,9 +275,17 @@ pub fn render(
             }))
             .child(
                 div()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(SharedString::from(host.name.clone())),
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(prod_mark::GAP))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(SharedString::from(host.name.clone())),
+                    )
+                    .when(host.prod, |el| el.child(prod_mark::mark(t))),
             )
             .child(
                 div()

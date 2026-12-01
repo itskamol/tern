@@ -13,6 +13,7 @@ use crate::commands::{self, ShortcutId};
 use crate::host_description::HostDescription;
 use crate::hover::HoverFade as _;
 use crate::keymap::Keymap;
+use crate::prod_mark;
 use crate::start_page::{StartPage, size};
 use crate::theme::surface::{Fill, Ground};
 use crate::theme::{Surface, TITLEBAR_HEIGHT, Text};
@@ -181,7 +182,7 @@ impl Shell {
         div()
             .id(("start-recent", ix))
             .role(Role::Button)
-            .aria_label(recent_label(host))
+            .aria_label(host.label())
             .px(px(12.))
             .py(px(4.))
             .min_h(px(30.))
@@ -199,10 +200,18 @@ impl Shell {
             .on_click(cx.listener(move |s, _, w, cx| s.connect_recent(&name, w, cx)))
             .child(
                 div()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.text_on(Text::Main, under_pointer))
-                    .child(SharedString::from(host.name.clone())),
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(prod_mark::GAP))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text_on(Text::Main, under_pointer))
+                            .child(SharedString::from(host.name.clone())),
+                    )
+                    .when(host.prod, |el| el.child(prod_mark::mark(&t))),
             )
             .child(
                 div()
@@ -213,15 +222,6 @@ impl Shell {
                     .text_color(t.text_on(Text::Muted, under_pointer))
                     .child(SharedString::from(host.address.clone())),
             )
-    }
-}
-
-/// A recent row's accessibility label: the Host's name, then its address.
-fn recent_label(host: &HostDescription) -> String {
-    if host.address == host.name {
-        host.name.clone()
-    } else {
-        format!("{}, {}", host.name, host.address)
     }
 }
 
