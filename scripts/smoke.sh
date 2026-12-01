@@ -67,7 +67,7 @@ run() {
 run start           "$base"   7 "sleep-1500"
 run settings-pages  "$base"   9 "cmd-, sleep-600 down sleep-300 down sleep-300 down sleep-300 down sleep-300 down sleep-300 escape sleep-300"
 run history         "$base"   8 "sleep-500 cmd-r sleep-600 down sleep-300 escape sleep-300"
-run failed-open     "$base"   8 "cmd-k sleep-300 type:deploy@example.com:notaport sleep-200 enter sleep-1500"
+run failed-open     "$base"   8 "cmd-t sleep-300 type:deploy@example.com:notaport sleep-200 enter sleep-1500"
 run files-tab       "$base"  10 "cmd-w cmd-w alt-cmd-o sleep-1500 click:626,91 sleep-600 click:626,91 sleep-400"
 run files-panel     "$base"  12 "enter sleep-800 type:hunter2 enter sleep-1500 shift-cmd-o sleep-1500 click:950,200 shift-down shift-down sleep-400 click:1016,132 sleep-300 type:reports sleep-300 escape"
 run theme-picker    "$base"   9 "cmd-, sleep-400 click:880,260 sleep-400 down down sleep-400 escape sleep-300"

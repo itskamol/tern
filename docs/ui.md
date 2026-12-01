@@ -39,9 +39,9 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Width | drag-resize 224–400px, default 256, persisted (inventory §1.3 says 208; native code wins) | `settings.rs` `SIDEBAR_MIN`/`MAX`/`DEFAULT` |
 | Collapse | width → 0 over 200ms ease-out; main area goes full-bleed (radius/border melt) | inventory §1.3 |
 | Separator | double-click resets width; arrow keys nudge ±16px | inventory §1.3 |
-| Rows | host alias, `user@host`, live status dot (connected / connecting / error) | §1.6, adapted |
+| Rows | name, host at the end, status dot | §1.6, adapted |
 | Grouping | flat or grouped (ssh config file / tag), persisted | §1.6 |
-| Row menu | Connect, Connect in new tab, Edit, Duplicate, Delete | §1.6 Rename/Archive/Delete, adapted |
+| Row menu | Connect, Open in new tab, Edit…, Theme…, Remove | §1.6 Rename/Archive/Delete, adapted |
 | Re-sort | rows glide to new position, 260ms cubic-bezier(0.22,1,0.36,1) | §1.6, `motion.rs` |
 | Edges | fade masks, no visible scrollbar | §1.6 |
 
@@ -50,7 +50,7 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Feature | Value | Source |
 | --- | --- | --- |
 | Tabs | in the titlebar strip; drag-reorder with 150ms sliding transforms (`TAB_SLIDE`) | §1.10, `motion.rs` |
-| Tab actions | middle-click close, `+` new connection, Cmd+1…9, Cmd+Shift+[ / ] | §1.10, adapted |
+| Tab actions | middle-click close, titlebar `+` opens the host picker, Cmd+1…9, Cmd+Shift+[ / ] | §1.10, adapted |
 | Tab state | title from OSC title, status dot, "[disconnected: reason]" banner + Reconnect | §1.10 "[process exited N]", adapted |
 | Input coalescing | 12ms | §1.10 |
 | Resize debounce | 80ms | §1.10 |
@@ -123,8 +123,8 @@ update check found, show as one too) and a Decision card.
 
 | Feature | Value | Source |
 | --- | --- | --- |
-| Toggle sidebar | Cmd+S | §1.4 |
-| Host picker / palette | Cmd+K, fuzzy search over hosts | zeron `pickers.rs`, adapted |
+| Toggle sidebar | ⌘B | §1.4 |
+| Host picker / palette | ⌘T, fuzzy search over hosts | zeron `pickers.rs`, adapted |
 | Customisable | click-to-record combo, conflict detection, per-row Reset, Restore defaults | §1.4 |
 
 ## Later (not in the first version)

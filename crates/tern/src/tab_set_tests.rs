@@ -58,17 +58,16 @@ impl Saves {
     }
 }
 
-/// Every pane `host-N` for its own id, so a title says which pane it came from.
 fn pane(id: PaneId) -> P {
     P(id, "host")
 }
 
-fn set(names: &[&str]) -> (TabSet<P>, Saves) {
+fn set(names: &[&'static str]) -> (TabSet<P>, Saves) {
     let saves = Saves::default();
     let mut tabs = TabSet::new(Box::new(saves.clone()), true);
     for name in names {
         let id = tabs.new_pane_id();
-        tabs.open((*name).into(), P(id, "host"));
+        tabs.open((*name).into(), P(id, name));
     }
     saves.take();
     (tabs, saves)
@@ -162,7 +161,7 @@ fn a_restore_saves_once_and_only_whole() {
     let mut tabs: TabSet<P> = TabSet::new(Box::new(saves.clone()), true);
     let restored: Vec<_> = ["a", "b", "c"]
         .into_iter()
-        .map(|n| (n.to_owned(), None, pane(tabs.new_pane_id())))
+        .map(|n| (n.to_owned(), None, P(tabs.new_pane_id(), n)))
         .collect();
     tabs.restore(restored, 9);
     assert_eq!(tabs.active(), 2, "an out-of-range slot is the last tab");
@@ -176,7 +175,7 @@ fn nothing_is_saved_with_reopen_tabs_off_and_turning_it_on_saves_now() {
     let saves = Saves::default();
     let mut tabs: TabSet<P> = TabSet::new(Box::new(saves.clone()), false);
     let id = tabs.new_pane_id();
-    tabs.open("a".into(), pane(id));
+    tabs.open("a".into(), P(id, "a"));
     tabs.set_title(0, Some("prod".into()));
     assert!(saves.take().is_empty());
     tabs.set_saving(true);
@@ -417,7 +416,7 @@ fn a_pane_that_was_resized_small_cannot_be_split() {
 fn the_title_follows_the_focused_panes_host_and_counts_the_others() {
     let (mut tabs, _) = set(&["a"]);
     let one = tabs.active_tab().unwrap().heading();
-    assert_eq!((one.text.as_str(), one.others), ("host", 0));
+    assert_eq!((one.text.as_str(), one.others), ("a", 0));
 
     let id = tabs.new_pane_id();
     tabs.split(1, Direction::Right, P(id, "db"), floor())
@@ -426,7 +425,7 @@ fn the_title_follows_the_focused_panes_host_and_counts_the_others() {
     assert_eq!((two.text.as_str(), two.others), ("db", 1));
 
     tabs.focus_pane(1);
-    assert_eq!(tabs.active_tab().unwrap().heading().text, "host");
+    assert_eq!(tabs.active_tab().unwrap().heading().text, "a");
 
     let id = tabs.new_pane_id();
     tabs.split(1, Direction::Down, P(id, "cache"), floor())
@@ -468,11 +467,61 @@ fn what_a_tab_is_called_without_a_name_is_the_focused_panes_host() {
 }
 
 #[test]
+fn closing_the_original_pane_saves_the_remaining_host() {
+    let (mut tabs, saves) = set(&["a"]);
+    let id = tabs.new_pane_id();
+    tabs.split(1, Direction::Right, P(id, "db"), floor())
+        .unwrap();
+    tabs.focus_pane(1);
+    saves.take();
+
+    assert_eq!(tabs.close_pane().unwrap().pane_id(), 1);
+    assert_eq!(saves.take(), ["db|0"]);
+}
+
+#[test]
+fn a_split_tab_saves_the_host_each_time_focus_crosses_hosts() {
+    let (mut tabs, saves) = set(&["web-01"]);
+    tabs.set_title(0, Some("work".into()));
+    saves.take();
+    let id = tabs.new_pane_id();
+    tabs.split(1, Direction::Right, P(id, "db-01"), floor())
+        .unwrap();
+    assert_eq!(saves.take(), ["db-01|0"]);
+
+    assert!(tabs.focus_pane(1));
+    assert_eq!(saves.take(), ["web-01|0"]);
+}
+
+#[test]
+fn a_single_pane_saves_its_host_in_the_existing_file_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut tabs = TabSet::new(
+        Box::new(crate::tabs_store::DiskTabs::new(Some(dir.path().into()))),
+        true,
+    );
+    let id = tabs.new_pane_id();
+    tabs.open("web-01".into(), P(id, "web-01"));
+    tabs.set_title(0, Some("work".into()));
+
+    let bytes = std::fs::read(dir.path().join("tabs.json")).unwrap();
+    let actual: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        actual,
+        serde_json::json!({
+            "tabs": [{"kind": "ssh", "alias": "web-01", "title": "work"}],
+            "active": 0
+        })
+    );
+}
+
+#[test]
 fn what_is_saved_ignores_layout_and_extra_panes() {
     let (mut tabs, saves) = set(&["a"]);
     let id = tabs.new_pane_id();
     tabs.split(1, Direction::Right, P(id, "db"), floor())
         .unwrap();
+    saves.take();
     tabs.resize(1, Direction::Right, 0.7, floor());
     assert!(saves.take().is_empty(), "layout changes are not saved");
     assert_eq!(tabs.saved().tabs.len(), 1);
@@ -534,7 +583,7 @@ fn a_files_tab_is_not_saved_and_the_saved_slot_skips_it() {
         "in front, it is saved as the tab before it"
     );
     let id = tabs.new_pane_id();
-    tabs.open("c".into(), P(id, "host"));
+    tabs.open("c".into(), P(id, "c"));
     assert_eq!(
         saves.take(),
         ["a,b,c|2"],
