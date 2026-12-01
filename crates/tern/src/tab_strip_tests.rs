@@ -1,3 +1,6 @@
+//! The Tab strip's words and marks for a Tab (its spoken label, its dots, its badges' colours)
+//! and where a Tab lands when it is dragged or stepped to.
+
 use super::{Heading, TabInfo, badge_colors, badge_surfaces, reorder, step, tab_dots, tab_label};
 use crate::indicator::Dot;
 
@@ -19,7 +22,7 @@ fn a_tab_has_one_dot_per_pane_in_order_and_a_files_pane_is_idle() {
 }
 
 #[test]
-fn a_dropped_pane_behind_the_focused_one_is_said_and_red() {
+fn a_dropped_pane_behind_the_focused_one_is_said() {
     let mut tab = info(Dot::Connected);
     tab.dots = vec![Dot::Connected, Dot::Closed, Dot::Closed];
     assert_eq!(tab.dot(), Dot::Connected);

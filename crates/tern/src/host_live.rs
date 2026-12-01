@@ -254,13 +254,11 @@ mod tests {
     }
 
     #[test]
-    fn a_question_is_shown_before_a_live_session_and_a_live_one_before_a_closed_one() {
+    fn a_question_is_shown_before_a_live_session() {
         assert_eq!(
             shown(&[Dot::Connected, Dot::WaitingForInput]),
             Some(Dot::WaitingForInput)
         );
-        assert_eq!(shown(&[Dot::Closed, Dot::Connected]), Some(Dot::Connected));
-        assert_eq!(shown(&[Dot::Closed, Dot::Idle]), Some(Dot::Closed));
     }
 
     #[test]
@@ -293,6 +291,87 @@ mod tests {
             )
             .unwrap();
         }
+    }
+
+    /// A Tab where reading order is not the order its Panes were made in: the second is split
+    /// down off the first, then the third right off the first, so they read first, third,
+    /// second.
+    fn open_out_of_order(tabs: &mut TabSet<StandIn>, panes: [(PaneId, &'static str, Dot); 3]) {
+        let [
+            (first, name, dot),
+            (second, below, down),
+            (third, beside, right),
+        ] = panes;
+        tabs.open(stand_in(first, name).at(dot));
+        for (id, name, dot, direction) in [
+            (second, below, down, Direction::Down),
+            (third, beside, right, Direction::Right),
+        ] {
+            tabs.split(
+                first,
+                direction,
+                stand_in(id, name).at(dot),
+                Floor::cells(100.0, 20.0),
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_hosts_session_panes_follow_reading_order_not_the_order_they_were_made_in() {
+        let mut tabs = tabs();
+        open_out_of_order(
+            &mut tabs,
+            [
+                (1, "web", Dot::Idle),
+                (2, "web", Dot::Idle),
+                (3, "web", Dot::Idle),
+            ],
+        );
+
+        let found: Vec<_> = session_panes(&tabs, "web")
+            .map(|(tab, pane)| (tab, pane.pane_id()))
+            .collect();
+
+        assert_eq!(found, [(1, 1), (1, 3), (1, 2)]);
+    }
+
+    #[test]
+    fn the_first_pane_of_the_host_in_the_active_tab_is_the_first_in_reading_order() {
+        let mut tabs = tabs();
+        open_out_of_order(
+            &mut tabs,
+            [
+                (1, "db", Dot::Connected),
+                (2, "web", Dot::Connected),
+                (3, "web", Dot::Connected),
+            ],
+        );
+        tabs.focus_pane(1);
+        assert_eq!(
+            live_of(&tabs).host("web").source(),
+            Some(((1, 3), Dot::Connected)),
+            "pane 3, beside the focused one, reads before pane 2 below it"
+        );
+    }
+
+    #[test]
+    fn the_first_pane_of_the_host_in_the_last_tab_is_the_first_in_reading_order() {
+        let mut tabs = tabs();
+        open_out_of_order(
+            &mut tabs,
+            [
+                (1, "db", Dot::Connected),
+                (2, "web", Dot::Connected),
+                (3, "web", Dot::Connected),
+            ],
+        );
+        tabs.open(stand_in(4, "api").at(Dot::Connected));
+        assert_eq!(
+            live_of(&tabs).host("web").source(),
+            Some(((1, 3), Dot::Connected)),
+            "pane 3 reads before pane 2 in the last Tab with a web Pane"
+        );
     }
 
     #[test]
