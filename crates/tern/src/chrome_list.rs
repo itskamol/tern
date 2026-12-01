@@ -83,7 +83,7 @@ mod tests {
     fn lit(panes: Vec<P>, selected: Option<usize>) -> Vec<(Option<Dot>, Fill)> {
         let mut tabs = TabSet::new(Box::new(Nowhere), false);
         for pane in panes {
-            tabs.open(String::new(), pane);
+            tabs.open(pane);
         }
         let live = HostLive::of(&tabs, |p| Some(p.state));
         ChromeList::of(&[saved("web"), saved("db")], &live, selected)

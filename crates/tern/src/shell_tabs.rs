@@ -221,7 +221,7 @@ impl Shell {
             match spec {
                 Ok(spec) => {
                     let pane = self.make_pane(Launch::SshIdle(spec), alias, window, cx);
-                    reopened.push((alias.clone(), saved_tab.title.clone(), pane));
+                    reopened.push((saved_tab.title.clone(), pane));
                 }
                 Err(e) => tracing::warn!(alias, error = %e, "tab_restore_skipped"),
             }
