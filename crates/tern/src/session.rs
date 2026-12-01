@@ -555,6 +555,14 @@ impl Session {
         self.terminal.clone()
     }
 
+    /// The dial is under way and has not answered: the state a window test cannot wait for on
+    /// a real network.
+    #[cfg(test)]
+    pub(crate) fn connecting_for_test(&mut self, cx: &mut Context<Self>) {
+        self.life.start(false);
+        cx.notify();
+    }
+
     #[cfg(test)]
     pub(crate) fn close_for_test(&mut self, cx: &mut Context<Self>) {
         self.on_session_event(

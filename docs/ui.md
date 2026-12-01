@@ -64,8 +64,14 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Feature | Value | Source |
 | --- | --- | --- |
 | Tabs | in the titlebar strip; drag-reorder with 150ms sliding transforms (`TAB_SLIDE`) | §1.10, `motion.rs` |
+| Tab status badges | `LOG` (danger at 0.18) and `BCAST` (accent at 0.22) washes with `Main` text; count and `zoomed` badges use `Main` text on the active or hovered Tab and `Muted` on an inactive resting Tab; close mark `×` uses `Mark` (`faint` at full strength, `Main` on hover) | spec #108, `tab_pill` and `badge` in `tabs.rs`, `Theme::wash` in `theme_surface.rs` |
+| Context menu text | regular rows ask the theme for `MenuRow` (main at 0.9); destructive rows and their icons ask for `Plain(Danger)` on `(Popup, Active)`; row hover uses `row_active` (light ink 0.09, dark 0.10) | spec #108, `render_menu` in `shell_menu.rs`, `theme_surface.rs` |
+| Host picker text | active and hovered rows use `row_active` (light ink 0.09, dark 0.10); `Recent` asks for `Secondary` on `(Popup, Active)`; empty-query text asks for `Placeholder` on `(Popup, None)` | spec #108, `render` in `picker.rs`, `theme_surface.rs` |
 | Tab actions | middle-click close, titlebar `+` opens the host picker, Cmd+1…9, Cmd+Shift+[ / ] | §1.10, adapted |
 | Tab state | title from OSC title, status dot, "[disconnected: reason]" banner + Reconnect | §1.10 "[process exited N]", adapted |
+| Status dot | one drawing for a sidebar row (13 pt slot, 6 pt dot), a Tab and the status line (6 pt): the state's tone at full strength, a ring while waiting for input, and no per-place opacity | `status_dot.rs` `Look`, `draw` |
+| Connecting dot | breathes 2.4 s, opacity 0.08→1, in the sidebar, on the Tab and in the status line together; still under Reduce motion; nothing ticks while no dot is connecting | `status_dot.rs` `draw`, §1.12 |
+| Idle dot | the faint colour at full strength; holds 3:1 on the shell and on a filled row, in both palettes and under Increase contrast | `status_dot.rs`, `theme.rs` `faint` |
 | Input coalescing | 12ms | §1.10 |
 | Resize debounce | 80ms | §1.10 |
 | Terminal bg | #090909 + full ANSI palette from the theme | §1.10 |
