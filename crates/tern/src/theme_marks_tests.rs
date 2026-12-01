@@ -7,7 +7,7 @@ use super::tests::{every_look, light, near};
 use super::{Theme, rgb_u32};
 
 #[test]
-fn an_icon_is_muted_at_full_strength_and_held_to_three_to_one() {
+fn an_icon_is_muted_at_full_strength_on_every_surface_listing_it() {
     for t in every_look() {
         let mut listed = 0;
         for s in Surface::all().filter(|s| s.marks().contains(&Mark::Icon)) {

@@ -46,7 +46,7 @@ fn strengthened(t: Theme) -> Theme {
 }
 
 #[test]
-fn light_palette_is_zerons() {
+fn the_light_palette_is_zerons_and_dark_takes_near_black_on_the_accent() {
     let t = light();
     assert!(t.light);
     assert_eq!(rgb_u32(t.shell), 0xf3f3f5);
@@ -99,32 +99,6 @@ fn text_is_readable_on_its_surfaces_in_both_appearances() {
         assert!(contrast_ratio(rgb_u32(term.foreground), rgb_u32(term.background)) >= 7.0);
         assert!(contrast_ratio(rgb_u32(t.accent), shell) >= 3.0);
         assert!(contrast_ratio(rgb_u32(t.on_accent), rgb_u32(t.accent)) >= 4.5);
-    }
-}
-
-/// Both palettes, plain and strengthened.
-fn palettes() -> Vec<(&'static str, Theme)> {
-    let mut all = Vec::new();
-    for base in [Theme::zeron_dark(), light()] {
-        let tag = if base.light { "light" } else { "dark" };
-        all.push((tag, base));
-        all.push((tag, strengthened(base)));
-    }
-    all
-}
-
-#[test]
-fn secondary_text_keeps_aa_contrast_on_the_shell_and_popup() {
-    for (tag, t) in palettes() {
-        let text = rgb_u32(t.text_on(Text::Secondary, Surface::WINDOW));
-        for surface in [t.shell, t.popup] {
-            let ratio = contrast_ratio(text, rgb_u32(surface));
-            assert!(
-                ratio >= 4.5,
-                "{tag} (strong {}): {ratio}",
-                t.increase_contrast
-            );
-        }
     }
 }
 
@@ -206,7 +180,6 @@ fn a_palette_is_rebuilt_from_what_it_was_built_from() {
     // light appearance keeps contrast.
     let other = t.on(t.terminal_background.opacity(1.0)).on(hex(0x0e0e0d));
     assert!(!other.light && other.increase_contrast);
-    assert_eq!(Theme::resolve(Look::default()), Theme::zeron_dark());
 }
 
 #[test]

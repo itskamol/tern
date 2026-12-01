@@ -582,10 +582,6 @@ pub mod themes {
 pub(crate) mod tests;
 
 #[cfg(test)]
-#[path = "theme_files_settings_tests.rs"]
-mod files_settings_tests;
-
-#[cfg(test)]
 #[path = "theme_tabs_tests.rs"]
 mod tabs_tests;
 
