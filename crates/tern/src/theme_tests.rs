@@ -243,13 +243,29 @@ fn in_dark_secondary_is_a_little_brighter_than_before_and_still_dimmer_than_mute
 }
 
 #[test]
-fn secondary_and_placeholder_are_muted_under_increase_contrast_and_at_standard_density() {
+fn secondary_is_muted_under_increase_contrast_and_at_standard_density() {
     for t in every_look()
         .into_iter()
         .filter(|t| t.increase_contrast || t.standard_density)
     {
         assert_eq!(t.secondary(), t.muted, "{:?}", t.look());
-        assert_eq!(rgb_of(t.input_colors().placeholder), rgb_of(t.muted));
+    }
+}
+
+#[test]
+fn the_placeholder_is_muted_under_increase_contrast_and_keeps_its_retina_shade_at_standard_density()
+{
+    for t in every_look() {
+        let placeholder = rgb_of(t.input_colors().placeholder);
+        if t.increase_contrast {
+            assert_eq!(placeholder, rgb_of(t.muted), "{:?}", t.look());
+        } else {
+            let retina = Theme::resolve(Look {
+                standard_density: false,
+                ..t.look()
+            });
+            assert_eq!(placeholder, rgb_of(retina.input_colors().placeholder));
+        }
     }
 }
 

@@ -41,6 +41,12 @@ pub enum Fill {
     Card,
     /// A text field on a Settings card: the hover fill over the card.
     CardField,
+    /// A Tab's badge on the active Tab: the active fill over the active fill.
+    Badge,
+    /// A Tab's badge on a Tab under the pointer: the active fill over the hover fill.
+    HoverBadge,
+    /// A titlebar control under the pointer: ink at 0.11.
+    Control,
     /// A Settings button at rest.
     Button,
     /// A Settings button under the pointer: the active fill.
@@ -112,7 +118,7 @@ pub struct Surface {
 }
 
 const GROUNDS: [Ground; 3] = [Ground::Window, Ground::Popup, Ground::Terminal];
-const FILLS: [Fill; 11] = [
+const FILLS: [Fill; 14] = [
     Fill::None,
     Fill::Field,
     Fill::Hover,
@@ -120,6 +126,9 @@ const FILLS: [Fill; 11] = [
     Fill::Active,
     Fill::Card,
     Fill::CardField,
+    Fill::Badge,
+    Fill::HoverBadge,
+    Fill::Control,
     Fill::Button,
     Fill::ButtonHover,
     Fill::ButtonSelected,
@@ -207,6 +216,8 @@ impl Surface {
                 Main, Muted, Secondary, DANGER, WARNING, SUCCESS, ACCENT, Mark,
             ],
             (Ground::Window, Fill::CardField) => &[Main, Placeholder],
+            (Ground::Window, Fill::Badge | Fill::HoverBadge) => &[Main],
+            (Ground::Window, Fill::Control) => &[Mark],
             (Ground::Window, Fill::Button | Fill::ButtonHover) => &[Main, Muted],
             (Ground::Window, Fill::ButtonSelected) => &[Main],
             (Ground::Window, Fill::SyncHover) => &[Main, Muted, SyncWord, Mark],
@@ -216,6 +227,9 @@ impl Surface {
                 | Fill::Filled
                 | Fill::Card
                 | Fill::CardField
+                | Fill::Badge
+                | Fill::HoverBadge
+                | Fill::Control
                 | Fill::Button
                 | Fill::ButtonHover
                 | Fill::ButtonSelected
@@ -284,6 +298,9 @@ impl Theme {
             Fill::Active | Fill::ButtonHover => flatten(self.row_active, ground),
             Fill::Card => flatten(self.ink(0.045), ground),
             Fill::CardField => flatten(self.row_hover, flatten(self.ink(0.045), ground)),
+            Fill::Badge => flatten(self.row_active, flatten(self.row_active, ground)),
+            Fill::HoverBadge => flatten(self.row_active, flatten(self.row_hover, ground)),
+            Fill::Control => flatten(self.ink(0.11), ground),
             Fill::Button => flatten(self.ink(0.06), ground),
             Fill::ButtonSelected => flatten(self.ink(0.18), ground),
             Fill::SyncHover => flatten(self.ink(0.09), ground),
@@ -327,12 +344,11 @@ impl Theme {
         }
     }
 
-    /// Searches the derived colours over this palette's surfaces. Secondary and placeholder
-    /// are muted at full strength under Increase contrast and on a standard-density display,
+    /// Searches the derived colours over this palette's surfaces. Both dim texts are muted at
+    /// full strength under Increase contrast; secondary also on a standard-density display,
     /// where thin grayscale text needs the extra step.
     pub(super) fn shades(&self) -> Shades {
-        let full = self.increase_contrast || self.standard_density;
-        let dim = |text: Text| {
+        let dim = |text: Text, full: bool| {
             if full {
                 return self.muted;
             }
@@ -349,8 +365,8 @@ impl Theme {
                 .unwrap_or(self.text)
         };
         Shades {
-            secondary: dim(Secondary),
-            placeholder: dim(Placeholder),
+            secondary: dim(Secondary, self.increase_contrast || self.standard_density),
+            placeholder: dim(Placeholder, self.increase_contrast),
             danger: shade(Status::Danger),
             warning: shade(Status::Warning),
             success: shade(Status::Success),

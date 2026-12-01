@@ -11,7 +11,7 @@ use tern_term::TerminalTheme;
 use themes::Scheme;
 
 #[path = "theme_surface.rs"]
-mod surface;
+pub mod surface;
 pub use surface::{Surface, Text};
 
 /// Whether the window can blur the desktop behind it (macOS vibrancy). Windows and Linux
