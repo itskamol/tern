@@ -152,13 +152,15 @@ impl Shell {
         let session = self.tabs.active_tab()?.session()?.read(cx);
         Some(statusline::render(
             &self.theme,
-            &session.label(),
+            statusline::Address {
+                label: &session.label(),
+                prod: self.active_host_is_prod(list),
+            },
             session.dot(),
             session.latency(),
             session.elapsed(),
             activity,
             bg,
-            self.active_host_is_prod(list),
         ))
     }
 

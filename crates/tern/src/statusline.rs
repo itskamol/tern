@@ -67,17 +67,23 @@ pub fn format_latency(rtt: Duration) -> String {
     }
 }
 
+/// What the line says of the Host: its dialled address, and whether the Host is prod.
+#[derive(Debug, Clone, Copy)]
+pub struct Address<'a> {
+    pub label: &'a str,
+    pub prod: bool,
+}
+
 /// The strip for one tab; `elapsed` is `None` until the session has connected, `activity` is
 /// the Activity showing now, if any.
 pub fn render(
     t: &Theme,
-    label: &str,
+    address: Address<'_>,
     dot: Dot,
     latency: Option<Duration>,
     elapsed: Option<Duration>,
     activity: Option<SharedString>,
     bg: Hsla,
-    prod: bool,
 ) -> impl IntoElement + use<> {
     // `bg` is the terminal scheme's, which may be dark under the light appearance.
     let t = &t.on(bg);
@@ -108,9 +114,9 @@ pub fn render(
                         .min_w_0()
                         .truncate()
                         .text_color(t.text)
-                        .child(label.to_owned()),
+                        .child(address.label.to_owned()),
                 )
-                .when(prod, |el| {
+                .when(address.prod, |el| {
                     el.child(
                         div()
                             .flex_none()

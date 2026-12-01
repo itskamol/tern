@@ -237,13 +237,15 @@ mod status_line {
             let t = Theme::zeron_dark();
             div().size_full().child(statusline::render(
                 &t,
-                "deploy@10.0.0.5",
+                statusline::Address {
+                    label: "deploy@10.0.0.5",
+                    prod: self.prod,
+                },
                 Dot::Connected,
                 None,
                 None,
                 None,
                 t.terminal_background,
-                self.prod,
             ))
         }
     }
@@ -257,7 +259,7 @@ mod status_line {
 
     #[gpui::test]
     fn a_prod_hosts_status_line_draws_the_mark_and_another_does_not(cx: &mut TestAppContext) {
-        let mark = drawn(cx, true).expect("the mark is drawn");
+        let mark = drawn(cx, true).unwrap();
         assert!(mark.size.width > gpui::px(0.));
         assert!(drawn(cx, false).is_none());
     }
