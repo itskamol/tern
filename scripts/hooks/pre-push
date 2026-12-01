@@ -5,35 +5,19 @@ cd "$(git rev-parse --show-toplevel)"
 # Git gives "<local ref> <local sha> <remote ref> <remote sha>" per pushed ref on stdin; read it
 # before anything else can.
 refs=$(cat)
-export CARGO_INCREMENTAL=0
-# The same gates, in the same order, as anyone runs by hand before saying a change is done.
-if command -v cargo-deny >/dev/null; then scripts/gates.sh --deny; else scripts/gates.sh; fi
-
-# The critical crates' changed lines must have tests that can fail (docs/testing.md). Only the
-# lines this push changes in tern-vault and tern-sync are mutated, so it stays quick.
-if command -v cargo-mutants >/dev/null; then
-  zero=0000000000000000000000000000000000000000
-  diff=target/pre-push-mutants.diff
-  : > "$diff"
-  while read -r _ local_sha _ remote_sha; do
-    [ -n "${local_sha:-}" ] && [ "$local_sha" != "$zero" ] || continue
-    base=$remote_sha
-    [ "$base" != "$zero" ] || base=$(git merge-base "$local_sha" main)
-    git diff "$base" "$local_sha" -- crates/tern-vault crates/tern-sync >> "$diff"
-  done <<< "$refs"
-  if [ -s "$diff" ]; then
-    echo "pre-push: mutants (changed lines in tern-vault, tern-sync)"
-    log=target/pre-push-mutants.log
-    set +e
-    cargo mutants -p tern-vault -p tern-sync --in-diff "$diff" --output target/pre-push-mutants >"$log" 2>&1
-    rc=$?
-    set -e
-    grep -E "MISSED|TIMEOUT|mutants tested" "$log" || true
-    case $rc in
-      0) ;;
-      2) echo "pre-push: a changed line has no test that fails when it breaks ($log)"; exit 1 ;;
-      *) echo "pre-push: cargo mutants failed (exit $rc, $log)"; exit 1 ;;
-    esac
-  fi
-fi
+zero=0000000000000000000000000000000000000000
+# One "<base>..<head>" per pushed ref that is not a deletion. A new branch (remote sha all
+# zeros) has no base: the empty one means the merge-base with main. With nothing to push, the
+# gates still run and no line is mutated.
+ranges=""
+while read -r _ local_sha _ remote_sha; do
+  [ -n "${local_sha:-}" ] && [ "$local_sha" != "$zero" ] || continue
+  base=$remote_sha
+  [ "$base" != "$zero" ] || base=""
+  ranges="$ranges $base..$local_sha"
+done <<< "$refs"
+[ -n "$ranges" ] || ranges="HEAD..HEAD"
+# The gates, cargo-deny and the mutation run, in the order anyone runs them by hand.
+# shellcheck disable=SC2086 # the ranges are shas, split on the spaces between them
+scripts/gates.sh --as-push $ranges
 echo "pre-push: all gates passed"

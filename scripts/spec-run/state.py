@@ -6,9 +6,12 @@ Every command reads the folder named by SPEC_RUN_DIR (a folder outside the repo,
 the implementers; the state is <folder>/state.json).
 
   state.py init --spec 12 --repo owner/name --branch spec-12 --worktree <path>
+  state.py init --plan <path> --branch <branch> --worktree <path>
   state.py add T01 --issue 34 --title "..." [--blockers T02,T03] [--notes area.md] [--model m]
+  state.py add T01 --ticket <path> --title "..." [--blockers T02,T03] [--notes area.md] [--model m]
   state.py model <name> '<json>'     what a ticket's model name means to the harness
   state.py set T01 status=running branch=spec-12-t01 hint="..."
+  state.py set T01 hint=@<path>       read a value from a file; @@ escapes a leading @
   state.py get T01 [key]             one ticket, or one of its values
   state.py get integration [key]     the integration branch, its worktree, the spec, the repo
   state.py list                      every ticket: id, issue, status, branch
@@ -72,11 +75,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     init = sub.add_parser("init")
-    for flag in ("--spec", "--repo", "--branch", "--worktree"):
+    init.add_argument("--spec", type=int)
+    init.add_argument("--repo")
+    init.add_argument("--plan", type=pathlib.Path)
+    for flag in ("--branch", "--worktree"):
         init.add_argument(flag, required=True)
     add = sub.add_parser("add")
     add.add_argument("name")
-    add.add_argument("--issue", type=int, required=True)
+    source = add.add_mutually_exclusive_group(required=True)
+    source.add_argument("--issue", type=int)
+    source.add_argument("--ticket", type=pathlib.Path)
     add.add_argument("--title", required=True)
     add.add_argument("--blockers", default="")
     add.add_argument("--notes", default="")
@@ -97,16 +105,21 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.cmd == "init":
+        if args.plan is None and (args.spec is None or args.repo is None):
+            init.error("provide --plan or both --spec and --repo")
+        if (args.spec is None) != (args.repo is None):
+            init.error("--spec and --repo must be provided together")
         if path().exists():
             sys.exit(f"state.py: {path()} exists already")
+        integration = {}
+        if args.spec is not None:
+            integration.update(spec=args.spec, repo=args.repo)
+        if args.plan is not None:
+            integration["plan"] = str(args.plan.resolve())
+        integration.update(branch=args.branch, worktree=str(pathlib.Path(args.worktree).resolve()))
         save(
             {
-                "integration": {
-                    "spec": int(args.spec),
-                    "repo": args.repo,
-                    "branch": args.branch,
-                    "worktree": str(pathlib.Path(args.worktree).resolve()),
-                },
+                "integration": integration,
                 "models": {},
                 "tickets": {},
                 "notes_for_user": [],
@@ -117,8 +130,13 @@ def main() -> None:
     state = load()
     if args.cmd == "add":
         blockers = [b for b in args.blockers.split(",") if b]
+        if args.issue is not None and "spec" not in state["integration"]:
+            add.error("--issue requires a run initialized with --spec and --repo")
+        if args.ticket is not None and "plan" not in state["integration"]:
+            add.error("--ticket requires a run initialized with --plan")
+        source = {"issue": args.issue} if args.ticket is None else {"ticket": str(args.ticket.resolve())}
         state["tickets"][args.name] = {
-            "issue": args.issue,
+            **source,
             "title": args.title,
             "status": "todo",
             "blockers": blockers,
@@ -131,6 +149,14 @@ def main() -> None:
         entry = ticket(state, args.name)
         for pair in args.pairs:
             key, _, value = pair.partition("=")
+            if value.startswith("@@"):
+                value = value[1:]
+            elif value.startswith("@"):
+                try:
+                    with pathlib.Path(value[1:]).open(encoding="utf-8", newline="") as file:
+                        value = file.read()
+                except (OSError, ValueError) as error:
+                    sys.exit(f"state.py: {key}: {error}")
             if key == "status" and value not in STATUSES:
                 sys.exit(f"state.py: status is one of {', '.join(STATUSES)}")
             entry[key] = value
@@ -143,7 +169,8 @@ def main() -> None:
         return
     elif args.cmd == "list":
         for name, t in sorted(state["tickets"].items()):
-            print(f"{name:5} #{t['issue']:<5} {t['status']:9} {t.get('branch', ''):18} {t['title']}")
+            issue = f"#{t['issue']}" if "issue" in t else ""
+            print(f"{name:5} {issue:6} {t['status']:9} {t.get('branch', ''):18} {t['title']}")
         return
     elif args.cmd == "frontier":
         print(" ".join(frontier(state)))

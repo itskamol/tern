@@ -27,6 +27,7 @@ fn chrome(connections: &[Connection], live: &HostLive, sidebar: &SidebarInput<'_
         live,
         sidebar,
         SyncPill::of(false, &SyncOutcome::None),
+        None,
     )
 }
 

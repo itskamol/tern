@@ -7,6 +7,7 @@ use crate::host_live::HostLive;
 use crate::indicator::Dot;
 use crate::prod_mark;
 use crate::sidebar;
+use crate::start_page::StartPage;
 use crate::sync_module::SyncOutcome;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -18,6 +19,8 @@ pub struct ChromeList {
     pub sidebar: SidebarList,
     /// The sidebar footer's Sync pill.
     pub sync_pill: SyncPill,
+    /// What the Main area lists when no Tab is open; none while one is.
+    pub start_page: Option<StartPage>,
 }
 
 /// Inputs that shape the sidebar's list outside drawing.
@@ -127,6 +130,7 @@ impl ChromeList {
         live: &HostLive,
         sidebar: &SidebarInput<'_>,
         sync_pill: SyncPill,
+        start_page: Option<StartPage>,
     ) -> Self {
         let hosts: Vec<HostDescription> = connections
             .iter()
@@ -137,6 +141,7 @@ impl ChromeList {
             hosts,
             sidebar,
             sync_pill,
+            start_page,
         }
     }
 }
@@ -291,6 +296,7 @@ mod tests {
             &live,
             &input,
             SyncPill::of(false, &SyncOutcome::None),
+            None,
         )
         .sidebar
         .rows()

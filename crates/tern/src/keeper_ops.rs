@@ -57,7 +57,9 @@ impl Keeper {
     /// Re-seals the vault file under `new` off the UI thread, in order with other writes, then
     /// updates what holds the old passphrase: the PIN's sealed copy is deleted and the Keychain
     /// item, if the opt-in is on, is written. The vault is kept open under `new` even when a copy
-    /// could not be updated; [`Rekeyed::stale`] names those. `None` when there is no vault file.
+    /// could not be updated; [`Rekeyed::stale`] names those. A lock that comes in while the
+    /// change runs keeps the vault shut: the file and the copies are under `new` all the same.
+    /// `None` when there is no vault file.
     pub fn change_passphrase(
         current: SecretString,
         new: SecretString,
@@ -65,6 +67,7 @@ impl Keeper {
     ) -> Option<Task<Result<Rekeyed, VaultError>>> {
         let k = cx.global_mut::<Self>();
         let path = k.path.clone()?;
+        let since = k.locks;
         k.ticket += 1;
         let ticket = k.ticket;
         let written = Arc::clone(&k.written);
@@ -76,13 +79,39 @@ impl Keeper {
         });
         Some(carry_out(
             work,
-            |sealed, cx| sealed.map(|vault| Self::rekeyed(vault, cx)),
+            move |sealed, cx| sealed.map(|vault| Self::rekeyed(vault, since, cx)),
             || Err(VaultError::Io(std::io::ErrorKind::Interrupted.into())),
             cx,
         ))
     }
 
-    fn rekeyed(vault: Vault, cx: &mut App) -> Rekeyed {
+    /// Makes a new vault under `passphrase`, writes it off the UI thread and keeps it open, as
+    /// [`Keeper::put`] does. The task says whether it was written. `None` when there is no
+    /// settings folder. A lock that comes in while it is written keeps the vault shut: it is on
+    /// disk all the same.
+    pub fn create(passphrase: SecretString, cx: &mut App) -> Option<Task<Result<(), VaultError>>> {
+        let k = cx.global::<Self>();
+        let path = k.path.clone()?;
+        let since = k.locks;
+        let work = cx.background_spawn(async move {
+            let vault = Vault::new(passphrase);
+            vault.save(&path).map(|()| vault)
+        });
+        Some(carry_out(
+            work,
+            move |made, cx| {
+                if let Err(e) = Self::put_unless_locked(made?, since, cx) {
+                    tracing::warn!(error = %e, "vault_keychain_store_failed");
+                }
+                Ok(())
+            },
+            || Err(VaultError::Io(std::io::ErrorKind::Interrupted.into())),
+            cx,
+        ))
+    }
+
+    /// `since` is the lock count when the change began.
+    fn rekeyed(vault: Vault, since: u64, cx: &mut App) -> Rekeyed {
         let k = cx.global_mut::<Self>();
         k.keychain_current = false;
         let mut done = Rekeyed::default();
@@ -98,7 +127,15 @@ impl Keeper {
                 ));
             }
         }
-        match Self::put_keeping_copy(vault, cx) {
+        let left_shut = k.locks != since && k.open.is_none();
+        let stored = Self::put_unless_locked(vault, since, cx);
+        if left_shut {
+            // An unlock that began after that lock may have read the file before it was sealed
+            // again: what it opened is under the old passphrase, and kept, it would seal the
+            // file under it again at the next write. This counts as a lock for it.
+            cx.global_mut::<Self>().locks += 1;
+        }
+        match stored {
             Err(e) => done
                 .stale
                 .push(format!("the Keychain still holds the old passphrase ({e})")),

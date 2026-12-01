@@ -258,6 +258,135 @@ fn a_keychain_that_was_refused_this_run_is_reported_stale_when_the_passphrase_ch
     assert!(on_disk(&dir, "q").is_ok());
 }
 
+/// Every transition the keeper announces from now on.
+fn watch_transitions(app: &mut gpui::TestApp) -> Rc<RefCell<Vec<VaultTransition>>> {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&seen);
+    app.update(|cx| Keeper::subscribe(cx, move |t, _| log.borrow_mut().push(t)));
+    seen
+}
+
+#[test]
+fn a_passphrase_change_that_finishes_after_a_lock_leaves_the_vault_locked() {
+    let store = Arc::new(MemoryStore::default());
+    let (mut app, dir) = open(true, &store);
+    let task = app.update(|cx| Keeper::set_pin("1234".into(), cx)).unwrap();
+    finish(&mut app, task).unwrap();
+    let seen = watch_transitions(&mut app);
+    // The lock lands while the change runs.
+    let task = app.update(|cx| {
+        let task = Keeper::change_passphrase(secret("p"), secret("q"), cx).unwrap();
+        Keeper::lock(cx);
+        task
+    });
+    let done = finish(&mut app, task).unwrap();
+    // The vault stays locked, announced as locked once and never as unlocked after it.
+    assert_eq!(app.update(|cx| Keeper::len(cx)), None);
+    assert!(app.update(|cx| Keeper::locked(cx)));
+    assert_eq!(*seen.borrow(), vec![VaultTransition::Locked]);
+    // Everything else the change does still happens: the new passphrase is on disk, the
+    // Keychain item holds it, the PIN's sealed copy is gone.
+    assert_eq!(
+        done,
+        Rekeyed {
+            pin_removed: true,
+            stale: Vec::new()
+        }
+    );
+    assert!(on_disk(&dir, "p").is_err() && on_disk(&dir, "q").is_ok());
+    assert_eq!(store.held().as_deref(), Some("q"));
+    assert!(!pin_set(&mut app) && !store.holds_pin_blob());
+    // And what the Keychain holds opens it.
+    app.update(|cx| Keeper::unlock_with_keychain(cx, |_, _| {}));
+    app.run_until_parked();
+    assert_eq!(app.update(|cx| Keeper::len(cx)), Some(1));
+}
+
+#[test]
+fn an_unlock_that_read_the_file_before_a_dropped_passphrase_change_is_not_kept() {
+    let store = Arc::new(MemoryStore::default());
+    let (mut app, dir) = open(true, &store);
+    // What an unlock reads from the file while the old passphrase still opens it.
+    let read_before_the_change = on_disk(&dir, "p").unwrap();
+    // The change begins and a lock lands; that unlock began after the lock.
+    let (change, unlock_began) = app.update(|cx| {
+        let change = Keeper::change_passphrase(secret("p"), secret("q"), cx).unwrap();
+        Keeper::lock(cx);
+        (change, cx.global::<Keeper>().locks)
+    });
+    // The change ends first and leaves the vault locked; then the unlock ends.
+    finish(&mut app, change).unwrap();
+    assert!(on_disk(&dir, "q").is_ok());
+    let answer = app.update(|cx| {
+        Keeper::unlock_done(
+            vault_pin::Outcome::Opened(read_before_the_change),
+            unlock_began,
+            cx,
+        )
+    });
+    // Kept, it would seal the file under the old passphrase again at the next write.
+    assert_eq!(app.update(|cx| Keeper::len(cx)), None);
+    assert_ne!(answer, Answer::Opened);
+}
+
+#[test]
+fn a_passphrase_change_replaces_a_vault_opened_again_while_it_ran() {
+    let store = Arc::new(MemoryStore::default());
+    let (mut app, dir) = open(false, &store);
+    let task = app.update(|cx| {
+        let task = Keeper::change_passphrase(secret("p"), secret("q"), cx).unwrap();
+        // Locked, then opened again by the person under the old passphrase, before the file
+        // was re-sealed: the vault the keeper holds must carry the new passphrase from here on.
+        Keeper::lock(cx);
+        Keeper::put(vault_with("saved"), cx);
+        task
+    });
+    finish(&mut app, task).unwrap();
+    assert_eq!(app.update(|cx| Keeper::len(cx)), Some(1));
+    let task = app
+        .update(|cx| Keeper::change(cx, |v| v.set(login("added"), secret("pw"))))
+        .unwrap();
+    finish(&mut app, task).unwrap();
+    assert!(on_disk(&dir, "q").unwrap().get(&login("added")).is_some());
+}
+
+/// A keeper over a settings folder with no vault in it yet.
+fn no_vault_yet() -> (gpui::TestApp, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = gpui::TestApp::new();
+    let store = Arc::new(MemoryStore::default()) as Arc<dyn CredentialStore>;
+    let path = dir.path().join("vault.age");
+    app.update(|cx| Keeper::install_at_with_store(path, false, store, cx));
+    (app, dir)
+}
+
+#[test]
+fn a_new_vault_is_written_and_kept_open() {
+    let (mut app, dir) = no_vault_yet();
+    let seen = watch_transitions(&mut app);
+    let task = app.update(|cx| Keeper::create(secret("n"), cx)).unwrap();
+    finish(&mut app, task).unwrap();
+    assert!(on_disk(&dir, "n").is_ok());
+    assert_eq!(app.update(|cx| Keeper::len(cx)), Some(0));
+    assert_eq!(*seen.borrow(), vec![VaultTransition::Unlocked]);
+}
+
+#[test]
+fn a_new_vault_whose_write_ends_after_a_lock_is_saved_and_stays_locked() {
+    let (mut app, dir) = no_vault_yet();
+    let seen = watch_transitions(&mut app);
+    let task = app.update(|cx| {
+        let task = Keeper::create(secret("n"), cx).unwrap();
+        Keeper::lock(cx);
+        task
+    });
+    finish(&mut app, task).unwrap();
+    assert!(on_disk(&dir, "n").is_ok());
+    assert_eq!(app.update(|cx| Keeper::len(cx)), None);
+    assert!(app.update(|cx| Keeper::locked(cx)));
+    assert!(seen.borrow().is_empty());
+}
+
 /// A caller that does not wait for the task still gets all of the call.
 #[test]
 fn a_task_dropped_at_once_still_finishes_the_call() {

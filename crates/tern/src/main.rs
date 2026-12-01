@@ -76,6 +76,7 @@ mod sidebar;
 mod single_instance;
 mod snippets;
 mod split;
+mod start_page;
 mod status_dot;
 mod statusline;
 mod sync_module;
@@ -296,13 +297,7 @@ fn main() {
             let decisions = decision_center::DecisionCenter::install(cx);
             let coordinator =
                 agents::coordinator::AgentCoordinator::install(settings::dir(), decisions, cx);
-            keeper::Keeper::subscribe(cx, |transition, cx| {
-                if let Some(window) = shell::main_window(cx) {
-                    let _ = window.update(cx, |shell, _, cx| {
-                        shell.on_vault_transition(transition, cx);
-                    });
-                }
-            });
+            shell::route_vault_transitions(cx);
             let window = match shell::open_main_window(cx) {
                 Ok(w) => w,
                 Err(e) => {

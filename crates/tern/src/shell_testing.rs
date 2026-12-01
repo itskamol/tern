@@ -75,6 +75,7 @@ impl TestShell {
             Updates::install_with(Some(dir.to_path_buf()), updates.clone(), cx);
             SavedConnections::install(Some(dir.to_path_buf()), cx);
             SyncModule::install(Some(dir.to_path_buf()), cx);
+            super::route_vault_transitions(cx);
             let decisions = DecisionCenter::install(cx);
             AgentCoordinator::install_for_test(
                 dir.to_path_buf(),
@@ -116,6 +117,19 @@ impl TestShell {
         self.app.update(|cx| {
             cx.update_window(handle, |_, window, cx| {
                 window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        });
+        self.app.run_until_parked();
+    }
+
+    /// The window's content is made `size`, as dragging its edge does.
+    pub fn resize(&mut self, size: gpui::Size<gpui::Pixels>) {
+        let handle: gpui::AnyWindowHandle = self.window.into();
+        self.app.update(|cx| {
+            cx.update_window(handle, |_, window, cx| {
+                window.resize(size);
+                window.bounds_changed(cx);
             })
             .unwrap();
         });

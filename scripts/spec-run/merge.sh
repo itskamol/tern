@@ -7,6 +7,7 @@
 # Stops at the first conflict with exit 2: that merge is aborted, the ones before it stay.
 # --gates runs scripts/gates.sh once after the merges; exit 1 when a gate fails (the merges
 # stay, so the failure can be fixed or the merge reverted on the integration branch).
+# Use the same command for a ticket added with state.py add T01 --ticket <path> --title "...".
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 state() { python3 "$here/state.py" "$@"; }
@@ -29,11 +30,13 @@ for ticket in "$@"; do
   fi
   issue=$(state get "$ticket" issue)
   title=$(state get "$ticket" title)
-  if git merge -q --no-ff --no-edit -m "Merge ticket #$issue: $title" "$branch" >/dev/null 2>&1; then
+  label="$ticket"
+  if [ -n "$issue" ]; then label="#$issue"; fi
+  if git merge -q --no-ff --no-edit -m "Merge ticket $label: $title" "$branch" >/dev/null 2>&1; then
     state set "$ticket" status=merged merged="$(git rev-parse --short HEAD)" head="$(git rev-parse --short "$branch")"
-    echo "merged $branch (#$issue) -> $(git rev-parse --short HEAD)"
+    echo "merged $branch ($label) -> $(git rev-parse --short HEAD)"
   else
-    echo "CONFLICT merging $branch (#$issue):"
+    echo "CONFLICT merging $branch ($label):"
     git diff --name-only --diff-filter=U | sed 's/^/  /'
     git merge --abort
     exit 2

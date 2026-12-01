@@ -4,20 +4,17 @@
 //! UI thread.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use gpui::{App, AppContext, ClipboardItem, Context, Entity, Subscription, Task};
 use tern_ssh::{HostEntry, SecretString};
 use tern_vault::keys::{self, KeyInfo};
-use tern_vault::{ExposeSecret, Key, Vault, VaultError};
+use tern_vault::{ExposeSecret, Key, VaultError};
 
 use super::{Alert, Shell};
-use crate::keeper::{self, Answer, Ask, Keeper, Typed, nothing_typed};
+use crate::keeper::{Answer, Ask, Keeper, LockRule, Typed, nothing_typed};
 use crate::lock_on_sleep::{self, Cause};
 use crate::text_input::{InputColors, TextInput};
 
-/// How often the idle lock looks at the clock.
-const IDLE_CHECK: Duration = Duration::from_secs(10);
 /// A private key file larger than this is not one.
 const MAX_KEY_FILE: u64 = 64 * 1024;
 
@@ -248,7 +245,7 @@ impl Shell {
     }
 
     pub(super) fn create_vault(&mut self, cx: &mut Context<Self>) {
-        let (Some(path), Some(ui)) = (Keeper::path(cx), self.vault_ui.as_mut()) else {
+        let Some(ui) = self.vault_ui.as_mut() else {
             return;
         };
         if ui.busy {
@@ -262,22 +259,21 @@ impl Shell {
         if new != confirm {
             return self.vault_message(false, "The passphrase and its confirmation differ.", cx);
         }
-        ui.busy = true;
-        ui.message = None;
-        let work = cx.background_spawn(async move {
-            let vault = Vault::new(secret(&new));
-            let saved = vault.save(&path);
-            (vault, saved)
-        });
+        let Some(task) = Keeper::create(secret(&new), cx) else {
+            return;
+        };
+        if let Some(ui) = self.vault_ui.as_mut() {
+            ui.busy = true;
+            ui.message = None;
+        }
         cx.spawn(async move |this, cx| {
-            let (vault, saved) = work.await;
+            let saved = task.await;
             let _ = this.update(cx, |s, cx| {
                 if let Some(ui) = s.vault_ui.as_mut() {
                     ui.busy = false;
                 }
                 match saved {
                     Ok(()) => {
-                        Keeper::put(vault, cx);
                         if let Some(ui) = &s.vault_ui {
                             let (a, b) = (ui.new.clone(), ui.confirm.clone());
                             s.clear_inputs(&[&a, &b], cx);
@@ -358,7 +354,7 @@ impl Shell {
     /// Locks the vault because the Mac slept, the screen locked or the session changed hands
     /// (Settings -> Vault), the same lock as Lock now: open sessions keep running.
     pub(crate) fn lock_vault_for(&mut self, cause: Cause, cx: &mut Context<Self>) {
-        if lock_on_sleep::lock(self.settings.vault_lock_on_sleep, cx) {
+        if lock_on_sleep::lock(Keeper::lock_rule(cx).on_sleep, cx) {
             if let Some(ui) = self.vault_ui.as_mut() {
                 ui.shown_key = None;
             }
@@ -368,27 +364,15 @@ impl Shell {
 
     // ---- idle lock ---------------------------------------------------------------------
 
-    /// Locks the vault after the configured idle time. Idle means no key or mouse input to
-    /// the window (`last_input`); sessions already open keep running.
-    pub(super) fn watch_idle(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(IDLE_CHECK).await;
-                let alive = this.update(cx, |s, cx| {
-                    let minutes = s.settings.vault_lock_minutes;
-                    if Keeper::len(cx).is_some()
-                        && keeper::idle_expired(s.last_input.elapsed(), minutes)
-                    {
-                        Keeper::lock(cx);
-                        s.activity(format!("Vault locked after {minutes} minutes idle"), cx);
-                    }
-                });
-                if alive.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
+    /// Tells the keeper the lock rule in the settings: at launch, when they change, and after a
+    /// sync changed them.
+    pub(super) fn tell_lock_rule(&self, cx: &mut Context<Self>) {
+        Keeper::set_lock_rule(LockRule::from(&self.settings), cx);
+    }
+
+    /// A key or mouse input to the window: the person is here. The keeper does the rest.
+    pub(super) fn note_input(&self, cx: &mut Context<Self>) {
+        Keeper::person_was_active(cx.background_executor().now(), cx);
     }
 
     // ---- entries ------------------------------------------------------------------------

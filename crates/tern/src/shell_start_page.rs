@@ -1,0 +1,230 @@
+//! The Start page in the window: worked out from the window's own state, drawn from that value,
+//! and what a click on each of its rows does. A recent row connects as a host picker row does;
+//! a command row dispatches the command's own action, so it runs what its chord runs.
+
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+};
+
+use super::{Shell, connections_ui};
+use crate::commands::{self, ShortcutId};
+use crate::host_description::HostDescription;
+use crate::hover::HoverFade as _;
+use crate::keymap::Keymap;
+use crate::start_page::{StartPage, size};
+use crate::theme::surface::{Fill, Ground};
+use crate::theme::{Surface, TITLEBAR_HEIGHT, Text};
+
+/// The width of the recent and command lists, when the Main area has room for it.
+const LIST_WIDTH: f32 = 400.;
+
+impl Shell {
+    /// The Start page as it is drawn now; none while a Tab is open.
+    pub(super) fn start_page(&self, window: &Window, cx: &App) -> Option<StartPage> {
+        if self.tabs.active_tab().is_some() {
+            return None;
+        }
+        let recent: Vec<&str> = self.hostlist.recent.aliases().collect();
+        Some(StartPage::of(
+            Self::saved(cx).list(),
+            &recent,
+            cx.global::<Keymap>(),
+            f32::from(window.viewport_size().height) - TITLEBAR_HEIGHT,
+            self.error.is_some(),
+        ))
+    }
+
+    /// A click on a recent row: the Host is connected to, as a click in the host picker does.
+    pub(super) fn connect_recent(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(host) = self.hosts(cx).iter().find(|h| h.alias == name).cloned() {
+            self.pick_host(host, window, cx);
+        }
+    }
+
+    /// A click on a command row: the command runs as its chord runs it.
+    pub(super) fn run_start_command(&self, id: ShortcutId, window: &mut Window, cx: &mut App) {
+        if let Some(action) = commands::by_id(id).and_then(|c| c.action) {
+            window.dispatch_action(action(), cx);
+        }
+    }
+
+    /// The Main area with no Tab open: the heading, the two buttons when nothing is saved, the
+    /// recent Hosts and the commands.
+    pub(super) fn render_start_page(&self, page: StartPage, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let (title, detail) = self.empty_window_message(cx);
+        let recent = page
+            .recent
+            .iter()
+            .enumerate()
+            .map(|(ix, host)| self.recent_row(ix, host, cx))
+            .collect::<Vec<_>>();
+        let shown_recent = !page.recent.is_empty();
+        let commands = page
+            .commands
+            .into_iter()
+            .enumerate()
+            .map(|(ix, row)| {
+                let id = row.id;
+                div()
+                    .id(("start-command", ix))
+                    .role(Role::Button)
+                    .aria_label(row.name)
+                    .h(px(size::COMMAND_ROW))
+                    .px(px(8.))
+                    .rounded(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .cursor_pointer()
+                    .hover_fade(
+                        format!("start-command-{ix}"),
+                        gpui::transparent_black(),
+                        t.row_hover,
+                    )
+                    .on_click(cx.listener(move |s, _, w, cx| s.run_start_command(id, w, cx)))
+                    .child(
+                        div()
+                            .min_w(px(44.))
+                            .flex()
+                            .justify_end()
+                            .text_sm()
+                            .text_color(t.text)
+                            .child(SharedString::from(row.chord)),
+                    )
+                    .child(div().text_sm().text_color(t.muted).child(row.name))
+            })
+            .collect::<Vec<_>>();
+        let list = || {
+            div()
+                .w(px(LIST_WIDTH))
+                .max_w_full()
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+        };
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(size::GAP))
+            .py(px(size::MARGIN))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(size::HEADING_GAP))
+                    .child(div().text_size(px(15.)).text_color(t.text).child(title))
+                    .when_some(detail, |el, d| {
+                        el.child(div().text_sm().text_color(t.muted).child(d))
+                    }),
+            )
+            .when(Self::saved(cx).hosts().is_empty(), |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(
+                            connections_ui::button("empty-main-new", "New connection", true, &t)
+                                .on_click(
+                                    cx.listener(|s, _, w, cx| s.open_form(None, None, w, cx)),
+                                ),
+                        )
+                        .child(
+                            connections_ui::button(
+                                "empty-main-import",
+                                "Import from ~/.ssh/config…",
+                                false,
+                                &t,
+                            )
+                            .on_click(cx.listener(|s, _, w, cx| s.open_import(w, cx))),
+                        ),
+                )
+            })
+            .when(shown_recent, |el| {
+                // The one block that may give up height, so a reason that wraps further than
+                // the count allowed for clips a recent row and never a command.
+                el.child(
+                    list()
+                        .flex_shrink(1.)
+                        .min_h_0()
+                        .overflow_hidden()
+                        .gap(px(size::RECENT_GAP))
+                        .children(recent),
+                )
+            })
+            .child(list().gap(px(size::COMMAND_GAP)).children(commands))
+            .into_any_element()
+    }
+
+    /// A recent Host, drawn as its host picker row, on the Main area's ground.
+    fn recent_row(
+        &self,
+        ix: usize,
+        host: &HostDescription,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let t = self.theme;
+        let under_pointer = Surface::on(Ground::Terminal, Fill::Active);
+        let name = host.name.clone();
+        div()
+            .id(("start-recent", ix))
+            .role(Role::Button)
+            .aria_label(recent_label(host))
+            .px(px(12.))
+            .py(px(4.))
+            .min_h(px(30.))
+            .rounded(px(10.))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(10.))
+            .cursor_pointer()
+            .hover_fade(
+                format!("start-recent-{ix}"),
+                gpui::transparent_black(),
+                t.row_active,
+            )
+            .on_click(cx.listener(move |s, _, w, cx| s.connect_recent(&name, w, cx)))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text_on(Text::Main, under_pointer))
+                    .child(SharedString::from(host.name.clone())),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(t.text_on(Text::Muted, under_pointer))
+                    .child(SharedString::from(host.address.clone())),
+            )
+    }
+}
+
+/// A recent row's accessibility label: the Host's name, then its address.
+fn recent_label(host: &HostDescription) -> String {
+    if host.address == host.name {
+        host.name.clone()
+    } else {
+        format!("{}, {}", host.name, host.address)
+    }
+}
+
+#[cfg(test)]
+#[path = "shell_start_page_tests.rs"]
+mod tests;
