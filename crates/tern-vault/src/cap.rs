@@ -14,6 +14,12 @@ compile_error!(
      dev-dependencies, and a build without debug assertions refuses it"
 );
 
+/// Whether this build seals cheaply (the `cheap-seals` feature). Cargo turns a feature on for
+/// every target it builds in one go, so an app built together with its tests or examples
+/// (`cargo build --all-targets`) is such a build too. A program that works on a person's files
+/// asks this first and refuses to run.
+pub const CHEAP_SEALS: bool = cfg!(feature = "cheap-seals");
+
 /// log2(N) of a test's seals: well under a millisecond, and still a valid scrypt run.
 const CHEAP: u8 = 4;
 

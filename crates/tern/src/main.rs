@@ -187,8 +187,23 @@ fn parse_cli(args: &[String]) -> Cli {
     }
 }
 
+/// What to say instead of starting, when this binary was built to seal vaults cheaply. Cargo
+/// builds the app that way whenever it builds it in one go with its tests or examples
+/// (`cargo build --all-targets`), and such a binary would write a person's vault at the cost
+/// meant for tests.
+fn cheap_build_refusal(seals_cheaply: bool) -> Option<&'static str> {
+    seals_cheaply.then_some(
+        "tern: this build seals vaults at the low cost meant for tests, because it was built \
+         together with the tests or examples. Build the app on its own: cargo build -p tern",
+    )
+}
+
 #[allow(clippy::print_stdout, clippy::print_stderr)]
 fn main() {
+    if let Some(refusal) = cheap_build_refusal(tern_vault::cap::CHEAP_SEALS) {
+        eprintln!("{refusal}");
+        std::process::exit(2);
+    }
     alloc::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let target = match parse_cli(&args) {

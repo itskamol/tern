@@ -11,7 +11,7 @@
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-mod cap;
+pub mod cap;
 mod gate;
 pub mod keys;
 pub mod pin;

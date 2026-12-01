@@ -55,6 +55,15 @@ fn a_vault_opened_and_sealed_again_in_a_test_asks_for_little_work() {
 }
 
 #[test]
+fn a_binary_built_to_seal_cheaply_refuses_to_start() {
+    // This test binary is such a build (that is what makes the seals above cheap), so what
+    // `main` asks first is refused here. The app linked against the same vault crate must not
+    // run on a person's files.
+    assert!(crate::cheap_build_refusal(tern_vault::cap::CHEAP_SEALS).is_some());
+    assert!(crate::cheap_build_refusal(false).is_none());
+}
+
+#[test]
 fn what_a_test_sealed_cheaply_opens_again() {
     let vault = Vault::new(pass("pw"));
     assert_eq!(&**vault.open(&vault.seal(b"x").unwrap()).unwrap(), b"x");
