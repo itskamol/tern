@@ -317,8 +317,9 @@ impl FilesPanel {
             .into_any_element()
     }
 
-    /// A name being typed. It is always on a picked row, so it takes no fill of its own: a
-    /// field fill over the active fill is a surface where muted placeholder text falls short.
+    /// A name being typed. It is on the active fill (a picked row being renamed, or the
+    /// new-folder row), so it takes no fill of its own: a field fill over the active fill is a
+    /// surface where muted placeholder text falls short.
     fn edit_field(&self, input: Entity<TextInput>) -> AnyElement {
         let t = self.theme;
         div()
