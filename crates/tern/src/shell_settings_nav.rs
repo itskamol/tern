@@ -140,15 +140,31 @@ fn tab(th: &Theme, selected: bool, t: f32, id: &'static str, hover_key: String) 
         .on_hover(hover::hover_listener(hover_key.into()))
 }
 
-/// A section's label and icon: muted brightening to main as the selection (`t`) or the pointer
-/// arrives, both ends the theme's colours for the nav's surface.
+/// What a section's tab is drawn on: the window at rest, the hover fill under the pointer, the
+/// picked page's fill.
+const NAV: [Surface; 3] = [
+    Surface::WINDOW,
+    Surface::on(Ground::Window, Fill::Hover),
+    Surface::on(Ground::Window, Fill::SettingsNav),
+];
+
+/// A section's label at its two ends: muted, and main once picked or under the pointer.
+fn label_ends(th: &Theme) -> (gpui::Hsla, gpui::Hsla) {
+    (
+        th.text_on_each(Text::Muted, &NAV),
+        th.text_on_each(Text::Main, &NAV),
+    )
+}
+
+/// A section's label: muted brightening to main as the selection (`t`) or the pointer arrives.
 fn label_color(th: &Theme, t: f32, hover_key: &str) -> gpui::Hsla {
-    let surface = Surface::on(Ground::Window, Fill::SettingsNav);
-    let (muted, main) = (
-        th.text_on(Text::Muted, surface),
-        th.text_on(Text::Main, surface),
-    );
+    let (muted, main) = label_ends(th);
     hover::blend(hover_key, hover::mix(muted, main, t), main)
+}
+
+/// A section's icon: a mark, the icon colour on each of the tab's surfaces.
+fn nav_icon(th: &Theme) -> gpui::Hsla {
+    th.mark_on_each(Mark::Icon, &NAV)
 }
 
 pub(super) fn render(
@@ -228,7 +244,7 @@ pub(super) fn render(
                 reduced,
             );
             let handles = handles.clone();
-            let glyph = label_color(&th, t, &hover_key);
+            let glyph = nav_icon(&th);
             list = list.child(
                 tab(&th, selected, t, item.id(), hover_key)
                     .role(gpui::Role::Tab)
@@ -307,6 +323,24 @@ fn search_field(shell: &Shell, th: &Theme) -> impl IntoElement + use<> {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_sections_label_and_icon_hold_at_rest_under_the_pointer_and_picked() {
+        use crate::theme::tests::{every_look, ratio_on};
+        for th in every_look() {
+            let (muted, main) = label_ends(&th);
+            let icon = nav_icon(&th);
+            for on in NAV {
+                for color in [muted, main] {
+                    let r = ratio_on(&th, color, on);
+                    assert!(r >= 4.5, "{:?} label on {on:?}: {r:.2}", th.look());
+                }
+                let r = ratio_on(&th, icon, on);
+                assert!(r >= 3.0, "{:?} icon on {on:?}: {r:.2}", th.look());
+            }
+            assert_eq!(icon, th.mark_on(Mark::Icon, Surface::WINDOW));
+        }
+    }
 
     #[test]
     fn every_section_is_in_exactly_one_group_in_nav_order() {

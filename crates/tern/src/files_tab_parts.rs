@@ -70,16 +70,25 @@ pub(crate) fn action(
         .child(label.into())
 }
 
-/// A tick box `size` square, filled with the accent when `on`: a mark, its edge the accent
-/// colour when picked.
-pub(crate) fn tick_box(on: bool, size: f32, t: &Theme) -> gpui::Div {
+/// A tick box `size` square on `surface`, filled with the accent when `on`: a mark, its edge
+/// the accent mark there when picked, a hairline when not.
+pub(crate) fn tick_box(on: bool, size: f32, t: &Theme, surface: Surface) -> gpui::Div {
     div()
         .size(px(size))
         .flex_none()
         .rounded(px(if size > 12.0 { 4. } else { 3. }))
         .border_1()
-        .border_color(if on { t.accent } else { t.border })
+        .border_color(tick_edge(on, t, surface))
         .when(on, |el| el.bg(t.layer(Fill::Accent)))
+}
+
+/// A tick box's edge on `surface`: the accent mark when picked, the hairline border when not.
+fn tick_edge(on: bool, t: &Theme, surface: Surface) -> gpui::Hsla {
+    if on {
+        t.mark_on(Mark::Status(Status::Accent), surface)
+    } else {
+        t.border
+    }
 }
 
 pub(crate) fn icon_button(id: String, glyph: &'static str, t: &Theme) -> gpui::Stateful<gpui::Div> {
@@ -220,5 +229,33 @@ impl FilesView {
                 .child(card)
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::tests::{every_look, ratio_on};
+
+    #[test]
+    fn a_picked_tick_boxs_edge_is_the_accent_mark_on_each_surface_it_is_drawn_on() {
+        // The Send to… menu's Move row, and "for the rest" on a name conflict in the Files
+        // panel and in the Files tab.
+        let surfaces = [
+            Surface::POPUP,
+            Surface::on(Ground::Terminal, Fill::TransferConflict),
+            Surface::on(Ground::Popup, Fill::TransferConflict),
+        ];
+        for t in every_look() {
+            for on in surfaces {
+                let edge = tick_edge(true, &t, on);
+                assert_eq!(
+                    edge,
+                    t.mark_on(Mark::Status(Status::Accent), Surface::POPUP)
+                );
+                let r = ratio_on(&t, edge, on);
+                assert!(r >= 3.0, "{:?} {on:?}: {r:.2}", t.look());
+            }
+        }
     }
 }

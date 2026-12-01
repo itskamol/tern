@@ -11,7 +11,7 @@ const DANGER: Text = Text::Plain(Status::Danger);
 const WARNING: Text = Text::Plain(Status::Warning);
 const SUCCESS: Text = Text::Plain(Status::Success);
 const ACCENT: Text = Text::Plain(Status::Accent);
-/// The status colours on a mark: a connection's dot, a folder's icon, a picked box.
+/// The status colours on a mark: a connection's dot, a folder's icon, a picked tick box's edge.
 const DANGER_MARK: Mark = Mark::Status(Status::Danger);
 const WARNING_MARK: Mark = Mark::Status(Status::Warning);
 const SUCCESS_MARK: Mark = Mark::Status(Status::Success);
@@ -134,7 +134,7 @@ pub(super) fn listed(surface: Surface) -> Listed {
         ),
         (Ground::Window, Fill::Field) => both(&[Main, Muted, Placeholder], &[Faint, Icon]),
         (Ground::Window, Fill::Hover) => {
-            both(&[Main, Muted, Secondary, Placeholder, RowName], DOTS)
+            both(&[Main, Muted, Secondary, Placeholder, RowName], ALL_MARKS)
         }
         (Ground::Popup, Fill::Hover) => both(
             &[Main, Muted, Secondary, Placeholder, DANGER, ACCENT],
@@ -175,6 +175,8 @@ pub(super) fn listed(surface: Surface) -> Listed {
         ) => texts(&[Main]),
         // The Send to… button on a Files row: its icon.
         (Ground::Terminal, Fill::Badge | Fill::HoverBadge | Fill::DoubleHover) => marks(&[Icon]),
+        // A menu row's key chip under the pointer: the chip's hover fill on the row's.
+        (Ground::Popup, Fill::HoverOnActive) => texts(&[Muted]),
         (Ground::Window, Fill::Control) => marks(&[Faint, Icon]),
         // Muted cannot hold on a button laid on a card: its texts are main.
         (Ground::Window, Fill::Button | Fill::ButtonHover) => texts(&[Main, DANGER]),
@@ -193,10 +195,10 @@ pub(super) fn listed(surface: Surface) -> Listed {
             // Muted cannot hold on the two tints in light: a picked row's size and date are main.
             both(&[Main, DANGER], &[Icon, ACCENT_MARK])
         }
-        (Ground::Window, Fill::SettingsNav) => texts(&[Main, Muted]),
-        (Ground::Terminal | Ground::Popup, Fill::TransferConflict | Fill::ConflictControl) => {
-            texts(&[Main])
-        }
+        (Ground::Window, Fill::SettingsNav) => both(&[Main, Muted], &[Icon]),
+        // A name conflict: its words, and "for the rest"'s picked box.
+        (Ground::Terminal | Ground::Popup, Fill::TransferConflict) => both(&[Main], &[ACCENT_MARK]),
+        (Ground::Terminal | Ground::Popup, Fill::ConflictControl) => texts(&[Main]),
         (Ground::Terminal, Fill::ClipboardRow) => both(&[Main, Secondary], &[Faint, Icon]),
         // The shell-folder line's box under an upload.
         (Ground::Terminal, Fill::UploadHover) => texts(&[Main]),
@@ -219,7 +221,8 @@ pub(super) fn listed(surface: Surface) -> Listed {
         )
         | (Ground::Popup, Fill::Badge | Fill::HoverBadge | Fill::DoubleHover)
         | (Ground::Popup | Ground::Terminal, Fill::DropBadge)
-        | (Ground::Popup | Ground::Terminal, Fill::HoverOnActive | Fill::CardControl)
+        | (Ground::Terminal, Fill::HoverOnActive)
+        | (Ground::Popup | Ground::Terminal, Fill::CardControl)
         | (
             Ground::Popup | Ground::Terminal,
             Fill::SettingsNav | Fill::SettingsSearchHit | Fill::CardFieldSearchHit,

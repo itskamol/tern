@@ -87,7 +87,8 @@ walked! {
         /// The hover fill over the hover fill: the Send to… button on a Files row under the
         /// pointer, a Tab's close button under the pointer on a Tab under it too.
         DoubleHover,
-        /// The hover fill over the active fill: the active Tab's close button under the pointer.
+        /// The hover fill over the active fill: the active Tab's close button under the pointer, a
+        /// menu row's key chip under the pointer.
         HoverOnActive,
         /// A titlebar control under the pointer: ink at 0.11.
         Control,

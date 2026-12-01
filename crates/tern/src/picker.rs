@@ -411,6 +411,7 @@ pub fn render(
                             .combo(crate::keymap::ShortcutId::HostPicker),
                     )),
                     t,
+                    &[KEY_CHIP],
                 )),
         )
         .child(
@@ -484,13 +485,23 @@ pub fn render(
     .into_any_element()
 }
 
-pub(crate) fn kbd(keys: SharedString, t: &Theme) -> impl IntoElement + use<> {
+/// A key chip on a popup: the hover fill laid on what it sits on.
+pub(crate) const KEY_CHIP: Surface = Surface::on(Ground::Popup, Fill::Hover);
+
+/// A key chip's words, drawn in turn on each of `on`, the surfaces of the chip itself.
+pub(crate) fn kbd_color(t: &Theme, on: &[Surface]) -> gpui::Hsla {
+    t.text_on_each(Text::Muted, on)
+}
+
+/// A key chip, its fill and words on each of `on`, the surfaces of the chip itself (its hover
+/// fill over what it sits on, at rest and under the pointer).
+pub(crate) fn kbd(keys: SharedString, t: &Theme, on: &[Surface]) -> impl IntoElement + use<> {
     div()
         .px(px(5.))
         .rounded(px(4.))
         .bg(t.row_hover)
         .text_size(px(10.))
-        .text_color(t.text_on(Text::Muted, Surface::on(Ground::Popup, Fill::Hover)))
+        .text_color(kbd_color(t, on))
         .child(keys)
 }
 
@@ -499,7 +510,7 @@ pub(crate) fn hint(keys: &'static str, label: &'static str, t: &Theme) -> impl I
         .flex()
         .items_center()
         .gap(px(5.))
-        .child(kbd(keys.into(), t))
+        .child(kbd(keys.into(), t, &[KEY_CHIP]))
         .child(
             div()
                 .text_size(px(10.))
