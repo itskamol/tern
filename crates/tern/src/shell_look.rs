@@ -88,13 +88,15 @@ impl Shell {
         let standard =
             self.settings.sharp_text && window.scale_factor() < crate::theme::LOW_DPI_BELOW;
         crate::theme::set_low_dpi(standard);
-        self.retheme_with(
-            Look {
-                standard_density: standard,
-                ..self.look()
-            },
-            cx,
-        );
+        if standard != self.theme.standard_density {
+            self.retheme_with(
+                Look {
+                    standard_density: standard,
+                    ..self.look()
+                },
+                cx,
+            );
+        }
     }
 
     /// Text fields read their colours from this global, so open ones follow the theme.
@@ -128,7 +130,7 @@ impl Shell {
         }
     }
 
-    /// Background of the main panel: the Focused pane's Host's scheme, so no seam shows around
+    /// Background of the Main area: the Focused pane's Host's scheme, so no seam shows around
     /// it. Behind a Files tab, and with no tab, it is the default: a Saved connection named
     /// like the Files tab lends it nothing.
     pub(super) fn panel_background(&self) -> gpui::Hsla {

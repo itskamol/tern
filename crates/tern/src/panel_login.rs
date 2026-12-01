@@ -114,6 +114,12 @@ impl PanelLogin {
         &self.step
     }
 
+    /// How the panel dials.
+    #[cfg(test)]
+    pub(crate) fn spec(&self) -> &ConnectSpec {
+        self.driver.spec()
+    }
+
     /// The connection, once there is one.
     pub fn handle(&self) -> Option<SessionHandle> {
         self.handle.clone()

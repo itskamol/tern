@@ -201,19 +201,30 @@ pub(crate) struct Outside {
     pub(crate) read_address: fn(&str) -> tern_ssh::Result<ConnectSpec>,
     /// Where a session log the person starts is written; `None` when there is no home directory.
     pub(crate) session_logs: Option<PathBuf>,
-    /// The `known_hosts` file every Session and Files panel the window dials looks a server up in;
-    /// `None`: the person's own.
+    /// The `known_hosts` file every Session and Files panel the window dials looks a server up in,
+    /// ahead of any a Saved connection names; `None`: the person's own.
     pub(crate) known_hosts: Option<PathBuf>,
 }
 
 impl Outside {
-    /// The person's `~/.ssh/config` and `known_hosts`, and the log directory.
+    /// The person's `~/.ssh/config` and `known_hosts`, and the log directory. A debug build takes
+    /// `TERN_KNOWN_HOSTS` for the `known_hosts` file, to keep scripted logins out of the real one.
     pub(crate) fn real() -> Self {
         Self {
             read_address: ConnectSpec::parse,
             session_logs: crate::session_log::directory(),
-            known_hosts: None,
+            known_hosts: Self::dev_known_hosts(),
         }
+    }
+
+    #[cfg(debug_assertions)]
+    fn dev_known_hosts() -> Option<PathBuf> {
+        std::env::var_os("TERN_KNOWN_HOSTS").map(Into::into)
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn dev_known_hosts() -> Option<PathBuf> {
+        None
     }
 }
 
@@ -296,9 +307,7 @@ pub(crate) fn open_main_window_with(
                 update_subs: Vec::new(),
                 _clock: None,
                 config_dir,
-                session_logs: outside.session_logs,
-                read_address: outside.read_address,
-                known_hosts: outside.known_hosts,
+                outside,
             };
             shell._subs = vec![
                 cx.subscribe(
@@ -382,14 +391,9 @@ pub struct Shell {
     focus: FocusHandle,
     /// The configuration folder this window and its stores were given; `None` when there is none.
     config_dir: Option<PathBuf>,
-    /// Where a session log the person starts is written: the log directory's `sessions`
-    /// folder, a test's own folder under `TestShell`. `None` when there is no home directory.
-    session_logs: Option<PathBuf>,
-    /// How a name that is no Saved connection's is read as an address: `~/.ssh/config` and
-    /// `user@host:port`, or under `TestShell` the address alone, so no test reads the config.
-    read_address: fn(&str) -> tern_ssh::Result<tern_ssh::ConnectSpec>,
-    /// The `known_hosts` file this window dials with, when it is not the person's own.
-    known_hosts: Option<PathBuf>,
+    /// What the window reads outside its configuration folder: how an address is read, where a
+    /// session log is written and which `known_hosts` file it dials with.
+    outside: Outside,
     settings: Settings,
     theme: Theme,
     form: Option<connections_ui::ConnectionForm>,
@@ -441,25 +445,22 @@ pub struct Shell {
     _clock: Option<gpui::Task<()>>,
 }
 
-/// Debug builds: keep scripted logins out of the real ~/.ssh/known_hosts.
+/// Debug builds: keep scripted logins out of the real ~/.ssh/known_hosts. The window reads this
+/// once, in [`Outside::real`]; the broker, which has no window, asks for it here.
 #[cfg(debug_assertions)]
 pub(crate) fn with_dev_known_hosts(spec: ConnectSpec) -> ConnectSpec {
     ConnectSpec {
-        known_hosts: std::env::var_os("TERN_KNOWN_HOSTS")
-            .map(Into::into)
-            .or(spec.known_hosts),
+        known_hosts: Outside::dev_known_hosts().or(spec.known_hosts),
         ..spec
     }
 }
 
 impl Shell {
-    /// `spec` as this window dials it: with its own `known_hosts` file when it has one, and in a
-    /// debug build the one `TERN_KNOWN_HOSTS` names otherwise.
+    /// `spec` as this window dials it: with the window's own `known_hosts` file when it has one,
+    /// ahead of any `spec` names. Every Session and Files panel is dialled through this.
     pub(crate) fn dialled(&self, spec: ConnectSpec) -> ConnectSpec {
-        #[cfg(debug_assertions)]
-        let spec = with_dev_known_hosts(spec);
         ConnectSpec {
-            known_hosts: self.known_hosts.clone().or(spec.known_hosts),
+            known_hosts: self.outside.known_hosts.clone().or(spec.known_hosts),
             ..spec
         }
     }

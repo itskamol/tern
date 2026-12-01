@@ -241,9 +241,8 @@ impl FilesView {
         let colors = self
             .theme
             .input_colors_on(crate::theme::Surface::TERMINAL_FIELD);
-        let spec = dev_spec(access.spec);
         let label = access.label;
-        let login = cx.new(|cx| PanelLogin::start(spec, access.auth, colors, cx));
+        let login = cx.new(|cx| PanelLogin::start(access.spec, access.auth, colors, cx));
         let sub = cx.subscribe(&login, move |this, login, event: &LoginEvent, cx| {
             match event {
                 LoginEvent::Connected => {
@@ -425,15 +424,4 @@ impl FilesView {
         }
         cx.notify();
     }
-}
-
-/// Debug builds keep scripted logins out of the real known_hosts, as a session's tab does.
-#[cfg(debug_assertions)]
-fn dev_spec(spec: ConnectSpec) -> ConnectSpec {
-    crate::shell::with_dev_known_hosts(spec)
-}
-
-#[cfg(not(debug_assertions))]
-fn dev_spec(spec: ConnectSpec) -> ConnectSpec {
-    spec
 }

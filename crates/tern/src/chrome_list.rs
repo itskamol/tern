@@ -345,11 +345,10 @@ pub(crate) mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::host_live::tests::live_of;
     use crate::indicator::Dot;
     use crate::shell::testing::TestShell;
     use crate::sync_module::SyncModule;
-    use crate::tab_set::stand_in::{StandIn, stand_in, tabs_of};
+    use crate::tab_set::stand_in::{StandIn, live_of, stand_in, tabs_of};
 
     /// The chrome list of `connections` over `live`, its sidebar as `input` says, no sync run
     /// and no Start page.

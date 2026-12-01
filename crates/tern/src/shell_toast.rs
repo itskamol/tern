@@ -187,6 +187,13 @@ impl Snackbars {
         self.showing.as_ref().map(|(a, _)| a.text())
     }
 
+    /// The snackbar on show has started to leave: dismissed, or its time is up.
+    pub(super) fn showing_is_leaving(&mut self) -> bool {
+        self.showing.as_mut().is_some_and(|(_, clock)| {
+            matches!(clock.phase(Instant::now()), Phase::Exiting(_) | Phase::Gone)
+        })
+    }
+
     /// The action of the snackbar on show, when it has one.
     #[cfg(test)]
     pub(super) fn showing_action(&self) -> Option<Action> {
@@ -249,6 +256,20 @@ impl Shell {
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    /// A press on the snackbar's action: it runs, then the snackbar leaves at once.
+    pub(super) fn press_snackbar_action(
+        &mut self,
+        run: &Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        run(self, window, cx);
+        if let Some((_, clock)) = self.activity.snackbars.showing.as_mut() {
+            clock.dismiss(Instant::now());
+        }
         cx.notify();
     }
 
@@ -353,12 +374,7 @@ impl Shell {
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(colors.action)
                                 .on_click(cx.listener(move |s, _, window, cx| {
-                                    run(s, window, cx);
-                                    if let Some((_, clock)) = s.activity.snackbars.showing.as_mut()
-                                    {
-                                        clock.dismiss(Instant::now());
-                                    }
-                                    cx.notify();
+                                    s.press_snackbar_action(&run, window, cx);
                                 }))
                                 .child(label),
                         )
