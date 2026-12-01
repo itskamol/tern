@@ -148,6 +148,7 @@ mod tests {
             // The panel moves to a new source before the change has ended.
             v.set_target(0, crate::files_tab_model::Target::Mac, cx);
         });
+        // craft: allow(real-home): "This Mac" lists the home folder; the test reads only its path.
         let home = std::env::home_dir().unwrap().to_string_lossy().into_owned();
         // The change ends meanwhile; the new source's home folder is still the one listed.
         tab.settle(|v| v.panels[0].state == State::Ready && v.panels[0].cwd == home);
