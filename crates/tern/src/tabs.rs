@@ -327,7 +327,7 @@ fn tab_pill(
                 .text_color(t.text_on(Text::Main, tab_surface))
         })
         .when(!active, |el| {
-            el.text_color(t.text_on(Text::Muted, tab_surface))
+            el.text_color(t.text_on_hover(Text::Muted, Surface::WINDOW, tab_surface))
                 .hover_fade(format!("tab-{ix}"), gpui::transparent_black(), t.row_hover)
         })
         // A click on a tab must not also start a window drag from the titlebar.

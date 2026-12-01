@@ -50,7 +50,11 @@ impl Shell {
                         .py(px(2.))
                         .rounded(px(6.))
                         .text_xs()
-                        .text_color(t.text_on(Text::Muted, Surface::on(Ground::Popup, Fill::Hover)))
+                        .text_color(t.text_on_hover(
+                            Text::Muted,
+                            Surface::on(Ground::Popup, Fill::Hover),
+                            Surface::on(Ground::Popup, Fill::Active),
+                        ))
                         .hover_fade(format!("group-chip-{n}"), t.row_hover, t.row_active)
                         .cursor_pointer()
                         .on_click(cx.listener(move |shell, _, _, cx| {
@@ -326,7 +330,11 @@ fn drawn_on(
         })
         .when(!primary, |el| {
             el.hover_fade(hover_key, t.row_hover, t.row_active)
-                .text_color(t.text_on(Text::Main, Surface::on(ground, Fill::Hover)))
+                .text_color(t.text_on_hover(
+                    Text::Main,
+                    Surface::on(ground, Fill::Hover),
+                    Surface::on(ground, Fill::Active),
+                ))
         })
         .child(label.into())
 }

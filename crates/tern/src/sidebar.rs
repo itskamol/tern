@@ -226,7 +226,11 @@ fn empty_state(t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 .rounded(px(8.))
                 .text_size(px(13.))
                 .hover_fade("import-ssh-config", t.row_hover, t.row_active)
-                .text_color(t.text_on(Text::Main, Surface::on(Ground::Window, Fill::Hover)))
+                .text_color(t.text_on_hover(
+                    Text::Main,
+                    Surface::on(Ground::Window, Fill::Hover),
+                    Surface::on(Ground::Window, Fill::Active),
+                ))
                 .on_click(cx.listener(|s, _, w, cx| s.open_import(w, cx)))
                 .child("Import from ~/.ssh/config…"),
         )
@@ -449,7 +453,7 @@ fn row(
 
 /// zeron's footer: a pill on the left (here: sync) and the settings gear on the right.
 fn footer(pill: &SyncPill, t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    // The pill takes its hover fill under the pointer; its word and icon are asked there.
+    // The pill takes its hover fill under the pointer: its word and icon hold at rest and there.
     let sync_hover = Surface::on(Ground::Window, Fill::SyncHover);
     div()
         .px(px(8.))
@@ -472,18 +476,18 @@ fn footer(pill: &SyncPill, t: &Theme, cx: &mut Context<Shell>) -> impl IntoEleme
                 .rounded(px(8.))
                 .text_size(px(13.))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(t.text_on(Text::SyncWord, sync_hover))
+                .text_color(t.text_on_hover(Text::SyncWord, Surface::WINDOW, sync_hover))
                 .hover_fade(
                     "footer-sync",
                     gpui::transparent_black(),
                     t.layer(Fill::SyncHover),
                 )
                 .on_click(cx.listener(|s, _, w, cx| s.open_settings_at_sync(w, cx)))
-                .child(
-                    icon(icons::CLOUD)
-                        .size(px(16.))
-                        .text_color(t.mark_on(Mark::Icon, sync_hover)),
-                )
+                .child(icon(icons::CLOUD).size(px(16.)).text_color(t.mark_on_hover(
+                    Mark::Icon,
+                    Surface::WINDOW,
+                    sync_hover,
+                )))
                 .child("Sync")
                 .when_some(pill.dot, |el, dot| {
                     el.child(status_dot::draw(

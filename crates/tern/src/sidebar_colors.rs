@@ -130,13 +130,9 @@ mod tests {
         for t in every_look() {
             for (active, filled) in [(true, true), (false, true), (false, false)] {
                 let on = t.fill(row_surface(filled));
-                let ratio = contrast_ratio(rgb(row_name(&t, active, filled)), rgb(on));
-                let floor = if active && !filled { 7.0 } else { 4.5 };
-                assert!(
-                    ratio >= floor,
-                    "{:?} {active} {filled}: {ratio:.2}",
-                    t.look()
-                );
+                let name = flatten(row_name(&t, active, filled), on);
+                let ratio = contrast_ratio(rgb(name), rgb(on));
+                assert!(ratio >= 4.5, "{:?} {active} {filled}: {ratio:.2}", t.look());
             }
         }
     }

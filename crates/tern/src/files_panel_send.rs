@@ -250,7 +250,7 @@ impl FilesPanel {
         };
         let here = self.model.dir().map(|d| d.cwd.as_str());
         let targets = self.model.send_targets(here);
-        // A row takes the active fill under the pointer; its texts are asked there.
+        // A row takes the active fill under the pointer: its texts hold at rest and there.
         let row_surface = Surface::on(Ground::Popup, Fill::Active);
         let item =
             |id: (&'static str, usize), glyph: &'static str, host: String, folder: String| {
@@ -272,7 +272,7 @@ impl FilesPanel {
                         icon(glyph)
                             .size(px(16.))
                             .flex_none()
-                            .text_color(t.mark_on(Mark::Icon, row_surface)),
+                            .text_color(t.mark_on_hover(Mark::Icon, Surface::POPUP, row_surface)),
                     )
                     .child(
                         div()
@@ -282,7 +282,11 @@ impl FilesPanel {
                             .child(
                                 div()
                                     .text_size(px(11.))
-                                    .text_color(t.text_on(Text::Secondary, row_surface))
+                                    .text_color(t.text_on_hover(
+                                        Text::Secondary,
+                                        Surface::POPUP,
+                                        row_surface,
+                                    ))
                                     .truncate()
                                     .child(SharedString::from(folder)),
                             ),

@@ -252,9 +252,11 @@ impl Shell {
                         .min_w_0()
                         .truncate()
                         .text_xs()
-                        .text_color(
-                            t.text_on(Text::Muted, Surface::on(Ground::Popup, Fill::Active)),
-                        )
+                        .text_color(t.text_on_hover(
+                            Text::Muted,
+                            Surface::POPUP,
+                            Surface::on(Ground::Popup, Fill::Active),
+                        ))
                         .child(SharedString::from(snippets::preview(&s.command))),
                 )
         });

@@ -228,7 +228,9 @@ fn every_listed_text_holds_its_ratio_on_its_surface_in_every_look() {
         for surface in Surface::all() {
             let on = rgb_u32(t.fill(surface));
             for &text in surface.texts() {
-                let ratio = contrast_ratio(rgb_u32(t.text_on(text, surface)), on);
+                // A named strength is laid on the surface as the drawing lays it.
+                let drawn = flatten(t.text_on(text, surface), t.fill(surface));
+                let ratio = contrast_ratio(rgb_u32(drawn), on);
                 if ratio < required(text, surface) {
                     short.push(format!(
                         "{:?} {text:?} on {surface:?}: {ratio:.2}",
@@ -376,30 +378,27 @@ fn a_status_colour_as_text_takes_the_fewest_five_percent_steps_toward_main() {
 }
 
 #[test]
-fn named_strengths_keep_their_strength_and_follow_density() {
+fn named_strengths_are_main_at_their_strength_on_every_surface_and_follow_density() {
     let retina = Theme::zeron_dark();
     let standard = Theme::resolve(Look {
         standard_density: true,
         ..Look::default()
     });
-    // A menu row is drawn on a popup, the others on the window colour.
-    let over = |t: &Theme, x, a: f32| {
-        let (on, under) = if x == Text::MenuRow {
-            (Surface::POPUP, t.popup)
-        } else {
-            (Surface::WINDOW, t.shell)
-        };
-        assert_eq!(
-            rgb_u32(t.text_on(x, on)),
-            rgb_u32(flatten(t.text.opacity(a), under))
-        );
+    // As drawn: the same translucent colour wherever it is asked, so a row drawn at rest and
+    // under the pointer is the strength it names on both.
+    let drawn = |t: &Theme, x, a: f32| {
+        for s in Surface::all().filter(|s| s.texts().contains(&x)) {
+            let c = t.text_on(x, s);
+            assert_eq!(rgb_u32(c), rgb_u32(t.text), "{x:?} on {s:?}");
+            assert!((c.a - a).abs() < 1e-6, "{x:?} on {s:?}: {}", c.a);
+        }
     };
     for x in [Text::Title, Text::RowName, Text::SyncWord] {
-        over(&retina, x, 0.8);
-        over(&standard, x, 0.9);
+        drawn(&retina, x, 0.8);
+        drawn(&standard, x, 0.9);
     }
-    over(&retina, Text::MenuRow, 0.9);
-    over(&standard, Text::MenuRow, 0.9);
+    drawn(&retina, Text::MenuRow, 0.9);
+    drawn(&standard, Text::MenuRow, 0.9);
 }
 
 #[test]

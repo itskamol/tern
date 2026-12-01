@@ -113,44 +113,47 @@ impl FilesView {
         let active = self.active == side;
         let ready = p.state == State::Ready;
         let under_pointer = Surface::on(Ground::Terminal, Fill::Active);
-        let header = div()
-            .flex_none()
-            .px(px(10.))
-            .h(px(34.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .border_b_1()
-            .border_color(t.hairline)
-            .child(
-                div()
-                    .id(("files-source", side))
-                    .min_w_0()
-                    .h(px(24.))
-                    .px(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .rounded(px(7.))
-                    .cursor_pointer()
-                    .text_size(px(13.))
-                    .hover(|s| s.bg(t.layer(Fill::Active)))
-                    .child(
-                        icon(match p.target {
-                            Target::Mac => icons::HOME,
-                            Target::Host(_) => icons::SERVER,
-                        })
-                        .size(px(14.))
-                        .text_color(t.mark_on(Mark::Icon, under_pointer)),
-                    )
-                    .child(div().truncate().child(SharedString::from(p.target.label())))
-                    .child(
-                        icon(icons::CHEVRON_RIGHT)
-                            .size(px(12.))
-                            .text_color(t.mark_on(Mark::Faint, under_pointer)),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(side, cx))),
-            );
+        let header =
+            div()
+                .flex_none()
+                .px(px(10.))
+                .h(px(34.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .border_b_1()
+                .border_color(t.hairline)
+                .child(
+                    div()
+                        .id(("files-source", side))
+                        .min_w_0()
+                        .h(px(24.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(7.))
+                        .cursor_pointer()
+                        .text_size(px(13.))
+                        .hover(|s| s.bg(t.layer(Fill::Active)))
+                        .child(
+                            icon(match p.target {
+                                Target::Mac => icons::HOME,
+                                Target::Host(_) => icons::SERVER,
+                            })
+                            .size(px(14.))
+                            .text_color(t.mark_on_hover(
+                                Mark::Icon,
+                                Surface::TERMINAL,
+                                under_pointer,
+                            )),
+                        )
+                        .child(div().truncate().child(SharedString::from(p.target.label())))
+                        .child(icon(icons::CHEVRON_RIGHT).size(px(12.)).text_color(
+                            t.mark_on_hover(Mark::Faint, Surface::TERMINAL, under_pointer),
+                        ))
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(side, cx))),
+                );
         let path_bar = div()
             .flex_none()
             .px(px(8.))
@@ -178,9 +181,10 @@ impl FilesView {
                     .rounded(px(7.))
                     .border_1()
                     .border_color(t.border)
-                    .bg(t.row_hover)
+                    .bg(t.layer(Fill::Hover))
                     .overflow_hidden()
                     .text_size(px(12.))
+                    .text_color(t.text_on(Text::Main, Surface::on(Ground::Terminal, Fill::Hover)))
                     .child(p.path.clone()),
             )
             .child(

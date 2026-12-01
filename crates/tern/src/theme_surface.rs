@@ -2,7 +2,8 @@
 //!
 //! A draw site asks the theme for a text's colour on a named surface (`Theme::text_on`) and a
 //! mark's on one (`Theme::mark_on`), and the theme's contrast test walks this same list
-//! (`theme_listing.rs`), so a pairing a site can ask for is one the test checks. The derived
+//! (`theme_listing.rs`), so a pairing a site can ask for is one the test checks. A site whose
+//! fill comes under the pointer names both surfaces (`Theme::text_on_hover`). The derived
 //! colours (secondary, placeholder, the status text shades) are searched over the surfaces
 //! that list them. Grounds, fills and status colours are each declared once, with the list of
 //! all of them the walk goes over, and the list's match is exhaustive: a new fill does not
@@ -346,18 +347,34 @@ impl Theme {
         }
     }
 
-    /// The colour of `text` drawn on `surface`, as an opaque colour.
+    /// The colour of `text` drawn on `surface`, as it is drawn: a named strength is main at its
+    /// strength, which the drawing lays on whatever is under it, and so does the walk.
     pub fn text_on(&self, text: Text, surface: Surface) -> Hsla {
         debug_assert!(
             surface.texts().contains(&text),
             "{text:?} on {surface:?} is not listed: list it in `Surface::texts`, so the walk checks it"
         );
-        let color = self.text_color(text);
-        // An opaque colour is itself on any surface: kept as the palette has it.
-        if color.a >= 1.0 {
-            return color;
-        }
-        flatten(color, self.fill(surface))
+        self.text_color(text)
+    }
+
+    /// The colour of `text` where a fill comes under the pointer: drawn on `rest`, and on
+    /// `pointed` while the pointer is over it. Both pairings are listed, so the walk checks
+    /// the text on each.
+    pub fn text_on_hover(&self, text: Text, rest: Surface, pointed: Surface) -> Hsla {
+        debug_assert!(
+            rest.texts().contains(&text),
+            "{text:?} at rest on {rest:?} is not listed: list it in `Surface::texts`, so the walk checks it"
+        );
+        self.text_on(text, pointed)
+    }
+
+    /// `mark` where a fill comes under the pointer, as [`Theme::text_on_hover`] is for a text.
+    pub fn mark_on_hover(&self, mark: Mark, rest: Surface, pointed: Surface) -> Hsla {
+        debug_assert!(
+            rest.marks().contains(&mark),
+            "{mark:?} at rest on {rest:?} is not listed: list it in `Surface::marks`, so the walk checks it"
+        );
+        self.mark_on(mark, pointed)
     }
 
     /// The colour of `mark` drawn on `surface`: opaque, at full strength.

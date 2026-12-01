@@ -83,17 +83,11 @@ fn active_tab_picker_row_and_hovered_menu_row_use_nine_hundredths_in_light() {
 }
 
 #[test]
-fn menu_row_keeps_its_strength_and_destructive_row_holds_aa_under_the_pointer() {
+fn menu_row_and_destructive_row_hold_aa_at_rest_and_under_the_pointer() {
     for t in every_look() {
         for fill in [Fill::None, Fill::Active] {
             let s = Surface::on(Ground::Popup, fill);
-            let row = t.text_on(Text::MenuRow, s);
-            assert_eq!(
-                rgb_u32(row),
-                rgb_u32(flatten(t.text.opacity(0.9), t.fill(s))),
-                "{:?} {fill:?}",
-                t.look()
-            );
+            let row = flatten(t.text_on(Text::MenuRow, s), t.fill(s));
             assert!(
                 contrast_ratio(rgb_u32(row), rgb_u32(t.fill(s))) >= 4.5,
                 "{:?} {fill:?}",

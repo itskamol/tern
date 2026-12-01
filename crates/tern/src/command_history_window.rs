@@ -190,9 +190,10 @@ impl Render for CommandHistoryWindow {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let active = self.active_row();
-        // A row takes the active fill under the pointer as well as when picked, so its texts
-        // are asked on that surface.
+        // A row takes the active fill under the pointer as well as when picked: its texts hold
+        // at rest and there.
         let row_surface = Surface::on(Ground::Popup, Fill::Active);
+        let on_row = |text| t.text_on_hover(text, Surface::POPUP, row_surface);
         let rows = self.entries.iter().take(ROWS).enumerate().map(|(row, e)| {
             div()
                 .id(("history-row", row))
@@ -219,7 +220,7 @@ impl Render for CommandHistoryWindow {
                         .truncate()
                         .font_family(crate::theme::MONO_FONT)
                         .text_size(px(12.5))
-                        .text_color(t.text_on(Text::Main, row_surface))
+                        .text_color(on_row(Text::Main))
                         .child(SharedString::from(e.line.clone())),
                 )
                 .when(self.all, |el| {
@@ -227,7 +228,7 @@ impl Render for CommandHistoryWindow {
                         div()
                             .flex_none()
                             .text_xs()
-                            .text_color(t.text_on(Text::Muted, row_surface))
+                            .text_color(on_row(Text::Muted))
                             .child(SharedString::from(e.host.clone())),
                     )
                 })
@@ -238,7 +239,7 @@ impl Render for CommandHistoryWindow {
                         .flex()
                         .justify_end()
                         .text_xs()
-                        .text_color(t.text_on(Text::Secondary, row_surface))
+                        .text_color(on_row(Text::Secondary))
                         .child(SharedString::from(ago(now, e.at))),
                 )
         });

@@ -1,6 +1,6 @@
 //! The marks that are not text (icons, dots, a checkbox's tick) and the words on a solid accent
 //! fill: each asks the theme on the surface it is drawn on, at the colour it had before the
-//! theme listed it.
+//! theme listed it, and the debug build that refuses a pairing the list does not name.
 
 use super::surface::{Fill, Ground, Mark, Status, Surface, Text};
 use super::tests::{every_look, light};
@@ -56,4 +56,16 @@ fn a_word_on_the_accent_fill_is_the_on_accent_colour() {
 fn a_debug_build_refuses_a_pairing_the_list_does_not_name() {
     // A Popup carries no titlebar control: nothing is listed for it.
     Theme::zeron_dark().text_on(Text::Main, Surface::on(Ground::Popup, Fill::Control));
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "at rest")]
+fn a_debug_build_refuses_a_text_whose_resting_surface_the_list_does_not_name() {
+    // The Sync word is listed on the pill's hover fill, never on a popup.
+    Theme::zeron_dark().text_on_hover(
+        Text::SyncWord,
+        Surface::POPUP,
+        Surface::on(Ground::Window, Fill::SyncHover),
+    );
 }

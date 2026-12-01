@@ -271,7 +271,11 @@ pub fn button(
         .text_size(crate::theme::crisp(12.5))
         .cursor_pointer()
         .hover_fade(key, t.layer(Fill::Button), t.layer(Fill::ButtonHover))
-        .text_color(t.text_on(Text::Main, Surface::on(Ground::Window, Fill::Button)))
+        .text_color(t.text_on_hover(
+            Text::Main,
+            Surface::on(Ground::Window, Fill::Button),
+            Surface::on(Ground::Window, Fill::ButtonHover),
+        ))
         .child(label.into())
 }
 
