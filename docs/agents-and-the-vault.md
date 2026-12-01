@@ -22,7 +22,9 @@ Sessions.
 ## What an Agent's command meets when the vault is locked
 
 If the Agent does not already have a Grant for the Host, tern first raises an approval Decision and
-waits up to **60 seconds** (telling the Agent `"Waiting for approval in tern..."`).
+waits up to **60 seconds** for your answer, telling the Agent `"Waiting for approval in tern..."`.
+The 60 seconds start when that Decision is the one in front: a Decision queued behind others does
+not run out before you can see it.
 
 Once the request is approved, what happens next depends on how the Host logs in:
 
@@ -48,7 +50,8 @@ A Grant lives only in memory and ends regardless of whether the vault is open or
 - you turn on **Pause agents**, turn off **Enable MCP**, or revoke the Grant;
 - the Host's saved connection (or a ProxyJump Host it depends on) is edited, renamed, or deleted.
 
-Closing the tern window on macOS while **Enable MCP** is on keeps active Grants alive.
+Closing the tern window on macOS while tern is listening for Agents (**Enable MCP** on) leaves
+tern running, so active Grants stay.
 
 ## Letting an Agent run while you are away
 
