@@ -557,7 +557,7 @@ mod tests {
     use crate::connections::Connection;
     use crate::shell::testing::TestShell;
 
-    /// Whether the form, once `typed` (group, tags) is in its fields, says its Host is prod.
+    /// Whether the form, once `group` and `tags` are typed into its fields, says its Host is prod.
     fn says_prod(group: &str, tags: &str) -> bool {
         let dir = tempfile::tempdir().unwrap();
         let mut shell = TestShell::open(dir.path());

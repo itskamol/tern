@@ -201,6 +201,7 @@ fn session_logging_starts_on_the_active_tab_only() {
 fn session_logging_while_logging_stops_it() {
     let (mut shell, _dir) = two_tabs();
     dispatch(&mut shell, ToggleSessionLogging);
+    assert!(shell.read(|s, cx| s.tabs[1].session().unwrap().read(cx).is_logging()));
 
     dispatch(&mut shell, ToggleSessionLogging);
 

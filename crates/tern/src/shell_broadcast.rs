@@ -78,7 +78,8 @@ pub(super) struct BroadcastRow {
 
 impl BroadcastRow {
     /// The name as the list draws it: cut once, in the middle, as the Tab strip cuts it, so two
-    /// names that differ at their end still differ here.
+    /// names that differ at their end still differ here. The row's own `truncate` ends a name
+    /// that is still too wide in an ellipsis, as it does on a Tab.
     pub fn title(&self) -> String {
         shorten(&self.label, crate::tabs::TITLE_CHARS)
     }
@@ -355,7 +356,7 @@ impl Shell {
                             .flex()
                             .items_center()
                             .gap(px(prod_mark::GAP))
-                            .child(div().min_w_0().child(SharedString::from(title)))
+                            .child(div().min_w_0().truncate().child(SharedString::from(title)))
                             .when(prod, |el| el.child(prod_mark::mark(&t))),
                     )
                     .when(!live, |el| {
