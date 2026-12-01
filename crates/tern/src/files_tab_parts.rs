@@ -1,7 +1,7 @@
 //! Pieces of the Files tab's window that stand apart from the panels: the buttons, what follows
 //! the pointer in a drag, the transfer list and the dialogs.
 
-use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Mark, Status, Surface, Text};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -90,7 +90,7 @@ pub(crate) fn icon_button(id: String, glyph: &'static str, t: &Theme) -> gpui::S
         .child(
             icon(glyph)
                 .size(px(15.))
-                .text_color(t.text_on(Text::Icon, Surface::on(Ground::Terminal, Fill::Active))),
+                .text_color(t.mark_on(Mark::Icon, Surface::on(Ground::Terminal, Fill::Active))),
         )
 }
 

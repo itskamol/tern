@@ -6,7 +6,7 @@ use gpui::Hsla;
 
 use crate::lifecycle::Status;
 use crate::theme::Theme;
-use crate::theme::surface::{Status as Hue, Surface, Text};
+use crate::theme::surface::{Mark, Status as Hue, Surface};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dot {
@@ -54,13 +54,13 @@ impl Dot {
     /// dot is drawn on. It is asked for on the window colour, where every mark is listed.
     pub fn color(self, t: &Theme) -> Hsla {
         let mark = match self.tone() {
-            Tone::Faint => Text::Mark,
-            Tone::Accent => Text::StatusMark(Hue::Accent),
-            Tone::Warning => Text::StatusMark(Hue::Warning),
-            Tone::Success => Text::StatusMark(Hue::Success),
-            Tone::Danger => Text::StatusMark(Hue::Danger),
+            Tone::Faint => Mark::Faint,
+            Tone::Accent => Mark::Status(Hue::Accent),
+            Tone::Warning => Mark::Status(Hue::Warning),
+            Tone::Success => Mark::Status(Hue::Success),
+            Tone::Danger => Mark::Status(Hue::Danger),
         };
-        t.text_on(mark, Surface::WINDOW)
+        t.mark_on(mark, Surface::WINDOW)
     }
 
     /// Drawn as an outline instead of a filled disc.

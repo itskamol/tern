@@ -48,13 +48,13 @@ fn tab_close_mark_and_faint_dots_hold_three_to_one_at_full_strength() {
         assert_eq!(t.faint.a, 1.0, "{:?}", t.look());
         assert_eq!(
             rgb_u32(crate::indicator::Dot::Idle.color(&t)),
-            rgb_u32(t.text_on(Text::Mark, Surface::WINDOW)),
+            rgb_u32(t.mark_on(Mark::Faint, Surface::WINDOW)),
             "{:?}",
             t.look()
         );
         for fill in [Fill::None, Fill::Hover, Fill::Active] {
             let s = Surface::on(Ground::Window, fill);
-            let mark = t.text_on(Text::Mark, s);
+            let mark = t.mark_on(Mark::Faint, s);
             assert_eq!(rgb_u32(mark), rgb_u32(t.faint), "{:?} {fill:?}", t.look());
             let ratio = contrast_ratio(rgb_u32(mark), rgb_u32(t.fill(s)));
             assert!(ratio >= 3.0, "{:?} {fill:?}: {ratio:.2}", t.look());

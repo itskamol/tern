@@ -2,7 +2,7 @@
 //! fill: each asks the theme on the surface it is drawn on, at the colour it had before the
 //! theme listed it.
 
-use super::surface::{Fill, Ground, Status, Surface, Text};
+use super::surface::{Fill, Ground, Mark, Status, Surface, Text};
 use super::tests::{every_look, light};
 use super::{Theme, rgb_u32};
 
@@ -10,12 +10,11 @@ use super::{Theme, rgb_u32};
 fn an_icon_is_muted_at_full_strength_and_held_to_three_to_one() {
     for t in every_look() {
         let mut listed = 0;
-        for s in Surface::all().filter(|s| s.texts().contains(&Text::Icon)) {
+        for s in Surface::all().filter(|s| s.marks().contains(&Mark::Icon)) {
             listed += 1;
-            assert_eq!(Text::Icon.floor(s), 3.0);
             let want = if t.light { 0x62626a } else { 0xa9a9ae };
             assert_eq!(
-                rgb_u32(t.text_on(Text::Icon, s)),
+                rgb_u32(t.mark_on(Mark::Icon, s)),
                 want,
                 "{:?} {s:?}",
                 t.look()
@@ -34,9 +33,8 @@ fn a_status_mark_is_its_palette_colour_and_not_its_text_shade() {
         (Status::Success, 0x15803d),
         (Status::Accent, 0x5b43e8),
     ] {
-        let mark = Text::StatusMark(status);
-        assert_eq!(rgb_u32(light.text_on(mark, Surface::WINDOW)), palette);
-        assert_eq!(mark.floor(Surface::WINDOW), 3.0);
+        let mark = Mark::Status(status);
+        assert_eq!(rgb_u32(light.mark_on(mark, Surface::WINDOW)), palette);
     }
 }
 

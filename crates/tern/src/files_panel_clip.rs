@@ -4,7 +4,7 @@
 //! holds the entries and the connection they are read over, and forgets them when that pane
 //! closes or reconnects.
 
-use crate::theme::surface::{Fill, Ground, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Mark, Surface, Text};
 
 use std::sync::Arc;
 
@@ -201,7 +201,7 @@ impl FilesPanel {
                     icon(icons::COPY)
                         .size(px(14.))
                         .flex_none()
-                        .text_color(t.text_on(Text::Icon, clip_row)),
+                        .text_color(t.mark_on(Mark::Icon, clip_row)),
                 )
                 .child(
                     div()
@@ -237,8 +237,8 @@ impl FilesPanel {
                         .cursor_pointer()
                         .hover(|s| s.bg(t.layer(Fill::ClipboardControl)))
                         .icon_button("Forget", &t)
-                        .child(icon(icons::CLOSE).size(px(12.)).text_color(t.text_on(
-                            Text::Icon,
+                        .child(icon(icons::CLOSE).size(px(12.)).text_color(t.mark_on(
+                            Mark::Icon,
                             Surface::on(Ground::Terminal, Fill::ClipboardControl),
                         )))
                         .on_click(cx.listener(|this, _, _, cx| this.forget_clip(cx))),

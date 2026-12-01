@@ -3,7 +3,7 @@
 //! and the footer. What is shown and what the buttons do live in `files_panel.rs` and
 //! `files_panel_model.rs`.
 
-use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Mark, Status, Surface, Text};
 
 use std::time::SystemTime;
 
@@ -351,8 +351,8 @@ impl FilesPanel {
                 icon(icons::FOLDER)
                     .size(px(ICON_WIDTH))
                     .flex_none()
-                    .text_color(t.text_on(
-                        Text::StatusMark(Status::Accent),
+                    .text_color(t.mark_on(
+                        Mark::Status(Status::Accent),
                         Surface::on(Ground::Terminal, Fill::Active),
                     )),
             )
@@ -513,9 +513,9 @@ impl FilesPanel {
                         .size(px(ICON_WIDTH))
                         .flex_none()
                         .text_color(if e.is_dir {
-                            t.text_on(Text::StatusMark(Status::Accent), surface)
+                            t.mark_on(Mark::Status(Status::Accent), surface)
                         } else {
-                            t.text_on(Text::Icon, surface)
+                            t.mark_on(Mark::Icon, surface)
                         }),
                     )
                     .child(match renaming {
@@ -631,7 +631,7 @@ impl Render for FilesPanel {
             .child(
                 icon(icons::SERVER)
                     .size(px(14.))
-                    .text_color(t.text_on(Text::Icon, Surface::TERMINAL)),
+                    .text_color(t.mark_on(Mark::Icon, Surface::TERMINAL)),
             )
             .child(
                 div()

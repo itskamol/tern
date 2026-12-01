@@ -1,10 +1,12 @@
-//! The opaque surfaces the chrome draws text on, and the text colours each may carry.
+//! The opaque surfaces the chrome draws on, the text colours and the marks each may carry.
 //!
-//! A draw site asks the theme for a text colour on a named surface (`Theme::text_on`), and the
-//! theme's contrast test walks this same list, so a pairing a site can ask for is one the test
-//! checks. The derived colours (secondary, placeholder, the status text shades) are searched
-//! over the surfaces that list them. Every match below is exhaustive: a new fill does not
-//! build until its texts are listed.
+//! A draw site asks the theme for a text's colour on a named surface (`Theme::text_on`) and a
+//! mark's on one (`Theme::mark_on`), and the theme's contrast test walks this same list
+//! (`theme_listing.rs`), so a pairing a site can ask for is one the test checks. The derived
+//! colours (secondary, placeholder, the status text shades) are searched over the surfaces
+//! that list them. Grounds, fills and status colours are each declared once, with the list of
+//! all of them the walk goes over, and the list's match is exhaustive: a new fill does not
+//! build until what it carries is listed, and cannot be missed by the walk.
 //!
 //! The list is for opaque surfaces: the window colour as a standard-density display or Reduce
 //! transparency draws it. What shows through the frost on Retina cannot be computed.
@@ -13,68 +15,95 @@ use gpui::Hsla;
 
 use super::{Theme, contrast_ratio, flatten, rgb_u32};
 
-/// What a surface is drawn over.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ground {
-    /// The window colour (`Theme::shell`).
-    Window,
-    Popup,
-    /// The theme's own terminal background: the status line, the empty Main area, the start
-    /// page and the Files panel.
-    Terminal,
+#[path = "theme_listing.rs"]
+mod listing;
+
+/// Declares an enum of plain variants with `ALL`, every one of them in order: one declaration
+/// for the lookup and the walk, so a new variant is walked as soon as it builds.
+macro_rules! walked {
+    ($(#[$meta:meta])* pub enum $name:ident { $($(#[$vmeta:meta])* $variant:ident,)+ }) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum $name {
+            $($(#[$vmeta])* $variant,)+
+        }
+
+        impl $name {
+            /// Every variant, in the order declared.
+            pub const ALL: &'static [$name] = &[$($name::$variant,)+];
+        }
+    };
 }
 
-/// The fill a surface lays on its ground.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fill {
-    None,
-    /// A search field: ink at 0.04.
-    Field,
-    /// `Theme::row_hover`, also the fill of most text fields.
-    Hover,
-    /// The sidebar's filled row; on the terminal ground, a Start page command row under the
-    /// pointer.
-    Filled,
-    /// The `PROD` badge: the danger colour, solid, on any ground.
-    Danger,
-    /// A primary button, a picked checkbox, a pane's number: the accent colour, solid.
-    Accent,
-    /// `Theme::row_active`: the active Tab, the picker's active row, a menu row under the
-    /// pointer, a picked Files row.
-    Active,
-    /// A Settings card: ink at 0.045.
-    Card,
-    /// A text field on a Settings card, or a card's row under the pointer: the hover fill over
-    /// the card.
-    CardField,
-    /// A Tab's badge on the active Tab: the active fill over the active fill.
-    Badge,
-    /// A Tab's badge on a Tab under the pointer: the active fill over the hover fill.
-    HoverBadge,
-    /// A titlebar control under the pointer: ink at 0.11.
-    Control,
-    /// A control under the pointer on the Files clipboard row: the hover fill over the row.
-    ClipboardControl,
-    /// A Settings button at rest.
-    Button,
-    /// A Settings button under the pointer: the active fill.
-    ButtonHover,
-    /// A selected Settings button.
-    ButtonSelected,
-    /// The picked one of a Settings card's segmented buttons (the cursor shape): ink at 0.16
-    /// over the card.
-    SegmentPicked,
-    /// A Tab or a group's header that a dragged Tab, Host or row would land on: the accent at
-    /// 0.25.
-    DropTarget,
-    /// The Files panel while files from Finder are dragged over it: the accent at 0.08.
-    Upload,
-    /// The Sync pill under the pointer.
-    SyncHover,
-    SettingsNav,
-    TransferConflict,
-    ClipboardRow,
-    SettingsSearchHit,
+walked! {
+    /// What a surface is drawn over.
+    pub enum Ground {
+        /// The window colour (`Theme::shell`).
+        Window,
+        Popup,
+        /// The theme's own terminal background: the status line, the empty Main area, the
+        /// start page, and the Files panel of a Files tab. Beside a Session the Files panel is
+        /// painted on the Focused pane's Host's scheme, which this list does not reach.
+        Terminal,
+    }
+}
+
+walked! {
+    /// The fill a surface lays on its ground.
+    pub enum Fill {
+        None,
+        /// A search field: ink at 0.04.
+        Field,
+        /// `Theme::row_hover`, also the fill of most text fields.
+        Hover,
+        /// The sidebar's filled row; on the terminal ground, a Start page command row under
+        /// the pointer.
+        Filled,
+        /// The `PROD` badge: the danger colour, solid, on any ground.
+        Danger,
+        /// A primary button, a picked checkbox, a pane's number: the accent colour, solid.
+        Accent,
+        /// `Theme::row_active`: the active Tab, the picker's active row, a menu row under the
+        /// pointer, a picked Files row.
+        Active,
+        /// A Settings card: ink at 0.045.
+        Card,
+        /// A text field on a Settings card, or a card's row under the pointer: the hover fill
+        /// over the card.
+        CardField,
+        /// A Tab's badge on the active Tab: the active fill over the active fill.
+        Badge,
+        /// A Tab's badge on a Tab under the pointer: the active fill over the hover fill.
+        HoverBadge,
+        /// A titlebar control under the pointer: ink at 0.11.
+        Control,
+        /// A control under the pointer on the Files clipboard row: the hover fill over the row.
+        ClipboardControl,
+        /// A Settings button at rest.
+        Button,
+        /// A Settings button under the pointer: the active fill.
+        ButtonHover,
+        /// A selected Settings button.
+        ButtonSelected,
+        /// The picked one of a Settings card's segmented buttons (the cursor shape): ink at
+        /// 0.16 over the card.
+        SegmentPicked,
+        /// A Tab or a group's header that a dragged Tab, Host or row would land on: the accent
+        /// at 0.25.
+        DropTarget,
+        /// The Files panel while files from Finder are dragged over it: the accent at 0.08.
+        Upload,
+        /// The Sync pill under the pointer.
+        SyncHover,
+        /// The Settings sidebar's picked page.
+        SettingsNav,
+        /// A transfer whose name is taken where it goes: the warning colour at 0.08.
+        TransferConflict,
+        /// The Files panel's clipboard row: the accent at 0.08.
+        ClipboardRow,
+        /// The words a Settings search matched: the accent at 0.22 over the card.
+        SettingsSearchHit,
+    }
 }
 
 impl Fill {
@@ -91,18 +120,33 @@ impl Fill {
             Fill::Badge => Some(Fill::Active),
             Fill::ClipboardControl => Some(Fill::ClipboardRow),
             Fill::HoverBadge => Some(Fill::Hover),
-            _ => None,
+            Fill::None
+            | Fill::Field
+            | Fill::Hover
+            | Fill::Filled
+            | Fill::Danger
+            | Fill::Accent
+            | Fill::Active
+            | Fill::Card
+            | Fill::Control
+            | Fill::DropTarget
+            | Fill::Upload
+            | Fill::SyncHover
+            | Fill::SettingsNav
+            | Fill::TransferConflict
+            | Fill::ClipboardRow => None,
         }
     }
 }
 
-/// A status colour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status {
-    Danger,
-    Warning,
-    Success,
-    Accent,
+walked! {
+    /// A status colour.
+    pub enum Status {
+        Danger,
+        Warning,
+        Success,
+        Accent,
+    }
 }
 
 /// A status wash over a fill: the colour marks the state, the word on it is main.
@@ -116,7 +160,17 @@ pub enum Wash {
     Broadcast,
 }
 
-/// A text colour a draw site may ask for.
+impl Wash {
+    /// Every wash: one for each status colour, then the Tab's two.
+    fn all() -> impl Iterator<Item = Wash> {
+        Status::ALL
+            .iter()
+            .map(|&s| Wash::Status(s))
+            .chain([Wash::Log, Wash::Broadcast])
+    }
+}
+
+/// A text colour a draw site may ask for. Marks are not text: they are [`Mark`]s.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Text {
     Main,
@@ -137,24 +191,30 @@ pub enum Text {
     OnDanger,
     /// A word or a tick on the solid accent fill: `Theme::on_accent`.
     OnAccent,
-    /// Not text: a dot, an icon, a Tab's close mark. Faint at full strength, held to 3:1.
-    Mark,
-    /// An icon: muted at full strength, a mark held to 3:1.
-    Icon,
-    /// A status colour on a mark (a dot, a status icon, a picked box's edge): the palette
-    /// colour itself, not its text shade, held to 3:1.
-    StatusMark(Status),
 }
 
 impl Text {
     /// The ratio this text holds on every surface it is listed for.
     pub fn floor(self, on: Surface) -> f32 {
         match self {
-            Text::Mark | Text::Icon | Text::StatusMark(_) => 3.0,
             Text::Main if on == Surface::WINDOW => 7.0,
             _ => 4.5,
         }
     }
+}
+
+/// Not text: a dot, an icon, a Tab's close mark. Each at full strength, held to 3:1 on every
+/// surface it is listed for, and asked of the theme apart from text (`Theme::mark_on`), so no
+/// word can be drawn in a mark's colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// The idle dot, a close mark, a chevron: faint at full strength.
+    Faint,
+    /// An icon: muted at full strength.
+    Icon,
+    /// A status colour on a mark (a dot, a status icon, a picked box's edge): the palette
+    /// colour itself, not its text shade.
+    Status(Status),
 }
 
 /// A named surface: a fill on a ground, maybe under a status wash.
@@ -164,54 +224,6 @@ pub struct Surface {
     pub fill: Fill,
     pub wash: Option<Wash>,
 }
-
-const GROUNDS: [Ground; 3] = [Ground::Window, Ground::Popup, Ground::Terminal];
-const FILLS: [Fill; 24] = [
-    Fill::None,
-    Fill::Field,
-    Fill::Hover,
-    Fill::Filled,
-    Fill::Danger,
-    Fill::Accent,
-    Fill::Active,
-    Fill::Card,
-    Fill::CardField,
-    Fill::Badge,
-    Fill::HoverBadge,
-    Fill::Control,
-    Fill::ClipboardControl,
-    Fill::Button,
-    Fill::ButtonHover,
-    Fill::ButtonSelected,
-    Fill::SegmentPicked,
-    Fill::DropTarget,
-    Fill::Upload,
-    Fill::SyncHover,
-    Fill::SettingsNav,
-    Fill::TransferConflict,
-    Fill::ClipboardRow,
-    Fill::SettingsSearchHit,
-];
-const WASHES: [Wash; 6] = [
-    Wash::Status(Status::Danger),
-    Wash::Status(Status::Warning),
-    Wash::Status(Status::Success),
-    Wash::Status(Status::Accent),
-    Wash::Log,
-    Wash::Broadcast,
-];
-
-use Text::{Icon, Main, Mark, MenuRow, Muted, Placeholder, RowName, Secondary, SyncWord, Title};
-
-const DANGER: Text = Text::Plain(Status::Danger);
-const WARNING: Text = Text::Plain(Status::Warning);
-const SUCCESS: Text = Text::Plain(Status::Success);
-const ACCENT: Text = Text::Plain(Status::Accent);
-/// The status colours on a mark: a connection's dot, a folder's icon, a picked box.
-const DANGER_MARK: Text = Text::StatusMark(Status::Danger);
-const WARNING_MARK: Text = Text::StatusMark(Status::Warning);
-const SUCCESS_MARK: Text = Text::StatusMark(Status::Success);
-const ACCENT_MARK: Text = Text::StatusMark(Status::Accent);
 
 impl Surface {
     pub const WINDOW: Surface = Surface::on(Ground::Window, Fill::None);
@@ -230,186 +242,23 @@ impl Surface {
 
     /// The texts that may be drawn here. Empty: the chrome draws no text on this surface.
     pub fn texts(self) -> &'static [Text] {
-        if self.wash.is_some() {
-            // A solid fill takes no wash.
-            return if matches!(self.fill, Fill::Danger | Fill::Accent)
-                || Surface::on(self.ground, self.fill).texts().is_empty()
-            {
-                &[]
-            } else {
-                &[Main]
-            };
-        }
-        match (self.ground, self.fill) {
-            (Ground::Window, Fill::None) => &[
-                Main,
-                Muted,
-                Secondary,
-                Placeholder,
-                Title,
-                RowName,
-                SyncWord,
-                DANGER,
-                WARNING,
-                SUCCESS,
-                ACCENT,
-                Mark,
-                Icon,
-                DANGER_MARK,
-                WARNING_MARK,
-                SUCCESS_MARK,
-                ACCENT_MARK,
-            ],
-            (Ground::Popup, Fill::None) => &[
-                Main,
-                Muted,
-                Secondary,
-                Placeholder,
-                MenuRow,
-                DANGER,
-                WARNING,
-                SUCCESS,
-                ACCENT,
-                Mark,
-                Icon,
-                DANGER_MARK,
-                WARNING_MARK,
-                SUCCESS_MARK,
-                ACCENT_MARK,
-            ],
-            (Ground::Terminal, Fill::None) => &[
-                Main,
-                Muted,
-                Secondary,
-                DANGER,
-                WARNING,
-                SUCCESS,
-                ACCENT,
-                Mark,
-                Icon,
-                DANGER_MARK,
-                WARNING_MARK,
-                SUCCESS_MARK,
-                ACCENT_MARK,
-            ],
-            (Ground::Window, Fill::Field) => &[Main, Muted, Placeholder, Mark, Icon],
-            (Ground::Window, Fill::Hover) => &[Main, Muted, Secondary, Placeholder, RowName, Mark],
-            (Ground::Popup, Fill::Hover) => &[
-                Main,
-                Muted,
-                Secondary,
-                Placeholder,
-                DANGER,
-                ACCENT,
-                Mark,
-                Icon,
-            ],
-            (Ground::Terminal, Fill::Hover) => &[
-                Main,
-                Muted,
-                Secondary,
-                Placeholder,
-                DANGER,
-                ACCENT,
-                Mark,
-                Icon,
-                ACCENT_MARK,
-            ],
-            (Ground::Window, Fill::Filled) => &[
-                Main,
-                Muted,
-                Secondary,
-                RowName,
-                Mark,
-                DANGER_MARK,
-                WARNING_MARK,
-                SUCCESS_MARK,
-                ACCENT_MARK,
-            ],
-            (Ground::Terminal, Fill::Filled) => &[Main, Muted],
-            (_, Fill::Danger) => &[Text::OnDanger],
-            (_, Fill::Accent) => &[Text::OnAccent],
-            (Ground::Window, Fill::Active) => &[Main, Muted, Secondary, Placeholder, Mark],
-            (Ground::Terminal, Fill::Active) => &[
-                Main,
-                Muted,
-                Secondary,
-                Placeholder,
-                DANGER,
-                ACCENT,
-                Mark,
-                Icon,
-                ACCENT_MARK,
-            ],
-            (Ground::Popup, Fill::Active) => &[
-                Main,
-                Muted,
-                Secondary,
-                MenuRow,
-                DANGER,
-                Mark,
-                Icon,
-                DANGER_MARK,
-                WARNING_MARK,
-                SUCCESS_MARK,
-                ACCENT_MARK,
-            ],
-            (Ground::Window, Fill::Card) => &[
-                Main, Muted, Secondary, DANGER, WARNING, SUCCESS, ACCENT, Mark,
-            ],
-            (Ground::Window, Fill::CardField) => &[Main, Muted, Placeholder, DANGER_MARK],
-            (Ground::Terminal, Fill::ClipboardControl) => &[Icon],
-            (Ground::Window, Fill::Badge | Fill::HoverBadge) => &[Main],
-            (Ground::Window, Fill::Control) => &[Mark, Icon],
-            // Muted cannot hold on a button laid on a card: its texts are main.
-            (Ground::Window, Fill::Button | Fill::ButtonHover) => &[Main, DANGER],
-            (Ground::Window, Fill::ButtonSelected | Fill::SegmentPicked) => &[Main],
-            (Ground::Window, Fill::SyncHover) => &[Main, Muted, SyncWord, Mark, Icon],
-            (Ground::Window, Fill::DropTarget) => &[Main],
-            (Ground::Terminal, Fill::Upload) => {
-                &[Main, Muted, Secondary, ACCENT, Mark, Icon, ACCENT_MARK]
-            }
-            (Ground::Popup, Fill::Filled)
-            | (
-                Ground::Popup | Ground::Terminal,
-                Fill::Field
-                | Fill::Card
-                | Fill::CardField
-                | Fill::Badge
-                | Fill::HoverBadge
-                | Fill::Control
-                | Fill::Button
-                | Fill::ButtonHover
-                | Fill::ButtonSelected
-                | Fill::SegmentPicked
-                | Fill::DropTarget
-                | Fill::SyncHover,
-            ) => &[],
-            (Ground::Window, Fill::SettingsNav) => &[Main, Muted],
-            (Ground::Terminal | Ground::Popup, Fill::TransferConflict) => &[Main],
-            (Ground::Terminal, Fill::ClipboardRow) => &[Main, Secondary, Mark, Icon],
-            (Ground::Window, Fill::SettingsSearchHit) => &[Main],
-            (Ground::Popup | Ground::Terminal, Fill::SettingsNav | Fill::SettingsSearchHit)
-            | (Ground::Window, Fill::TransferConflict | Fill::ClipboardRow | Fill::Upload)
-            | (Ground::Popup, Fill::Upload)
-            | (Ground::Popup, Fill::ClipboardRow)
-            | (Ground::Window | Ground::Popup, Fill::ClipboardControl) => &[],
-        }
+        listing::listed(self).texts
     }
 
-    /// Every surface the chrome draws text on, washed ones included.
+    /// The marks that may be drawn here.
+    pub fn marks(self) -> &'static [Mark] {
+        listing::listed(self).marks
+    }
+
+    /// Every surface the chrome draws a text or a mark on, washed ones included.
     pub fn all() -> impl Iterator<Item = Surface> {
-        GROUNDS
-            .into_iter()
-            .flat_map(|g| FILLS.into_iter().map(move |f| Surface::on(g, f)))
+        Ground::ALL
+            .iter()
+            .flat_map(|&g| Fill::ALL.iter().map(move |&f| Surface::on(g, f)))
             .flat_map(|s| {
-                std::iter::once(s).chain(
-                    WASHES
-                        .into_iter()
-                        .map(move |w| Surface { wash: Some(w), ..s }),
-                )
+                std::iter::once(s).chain(Wash::all().map(move |w| Surface { wash: Some(w), ..s }))
             })
-            .filter(|s| !s.texts().is_empty())
+            .filter(|s| !s.texts().is_empty() || !s.marks().is_empty())
     }
 
     /// The surfaces that list `text`.
@@ -511,6 +360,19 @@ impl Theme {
         flatten(color, self.fill(surface))
     }
 
+    /// The colour of `mark` drawn on `surface`: opaque, at full strength.
+    pub fn mark_on(&self, mark: Mark, surface: Surface) -> Hsla {
+        debug_assert!(
+            surface.marks().contains(&mark),
+            "{mark:?} on {surface:?} is not listed: list it in `Surface::marks`, so the walk checks it"
+        );
+        match mark {
+            Mark::Faint => self.faint,
+            Mark::Icon => self.muted,
+            Mark::Status(s) => self.status(s),
+        }
+    }
+
     fn text_color(&self, text: Text) -> Hsla {
         let named = if self.standard_density { 0.9 } else { 0.8 };
         match text {
@@ -526,9 +388,6 @@ impl Theme {
             Text::Plain(Status::Accent) => self.shades.accent,
             Text::OnDanger => super::on_accent_for(self.danger),
             Text::OnAccent => self.on_accent,
-            Text::Mark => self.faint,
-            Text::Icon => self.muted,
-            Text::StatusMark(s) => self.status(s),
         }
     }
 
@@ -562,8 +421,11 @@ impl Theme {
                 .unwrap_or(self.text)
         };
         Shades {
-            secondary: dim(Secondary, self.increase_contrast || self.standard_density),
-            placeholder: dim(Placeholder, self.increase_contrast),
+            secondary: dim(
+                Text::Secondary,
+                self.increase_contrast || self.standard_density,
+            ),
+            placeholder: dim(Text::Placeholder, self.increase_contrast),
             danger: shade(Status::Danger),
             warning: shade(Status::Warning),
             success: shade(Status::Success),

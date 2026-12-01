@@ -4,7 +4,7 @@
 //! which reads from one connection and writes to the other, so nothing lands on the Mac's disk
 //! on the way. A target pane's SFTP channel is opened on demand, on that pane's own connection.
 
-use crate::theme::surface::{Fill, Ground, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Mark, Surface, Text};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -272,7 +272,7 @@ impl FilesPanel {
                         icon(glyph)
                             .size(px(16.))
                             .flex_none()
-                            .text_color(t.text_on(Text::Icon, row_surface)),
+                            .text_color(t.mark_on(Mark::Icon, row_surface)),
                     )
                     .child(
                         div()
@@ -420,7 +420,7 @@ pub(crate) fn send_button(
         .child(
             icon(icons::ARROW_UP)
                 .size(px(13.))
-                .text_color(t.text_on(Text::Icon, Surface::on(Ground::Terminal, Fill::Active)))
+                .text_color(t.mark_on(Mark::Icon, Surface::on(Ground::Terminal, Fill::Active)))
                 // Solar's arrow-up, turned to point right: the arrow-right of the same set.
                 .with_transformation(gpui::Transformation::rotate(gpui::radians(
                     std::f32::consts::FRAC_PI_2,

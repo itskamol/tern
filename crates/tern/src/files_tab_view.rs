@@ -2,7 +2,7 @@
 //! The Files tab's window: two panels (source, path bar, column titles, rows, footer), the transfer
 //! list, and the dialogs. The state and what the buttons do live in `files_tab.rs`.
 
-use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Mark, Status, Surface, Text};
 
 use std::time::SystemTime;
 
@@ -141,13 +141,13 @@ impl FilesView {
                             Target::Host(_) => icons::SERVER,
                         })
                         .size(px(14.))
-                        .text_color(t.text_on(Text::Icon, under_pointer)),
+                        .text_color(t.mark_on(Mark::Icon, under_pointer)),
                     )
                     .child(div().truncate().child(SharedString::from(p.target.label())))
                     .child(
                         icon(icons::CHEVRON_RIGHT)
                             .size(px(12.))
-                            .text_color(t.text_on(Text::Mark, under_pointer)),
+                            .text_color(t.mark_on(Mark::Faint, under_pointer)),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(side, cx))),
             );
@@ -377,7 +377,7 @@ impl FilesView {
                         Target::Host(_) => icons::SERVER,
                     })
                     .size(px(14.))
-                    .text_color(t.text_on(Text::Icon, surface)),
+                    .text_color(t.mark_on(Mark::Icon, surface)),
                 )
                 .child(div().truncate().child(SharedString::from(target.label())))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -521,9 +521,9 @@ impl FilesView {
                         .size(px(ICON_WIDTH))
                         .flex_none()
                         .text_color(if e.is_dir {
-                            t.text_on(Text::StatusMark(Status::Accent), surface)
+                            t.mark_on(Mark::Status(Status::Accent), surface)
                         } else {
-                            t.text_on(Text::Icon, surface)
+                            t.mark_on(Mark::Icon, surface)
                         }),
                     )
                     .child(

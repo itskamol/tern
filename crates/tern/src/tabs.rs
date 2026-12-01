@@ -23,7 +23,7 @@ use crate::status_dot;
 use crate::tab_set::Heading;
 use crate::text_input::TextInput;
 use crate::theme::surface::{Fill, Ground, Wash};
-use crate::theme::{CONTROL_RADIUS, Surface, Text, Theme};
+use crate::theme::{CONTROL_RADIUS, Mark, Surface, Text, Theme};
 
 actions!(tern, [CloseTab, NextTab, PrevTab]);
 
@@ -210,7 +210,7 @@ pub fn strip(
             .child(
                 icon(icons::CHEVRON_RIGHT)
                     .size(px(16.))
-                    .text_color(t.text_on(Text::Icon, Surface::WINDOW))
+                    .text_color(t.mark_on(Mark::Icon, Surface::WINDOW))
                     .with_transformation(gpui::Transformation::rotate(gpui::radians(
                         std::f32::consts::FRAC_PI_2,
                     ))),
@@ -406,7 +406,7 @@ fn tab_pill(
                 .items_center()
                 .justify_center()
                 .rounded(px(5.))
-                .text_color(t.text_on(Text::Mark, tab_surface))
+                .text_color(t.mark_on(Mark::Faint, tab_surface))
                 .invisible()
                 .group_hover("tab", |s| s.visible())
                 .when(active, |el| el.visible())

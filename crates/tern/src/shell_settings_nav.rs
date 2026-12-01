@@ -6,7 +6,7 @@
 //! zeron's `scroll_faded` edge fade (a 451-line `edge_fade.rs`) is not ported: the list scrolls
 //! plain when the window is too short.
 
-use crate::theme::surface::{Fill, Ground, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Mark, Surface, Text};
 
 use std::time::Instant;
 
@@ -291,7 +291,7 @@ fn search_field(shell: &Shell, th: &Theme) -> impl IntoElement + use<> {
             .child(
                 crate::icons::icon(crate::icons::SEARCH)
                     .size(px(13.))
-                    .text_color(th.text_on(Text::Icon, Surface::SEARCH_FIELD)),
+                    .text_color(th.mark_on(Mark::Icon, Surface::SEARCH_FIELD)),
             )
             .child(
                 div()

@@ -18,7 +18,7 @@ use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 use crate::hover::{Accessible as _, HoverFade as _};
 use crate::settings::{SIDEBAR_MAX, SIDEBAR_MIN};
 use crate::theme::{
-    SPACE_SM, Surface, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD, Text, Theme, titlebar_content_start,
+    Mark, SPACE_SM, Surface, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD, Text, Theme, titlebar_content_start,
 };
 
 actions!(
@@ -127,7 +127,7 @@ pub fn render_titlebar(
     cx: &mut gpui::Context<crate::shell::Shell>,
 ) -> impl IntoElement {
     // The titlebar's icons, on the window colour and on a control under the pointer alike.
-    let icon = t.text_on(Text::Icon, Surface::WINDOW);
+    let icon = t.mark_on(Mark::Icon, Surface::WINDOW);
     div()
         .h(px(TITLEBAR_HEIGHT))
         .flex_none()

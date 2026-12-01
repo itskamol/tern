@@ -4,7 +4,7 @@
 //! own connections, then `~/.ssh/config`), one-line rows, and a footer with sync and settings.
 //! Every row action lives in the right-click menu; hover shows a "…" that opens the same menu.
 
-use crate::theme::surface::{Fill, Ground, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Mark, Surface, Text};
 
 use crate::hover::Accessible as _;
 use crate::hover::HoverFade as _;
@@ -252,7 +252,7 @@ fn search_field(
             .child(
                 icon(icons::SEARCH)
                     .size(px(13.))
-                    .text_color(t.text_on(Text::Icon, Surface::SEARCH_FIELD)),
+                    .text_color(t.mark_on(Mark::Icon, Surface::SEARCH_FIELD)),
             )
             .child(div().flex_1().min_w_0().child(input.clone())),
     )
@@ -482,7 +482,7 @@ fn footer(pill: &SyncPill, t: &Theme, cx: &mut Context<Shell>) -> impl IntoEleme
                 .child(
                     icon(icons::CLOUD)
                         .size(px(16.))
-                        .text_color(t.text_on(Text::Icon, sync_hover)),
+                        .text_color(t.mark_on(Mark::Icon, sync_hover)),
                 )
                 .child("Sync")
                 .when_some(pill.dot, |el, dot| {
@@ -523,7 +523,7 @@ pub fn icon_button(
         .child(
             icon(path)
                 .size(px(crate::theme::fit(box_size, icon_size)))
-                .text_color(t.text_on(Text::Icon, Surface::on(Ground::Window, Fill::Control))),
+                .text_color(t.mark_on(Mark::Icon, Surface::on(Ground::Window, Fill::Control))),
         )
 }
 

@@ -14,7 +14,7 @@ use crate::icons::{self, icon};
 use crate::keeper::{self, Keeper};
 use crate::settings_widgets as w;
 use crate::text_input::TextInput;
-use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Mark, Status, Surface, Text};
 
 /// The Status row's title and line under it: what the vault is, never what it holds.
 fn vault_status(saved: Option<usize>, exists: bool) -> (&'static str, String) {
@@ -215,8 +215,8 @@ impl Shell {
                         // No fill of its own: the danger mark holds 3:1 on the row's fill under
                         // the pointer, and not on a darker one over it.
                         .on_click(cx.listener(move |s, _, _, cx| s.delete_secret(&trash_key, cx)))
-                        .child(icon(icons::TRASH).size(px(16.)).text_color(t.text_on(
-                            Text::StatusMark(Status::Danger),
+                        .child(icon(icons::TRASH).size(px(16.)).text_color(t.mark_on(
+                            Mark::Status(Status::Danger),
                             Surface::on(Ground::Window, Fill::CardField),
                         ))),
                 );

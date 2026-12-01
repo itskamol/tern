@@ -210,23 +210,25 @@ fn a_placeholder_is_readable_in_the_light_search_field_on_a_popup_and_on_the_win
 }
 
 /// The ratio each text must hold, stated here and not read from the theme, so a floor lowered
-/// in the theme is caught: 7:1 for main on the window colour, 3:1 for a mark, 4.5:1 for the rest.
+/// in the theme is caught: 7:1 for main on the window colour, 4.5:1 for the rest.
 fn required(text: Text, on: Surface) -> f32 {
     match text {
-        Text::Mark | Text::Icon | Text::StatusMark(_) => 3.0,
         Text::Main if on == Surface::WINDOW => 7.0,
         _ => 4.5,
     }
 }
+
+/// What a mark must hold on every surface: 3:1.
+const MARK_FLOOR: f32 = 3.0;
 
 #[test]
 fn every_listed_text_holds_its_ratio_on_its_surface_in_every_look() {
     let mut short = Vec::new();
     for t in every_look() {
         for surface in Surface::all() {
+            let on = rgb_u32(t.fill(surface));
             for &text in surface.texts() {
-                let ratio =
-                    contrast_ratio(rgb_u32(t.text_on(text, surface)), rgb_u32(t.fill(surface)));
+                let ratio = contrast_ratio(rgb_u32(t.text_on(text, surface)), on);
                 if ratio < required(text, surface) {
                     short.push(format!(
                         "{:?} {text:?} on {surface:?}: {ratio:.2}",
@@ -234,9 +236,50 @@ fn every_listed_text_holds_its_ratio_on_its_surface_in_every_look() {
                     ));
                 }
             }
+            for &mark in surface.marks() {
+                let ratio = contrast_ratio(rgb_u32(t.mark_on(mark, surface)), on);
+                if ratio < MARK_FLOOR {
+                    short.push(format!(
+                        "{:?} {mark:?} on {surface:?}: {ratio:.2}",
+                        t.look()
+                    ));
+                }
+            }
         }
     }
     assert!(short.is_empty(), "{}", short.join("\n"));
+}
+
+#[test]
+fn no_text_is_held_below_four_and_a_half_to_one() {
+    for surface in Surface::all() {
+        for &text in surface.texts() {
+            assert!(text.floor(surface) >= 4.5, "{text:?} on {surface:?}");
+        }
+    }
+}
+
+#[test]
+fn the_walk_reaches_every_ground_and_every_fill() {
+    for &ground in surface::Ground::ALL {
+        assert!(Surface::all().any(|s| s.ground == ground), "{ground:?}");
+    }
+    for &fill in surface::Fill::ALL {
+        assert!(Surface::all().any(|s| s.fill == fill), "{fill:?}");
+    }
+}
+
+#[test]
+fn the_walk_reaches_every_wash() {
+    use surface::{Status, Wash};
+    // Exhaustive: a new wash does not build here until the walk is shown to reach it.
+    let reached = |w: Wash| match w {
+        Wash::Status(_) | Wash::Log | Wash::Broadcast => Surface::all().any(|s| s.wash == Some(w)),
+    };
+    for &s in Status::ALL {
+        assert!(reached(Wash::Status(s)), "{s:?}");
+    }
+    assert!(reached(Wash::Log) && reached(Wash::Broadcast));
 }
 
 /// Each channel of `a` within one 8-bit step of `b`: the palette's HSL round trip may land
@@ -363,7 +406,7 @@ fn named_strengths_keep_their_strength_and_follow_density() {
 fn a_mark_is_faint_at_full_strength() {
     for t in every_look() {
         assert_eq!(
-            rgb_u32(t.text_on(Text::Mark, Surface::WINDOW)),
+            rgb_u32(t.mark_on(Mark::Faint, Surface::WINDOW)),
             rgb_u32(t.faint)
         );
     }
