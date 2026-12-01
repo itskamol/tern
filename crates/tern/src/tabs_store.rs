@@ -206,4 +206,75 @@ mod tests {
         assert_eq!(saved.active_slot(), 2);
         assert_eq!(SavedTabs::default().active_slot(), 0);
     }
+
+    struct NamedPane {
+        id: crate::split::PaneId,
+        host: String,
+    }
+
+    impl crate::tab_set::Paned for NamedPane {
+        fn pane_id(&self) -> crate::split::PaneId {
+            self.id
+        }
+
+        fn host(&self) -> &str {
+            &self.host
+        }
+    }
+
+    #[test]
+    fn a_saved_file_in_the_old_format_restores_into_the_tab_set_without_changing_format() {
+        let dir = tempfile::tempdir().unwrap();
+        let old_json = r#"{
+  "tabs": [
+    {
+      "kind": "ssh",
+      "alias": "web-01",
+      "title": "primary"
+    },
+    {
+      "kind": "ssh",
+      "alias": "db-01"
+    }
+  ],
+  "active": 1
+}"#;
+        std::fs::write(dir.path().join(FILE_NAME), old_json).unwrap();
+
+        let saved = SavedTabs::load(dir.path()).unwrap();
+        let mut tabs = crate::tab_set::TabSet::new(
+            Box::new(DiskTabs::new(Some(dir.path().to_path_buf()))),
+            true,
+        );
+        let reopened: Vec<_> = saved
+            .tabs
+            .iter()
+            .filter_map(|saved_tab| {
+                let SavedKind::Ssh { alias } = &saved_tab.kind else {
+                    return None;
+                };
+                let pane = NamedPane {
+                    id: tabs.new_pane_id(),
+                    host: alias.clone(),
+                };
+                Some((saved_tab.title.clone(), pane))
+            })
+            .collect();
+        tabs.restore(reopened, saved.active_slot());
+
+        assert_eq!(tabs.len(), 2);
+        assert_eq!(tabs.active(), 1);
+        assert_eq!(tabs[0].front().host, "web-01");
+        assert_eq!(tabs[0].title(), Some("primary"));
+        assert_eq!(tabs[0].heading().text, "primary");
+        assert_eq!(tabs[1].front().host, "db-01");
+        assert_eq!(tabs[1].title(), None);
+        assert_eq!(tabs[1].heading().text, "db-01");
+
+        let rewritten: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join(FILE_NAME)).unwrap())
+                .unwrap();
+        let expected: serde_json::Value = serde_json::from_str(old_json).unwrap();
+        assert_eq!(rewritten, expected);
+    }
 }

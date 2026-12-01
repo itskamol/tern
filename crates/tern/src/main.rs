@@ -40,6 +40,7 @@ mod files_tab_tests;
 mod files_tab_view;
 mod files_text;
 mod forward_spec;
+mod host_description;
 mod host_live;
 mod hover;
 mod icons;

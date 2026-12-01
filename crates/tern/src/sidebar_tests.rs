@@ -1,34 +1,7 @@
 use super::*;
 
-fn host(user: Option<&str>, port: u16) -> HostEntry {
-    HostEntry {
-        alias: "web".into(),
-        host_name: "10.0.0.5".into(),
-        port,
-        user: user.map(Into::into),
-        identity_files: Vec::new(),
-        proxy_command: None,
-        ..Default::default()
-    }
-}
-
-#[test]
-fn address_reads_like_an_ssh_target() {
-    assert_eq!(address(&host(Some("deploy"), 22)), "deploy@10.0.0.5");
-    assert_eq!(address(&host(None, 2222)), "10.0.0.5:2222");
-    assert_eq!(short_address(&host(Some("deploy"), 2222)), "10.0.0.5:2222");
-    let mut same = host(None, 22);
-    same.host_name = "web".into();
-    assert_eq!(short_address(&same), "");
-}
-
-fn entry(alias: &str, host_name: &str, port: u16) -> HostEntry {
-    HostEntry {
-        alias: alias.into(),
-        host_name: host_name.into(),
-        port,
-        ..host(None, port)
-    }
+fn entry(name: &str, host: &str, port: u16) -> HostDescription {
+    HostDescription::unsaved(name, Some("deploy"), host, port, None)
 }
 
 #[test]
@@ -48,6 +21,39 @@ fn meta_is_dropped_to_the_host_and_then_to_nothing_never_cut() {
     assert_eq!(fit_meta(&ip, 120., 12.), None);
     // Nothing to say when the host only repeats the name.
     assert_eq!(fit_meta(&entry("web", "web", 22), 400., 12.), None);
+}
+
+#[test]
+fn the_hover_tip_gives_the_full_address_whenever_the_row_does_not_show_it_whole() {
+    let ip = entry("prod", "103.50.205.106", 2022);
+    let tip_at = |inner: f32| tip(&ip, fit_meta(&ip, inner, 12.).as_deref());
+    assert_eq!(tip_at(400.), None, "the whole address is on the row");
+    assert_eq!(tip_at(256. - 61.), Some("deploy@103.50.205.106:2022"));
+    assert_eq!(tip_at(120.), Some("deploy@103.50.205.106:2022"));
+    let web = entry("web", "web", 22);
+    assert_eq!(
+        tip(&web, fit_meta(&web, 400., 12.).as_deref()),
+        Some("deploy@web")
+    );
+}
+
+#[test]
+fn a_long_name_is_shortened_once_to_what_the_row_has_beside_its_address() {
+    let name = "production-database-replica-01";
+    // A wide row: today's 26.
+    assert_eq!(
+        fit_name(name, 400., Some("10.0.0.5"), 11.),
+        "producti…tabase-replica-01"
+    );
+    // The default sidebar, beside an address: (195 - 8 x 6.6 - 8) / 7.8 = 17 characters.
+    assert_eq!(
+        fit_name(name, 256. - 61., Some("10.0.0.5"), 11.),
+        "produ…-replica-01"
+    );
+    // With no address it takes the whole row.
+    assert_eq!(fit_name(name, 256. - 61., None, 11.).chars().count(), 25);
+    // A name that fits is left whole.
+    assert_eq!(fit_name("web", 120., Some("10.0.0.5"), 11.), "web");
 }
 
 fn conn(name: &str, group: Option<&str>, tags: &[&str]) -> Connection {

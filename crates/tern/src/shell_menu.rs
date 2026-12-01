@@ -244,7 +244,7 @@ impl Shell {
             .enumerate()
             .map(|(ix, tab)| {
                 let heading = tab.heading();
-                let name = crate::tabs::middle_ellipsis(&heading.text, 40);
+                let name = crate::host_description::shorten(&heading.text, 40);
                 let label = if ix == self.tabs.active() {
                     format!("{name}  ✓")
                 } else {
@@ -282,7 +282,7 @@ impl Shell {
     /// A second session to the same host, even when one is already open.
     fn open_new_tab(&mut self, host: &HostEntry, window: &mut Window, cx: &mut Context<Self>) {
         match ConnectSpec::from_host_entry(host) {
-            Ok(spec) => self.open_tab(super::Launch::Ssh(spec), host.alias.clone(), window, cx),
+            Ok(spec) => self.open_tab(super::Launch::Ssh(spec), &host.alias, window, cx),
             Err(e) => self.alert_failed(e.to_string(), cx),
         }
     }

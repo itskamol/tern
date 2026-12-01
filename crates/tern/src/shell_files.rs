@@ -78,7 +78,7 @@ impl Shell {
             host: FILES_ALIAS.into(),
             content: Content::Files(view),
         };
-        self.tabs.open(FILES_ALIAS.into(), pane);
+        self.tabs.open(pane);
         self.error = None;
         self.go_route(crate::main_area::Route::ActiveTab, cx);
         self.front_tab_changed(window, cx);

@@ -25,8 +25,8 @@ fn live(tabs: &TabSet<P>) -> HostLive {
 #[test]
 fn an_open_files_tab_does_not_light_a_saved_connection_named_files() {
     let mut tabs = tabs();
-    tabs.open("web".into(), P(1, "web").at(Dot::Connected));
-    tabs.open("Files".into(), P(1000, "Files"));
+    tabs.open(P(1, "web").at(Dot::Connected));
+    tabs.open(P(1000, "Files"));
     let files = live(&tabs);
     assert_eq!(
         (
@@ -41,8 +41,8 @@ fn an_open_files_tab_does_not_light_a_saved_connection_named_files() {
 #[test]
 fn a_files_pane_with_the_keyboard_counts_for_no_host() {
     let mut tabs = tabs();
-    tabs.open("Files".into(), P(1, "Files").at(Dot::Connected));
-    tabs.open("Files".into(), P(1000, "Files").at(Dot::Connected));
+    tabs.open(P(1, "Files").at(Dot::Connected));
+    tabs.open(P(1000, "Files").at(Dot::Connected));
     let files = live(&tabs);
     assert_eq!(
         files.host("Files").sessions(),
@@ -55,7 +55,7 @@ fn a_files_pane_with_the_keyboard_counts_for_no_host() {
 #[test]
 fn a_host_only_inside_another_hosts_tab_shows_its_state() {
     let mut tabs = tabs();
-    tabs.open("web".into(), P(1, "web").at(Dot::Idle));
+    tabs.open(P(1, "web").at(Dot::Idle));
     tabs.split(
         1,
         Direction::Down,
@@ -73,7 +73,7 @@ fn a_host_only_inside_another_hosts_tab_shows_its_state() {
 #[test]
 fn a_host_with_no_session_shows_no_dot() {
     let mut tabs = tabs();
-    tabs.open("web".into(), P(1, "web").at(Dot::Connected));
+    tabs.open(P(1, "web").at(Dot::Connected));
     let none = live(&tabs);
     assert_eq!(none.host("db").dot(), None);
     assert!(!none.host("db").has_keyboard());
@@ -83,7 +83,7 @@ fn a_host_with_no_session_shows_no_dot() {
 fn shown(states: &[Dot]) -> Option<Dot> {
     let mut tabs = tabs();
     for (n, dot) in states.iter().enumerate() {
-        tabs.open("web".into(), P(n as PaneId + 1, "web").at(*dot));
+        tabs.open(P(n as PaneId + 1, "web").at(*dot));
     }
     live(&tabs).host("web").dot()
 }
@@ -120,8 +120,8 @@ fn a_question_is_shown_before_a_live_session_and_a_live_one_before_a_closed_one(
 #[test]
 fn the_keyboard_is_on_the_host_of_the_active_tab_s_focused_pane() {
     let mut tabs = tabs();
-    tabs.open("web".into(), P(1, "web").at(Dot::Connected));
-    tabs.open("db".into(), P(2, "db").at(Dot::Connected));
+    tabs.open(P(1, "web").at(Dot::Connected));
+    tabs.open(P(2, "db").at(Dot::Connected));
     tabs.activate(0);
     let front = live(&tabs);
     assert_eq!(
@@ -136,7 +136,7 @@ fn the_keyboard_is_on_the_host_of_the_active_tab_s_focused_pane() {
 /// A Tab with a Pane for each of `hosts` in a row, ids from `first_id` up.
 fn open_split(tabs: &mut TabSet<P>, first_id: PaneId, hosts: &[(&'static str, Dot)]) {
     let (name, dot) = hosts[0];
-    tabs.open(name.into(), P(first_id, name).at(dot));
+    tabs.open(P(first_id, name).at(dot));
     for (n, (name, dot)) in hosts.iter().enumerate().skip(1) {
         tabs.split(
             first_id + n as PaneId - 1,
@@ -151,9 +151,9 @@ fn open_split(tabs: &mut TabSet<P>, first_id: PaneId, hosts: &[(&'static str, Do
 #[test]
 fn connecting_to_a_host_goes_to_the_pane_its_state_comes_from() {
     let mut tabs = tabs();
-    tabs.open("web".into(), P(1, "web").at(Dot::Closed));
-    tabs.open("db".into(), P(2, "db").at(Dot::Connected));
-    tabs.open("web".into(), P(3, "web").at(Dot::Connected));
+    tabs.open(P(1, "web").at(Dot::Closed));
+    tabs.open(P(2, "db").at(Dot::Connected));
+    tabs.open(P(3, "web").at(Dot::Connected));
     tabs.activate(1);
     let web = live(&tabs);
     assert_eq!(
@@ -166,14 +166,14 @@ fn connecting_to_a_host_goes_to_the_pane_its_state_comes_from() {
 #[test]
 fn connecting_to_a_host_with_no_pane_finds_none() {
     let mut tabs = tabs();
-    tabs.open("web".into(), P(1, "web").at(Dot::Connected));
+    tabs.open(P(1, "web").at(Dot::Connected));
     assert_eq!(live(&tabs).host("db").source(), None);
 }
 
 #[test]
 fn of_several_panes_in_the_top_state_the_focused_pane_of_the_active_tab_is_picked() {
     let mut tabs = tabs();
-    tabs.open("web".into(), P(1, "web").at(Dot::Connected));
+    tabs.open(P(1, "web").at(Dot::Connected));
     open_split(
         &mut tabs,
         2,
@@ -207,7 +207,7 @@ fn the_focused_pane_is_picked_only_when_it_is_in_the_top_state() {
 #[test]
 fn when_the_focused_pane_is_not_in_the_top_state_the_first_in_the_active_tab_is_picked() {
     let mut tabs = tabs();
-    tabs.open("web".into(), P(1, "web").at(Dot::Connected));
+    tabs.open(P(1, "web").at(Dot::Connected));
     open_split(
         &mut tabs,
         2,
@@ -228,7 +228,7 @@ fn when_the_focused_pane_is_not_in_the_top_state_the_first_in_the_active_tab_is_
 #[test]
 fn when_the_active_tab_has_none_the_first_in_the_last_tab_that_has_one_is_picked() {
     let mut tabs = tabs();
-    tabs.open("web".into(), P(1, "web").at(Dot::Connected));
+    tabs.open(P(1, "web").at(Dot::Connected));
     open_split(
         &mut tabs,
         2,
@@ -238,7 +238,7 @@ fn when_the_active_tab_has_none_the_first_in_the_last_tab_that_has_one_is_picked
             ("web", Dot::Connected),
         ],
     );
-    tabs.open("api".into(), P(5, "api").at(Dot::Connected));
+    tabs.open(P(5, "api").at(Dot::Connected));
     assert_eq!(
         live(&tabs).host("web").source(),
         Some(((2, 3), Dot::Connected)),

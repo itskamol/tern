@@ -47,6 +47,10 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Collapse | width → 0 over 200ms ease-out; main area goes full-bleed (radius/border melt) | inventory §1.3 |
 | Separator | double-click resets width; arrow keys nudge ±16px | inventory §1.3 |
 | Rows | name, host at the end, status dot | §1.6, adapted |
+| Row address | the short address at the end: the host, `:port` only when not 22, none when it is the name; whole, else the host without its port, else nothing, never cut | `host_description.rs` `HostDescription`, `sidebar.rs` `fit_meta` |
+| Row tip | the full address, `user@host` with `:port` only when not 22, whenever the row does not show its short address whole | `host_description.rs`, `sidebar.rs` `tip` |
+| Row name | shortened once, in the middle, to what the row has beside its address and to 26 at most; never also cut at its end | `host_description.rs` `shorten`, `sidebar.rs` `fit_name` |
+| Unsaved Host | a Pane under a name no Saved connection has is described from its own name and the address its Session dialled: no group, never prod, no row lit | `host_description.rs` `HostDescription::unsaved` |
 | Grouping | flat or grouped (ssh config file / tag), persisted | §1.6 |
 | Row menu | Connect, Open in new tab, Edit…, Theme…, Remove | §1.6 Rename/Archive/Delete, adapted |
 | Re-sort | rows glide to new position, 260ms cubic-bezier(0.22,1,0.36,1) | §1.6, `motion.rs` |
@@ -78,6 +82,9 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Tab menu, host | "New tab to this host" and "Theme…" act on the Focused pane's Host | spec #108, `open_tab_menu` in `shell_menu.rs` |
 | Host picker for a split | a pick opens in the new Pane whether made with ↩ or a click; a click does not open a Tab | spec #108, `pick_host` in `picker.rs` |
 | Reconnect | backoff, keeps scrollback | §1.10 |
+| Status line address | The Session's dialled `user@host`, with the port when it differs from 22, retained when a Saved connection is edited | Spec #108 stories 32 and 95, `Session::label`, `host_description::format_address` |
+| Settings → Connections address | Each Saved connection's name and address from its Host description | Spec #108 Host description, `HostDescription::saved` |
+| Vault password entry title | Host name when the address and port match a Host, otherwise the host with the port when it differs from 22 | Spec #108 Host description, `describe_entry` in `shell_vault.rs` |
 
 ## Overlays and motion
 

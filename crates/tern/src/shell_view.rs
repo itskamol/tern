@@ -21,6 +21,7 @@ use super::{
 };
 use crate::chrome::{self, SidebarResize};
 use crate::chrome_list::{ChromeList, SyncPill};
+use crate::host_description::HostDescription;
 use crate::host_live::HostLive;
 use crate::picker::{self, ToggleHostPicker};
 use crate::settings;
@@ -58,7 +59,7 @@ impl Shell {
         let sync = crate::sync_module::SyncModule::global(cx).read(cx);
         let sync_pill = SyncPill::of(sync.busy(), sync.outcome());
         ChromeList::of(
-            Self::saved(cx).hosts(),
+            Self::saved(cx).list(),
             &live,
             self.sidebar_selection(window, cx),
             sync_pill,
@@ -354,7 +355,12 @@ impl Render for Shell {
             .children(activity_list)
             .when_some(toast, |el, t| el.child(t))
             .when_some(self.picker.as_ref(), |el, p| {
-                let hosts = Rc::clone(Self::saved(cx).hosts());
+                let hosts: Vec<HostDescription> = self
+                    .chrome_list(window, cx)
+                    .rows
+                    .into_iter()
+                    .map(|row| row.host)
+                    .collect();
                 let matches = self.picker_matches(cx);
                 el.child(picker::render(
                     p,

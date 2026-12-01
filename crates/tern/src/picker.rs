@@ -15,9 +15,9 @@ use nucleo_matcher::{Config, Matcher, Utf32Str};
 use tern_ssh::HostEntry;
 
 use crate::empty_state;
+use crate::host_description::HostDescription;
 use crate::shell::Shell;
 use crate::shell::connections_ui::button;
-use crate::sidebar;
 use crate::theme::surface::{Fill, Ground};
 use crate::theme::{Surface, Text, Theme};
 
@@ -90,17 +90,6 @@ pub fn classify(event: &KeyDownEvent) -> Key {
             _ => Key::Ignore,
         },
     }
-}
-
-/// Indices into `hosts` that match `query`, best first. An empty query keeps config order.
-/// Each host is matched as "alias user@hostname", so either the name or the address finds it.
-#[cfg(test)]
-pub fn rank(query: &str, hosts: &[HostEntry]) -> Vec<usize> {
-    let labels: Vec<String> = hosts
-        .iter()
-        .map(|host| format!("{} {}", host.alias, sidebar::address(host)))
-        .collect();
-    rank_labels(query, &labels)
 }
 
 /// What the picker lists: the ranked matches for a query; with none typed, the recent hosts
@@ -244,9 +233,10 @@ pub(crate) fn results_height(viewport: Size<Pixels>) -> f32 {
     (f32::from(viewport.height) - 180.0).clamp(100.0, 360.0)
 }
 
+/// `hosts[i]` describes the window's Saved connection `i`.
 pub fn render(
     picker: &Picker,
-    hosts: &[HostEntry],
+    hosts: &[HostDescription],
     matches: &[usize],
     recent: &[String],
     viewport: Size<Pixels>,
@@ -256,57 +246,57 @@ pub fn render(
     let popup = Surface::on(Ground::Popup, Fill::None);
     let active_row = Surface::on(Ground::Popup, Fill::Active);
     let active = picker.active.min(matches.len().saturating_sub(1));
-    let rows =
-        matches.iter().enumerate().map(|(row, &ix)| {
-            let host = &hosts[ix];
-            let target = host.clone();
-            div()
-                .id(("pick", row))
-                .mx(px(4.))
-                .px(px(12.))
-                .py(px(4.))
-                .min_h(px(30.))
-                .rounded(px(10.))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .cursor_pointer()
-                .hover_fade(
-                    format!("pick-{row}"),
-                    gpui::transparent_black(),
-                    t.row_active,
-                )
-                .when(row == active, |el| el.bg(t.row_active))
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.pick_host(target.clone(), window, cx)
-                }))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(SharedString::from(host.alias.clone())),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .text_color(t.text_on(Text::Muted, active_row))
-                        .child(SharedString::from(sidebar::address(host))),
-                )
-                .when(
-                    picker.query.is_empty() && recent.contains(&host.alias),
-                    |el| {
-                        el.child(
-                            div()
-                                .text_xs()
-                                .text_color(t.text_on(Text::Secondary, active_row))
-                                .child("Recent"),
-                        )
-                    },
-                )
-        });
+    let rows = matches.iter().enumerate().map(|(row, &ix)| {
+        let host = &hosts[ix];
+        div()
+            .id(("pick", row))
+            .mx(px(4.))
+            .px(px(12.))
+            .py(px(4.))
+            .min_h(px(30.))
+            .rounded(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .cursor_pointer()
+            .hover_fade(
+                format!("pick-{row}"),
+                gpui::transparent_black(),
+                t.row_active,
+            )
+            .when(row == active, |el| el.bg(t.row_active))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                if let Some(host) = shell.hosts(cx).get(ix).cloned() {
+                    shell.pick_host(host, window, cx);
+                }
+            }))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(SharedString::from(host.name.clone())),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(t.text_on(Text::Muted, active_row))
+                    .child(SharedString::from(host.address.clone())),
+            )
+            .when(
+                picker.query.is_empty() && recent.contains(&host.name),
+                |el| {
+                    el.child(
+                        div()
+                            .text_xs()
+                            .text_color(t.text_on(Text::Secondary, active_row))
+                            .child("Recent"),
+                    )
+                },
+            )
+    });
     let query: SharedString = if picker.query.is_empty() {
         "Connect to a host…".into()
     } else {
@@ -451,28 +441,34 @@ pub(crate) fn hint(keys: &'static str, label: &'static str, t: &Theme) -> impl I
 
 #[cfg(test)]
 mod tests {
-    use super::{order, rank};
-    use tern_ssh::HostEntry;
+    use super::order;
+    use crate::connections::Connection;
+    use crate::sidebar::search_label;
 
-    fn host(alias: &str, host_name: &str) -> HostEntry {
-        HostEntry {
-            alias: alias.into(),
-            host_name: host_name.into(),
+    fn host(name: &str, host: &str) -> Connection {
+        Connection {
+            name: name.into(),
+            host: host.into(),
             port: 22,
-            user: Some("deploy".into()),
-            identity_files: Vec::new(),
-            proxy_command: None,
-            ..Default::default()
+            user: "deploy".into(),
+            ..Connection::default()
         }
     }
 
-    fn hosts() -> Vec<HostEntry> {
+    fn hosts() -> Vec<Connection> {
         vec![
             host("grape", "203.0.113.40"),
             host("strong-b", "192.168.1.40"),
             host("grape-2", "203.0.113.41"),
             host("tino_charge", "10.0.0.7"),
         ]
+    }
+
+    /// What the picker lists for `query` with no recent Hosts, matched as the picker matches.
+    fn rank(query: &str, hosts: &[Connection]) -> Vec<usize> {
+        let labels: Vec<String> = hosts.iter().map(search_label).collect();
+        let names: Vec<&str> = hosts.iter().map(|c| c.name.as_str()).collect();
+        order(query, &labels, &names, &[])
     }
 
     #[test]
@@ -506,8 +502,8 @@ mod tests {
     #[test]
     fn an_empty_query_lists_recents_first_then_the_rest_in_order() {
         let hosts = hosts();
-        let labels: Vec<String> = hosts.iter().map(|h| h.alias.clone()).collect();
-        let aliases: Vec<&str> = hosts.iter().map(|h| h.alias.as_str()).collect();
+        let labels: Vec<String> = hosts.iter().map(search_label).collect();
+        let aliases: Vec<&str> = hosts.iter().map(|h| h.name.as_str()).collect();
         // newest first; "gone" no longer exists and is skipped
         let recent = ["tino_charge", "gone", "grape"];
         assert_eq!(order("", &labels, &aliases, &recent), vec![3, 0, 1, 2]);
