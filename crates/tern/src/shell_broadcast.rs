@@ -14,7 +14,6 @@ use super::Shell;
 use crate::chrome_list::ChromeList;
 use crate::prod_mark;
 use crate::session::Status;
-use crate::tab_set::Paned as _;
 
 /// A tab's identity for as long as it is open; unlike its slot it survives reordering, and
 /// unlike its session it survives a change of the focused pane.
@@ -230,7 +229,7 @@ impl Shell {
                 ix,
                 id: tab.id,
                 label: tab.heading().text,
-                prod: list.is_prod(tab.front().host()),
+                prod: list.is_prod(tab.front()),
                 live: tab
                     .session()
                     .is_some_and(|s| s.read(cx).status() == Status::Connected),

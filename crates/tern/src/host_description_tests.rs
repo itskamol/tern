@@ -117,7 +117,7 @@ fn a_pane_with_no_saved_connection_is_described_from_the_pane_and_its_session() 
                 width: crate::settings::SIDEBAR_DEFAULT,
                 low_dpi: false,
             },
-            crate::chrome_list::SyncPill::of(false, &crate::sync_module::SyncOutcome::None),
+            crate::chrome_list::SyncPill::of(false, &crate::sync_module::SyncState::default()),
             None,
         );
         assert!(

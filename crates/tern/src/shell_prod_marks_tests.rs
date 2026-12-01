@@ -113,6 +113,30 @@ mod tabs {
     }
 
     #[test]
+    fn a_prod_saved_connection_named_files_marks_no_files_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = [
+            saved("Files", "10.0.0.8", &["prod"]),
+            saved("staging", "10.0.0.6", &[]),
+        ];
+        let mut shell = open(dir.path(), &catalog, &["staging"]);
+        shell.update(|s, window, cx| s.open_files_tab(None, window, cx));
+        shell.update(|s, window, cx| {
+            let list = s.chrome_list(window, cx);
+            assert!(!s.active_host_is_prod(&list), "the status line");
+            let prod: Vec<bool> = s.tab_infos(&list, cx).iter().map(|i| i.prod).collect();
+            assert_eq!(prod, [false, false], "the Tab strip");
+            let source = s.tabs.get(0).unwrap().id;
+            let rows: Vec<bool> = s
+                .broadcast_rows(source, &list, cx)
+                .iter()
+                .map(|r| r.prod)
+                .collect();
+            assert_eq!(rows, [false], "the broadcast list");
+        });
+    }
+
+    #[test]
     fn a_prod_tab_says_production_straight_after_its_title() {
         let dir = tempfile::tempdir().unwrap();
         let mut shell = open(dir.path(), &catalog(), &["web", "staging"]);

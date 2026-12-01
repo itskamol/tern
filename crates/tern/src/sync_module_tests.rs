@@ -176,7 +176,8 @@ impl Mac {
     }
 
     fn outcome(&self) -> SyncOutcome {
-        self.app.read(|cx| self.module.read(cx).outcome().clone())
+        self.app
+            .read(|cx| self.module.read(cx).state().last.clone())
     }
 
     fn ask(&self) -> Option<Ask> {
@@ -624,7 +625,34 @@ fn an_automatic_sync_with_the_vault_locked_records_waiting_for_vault() {
     let mut a = Mac::new(&hub);
     a.with(|m, cx| m.configure(true, Some("git@example.test:tern.git".into()), cx));
     a.polls(1);
-    assert_eq!(a.outcome(), SyncOutcome::WaitingForVault);
+    assert!(a.app.read(|cx| a.module.read(cx).state().waiting_for_vault));
+}
+
+#[test]
+fn waiting_for_the_vault_keeps_the_last_failure_until_a_sync_succeeds() {
+    let hub = Hub::default();
+    let mut a = Mac::new(&hub);
+    hub.down(Some("unreachable"));
+    a.sync_now();
+    a.app.update(Keeper::lock);
+
+    a.with(|m, cx| m.configure(true, Some("git@example.test:tern.git".into()), cx));
+    a.polls(1);
+
+    assert_eq!(a.outcome(), SyncOutcome::Failed("unreachable".into()));
+    let pill = a.app.read(|cx| {
+        let m = a.module.read(cx);
+        crate::chrome_list::SyncPill::of(m.busy(), m.state())
+    });
+    assert_eq!(
+        pill.dot,
+        Some(crate::indicator::Dot::Closed),
+        "the danger marker stays"
+    );
+    assert_eq!(
+        pill.tip,
+        "Sync, Automatic sync is waiting for the vault to be unlocked"
+    );
 }
 
 #[test]

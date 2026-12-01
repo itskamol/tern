@@ -6,7 +6,6 @@ use crate::chrome_list::{ChromeList, Fill, SidebarInput, SyncPill};
 use crate::connections::{self, Connection};
 use crate::host_live::HostLive;
 use crate::shell::testing::TestShell;
-use crate::sync_module::SyncOutcome;
 use crate::tab_set::{TabSet, TabStore};
 use crate::tabs_store::SavedTabs;
 
@@ -26,7 +25,7 @@ fn chrome(connections: &[Connection], live: &HostLive, sidebar: &SidebarInput<'_
         connections,
         live,
         sidebar,
-        SyncPill::of(false, &SyncOutcome::None),
+        SyncPill::of(false, &crate::sync_module::SyncState::default()),
         None,
     )
 }

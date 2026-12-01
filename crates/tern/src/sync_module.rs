@@ -33,8 +33,7 @@ use engine::{Outcome, Resolutions, Snapshot, run, snapshot};
 pub(crate) use tern_sync::bundle::Side;
 use timing::{End, Facts, Next, Timing};
 
-/// The last sync's outcome, or why automatic sync is waiting. Both Settings → Sync and the
-/// sidebar's Sync pill read this value so they cannot disagree.
+/// The last sync's outcome.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) enum SyncOutcome {
     #[default]
@@ -44,7 +43,6 @@ pub(crate) enum SyncOutcome {
     Downloaded,
     Merged,
     WaitingForChoice,
-    WaitingForVault,
     Failed(String),
 }
 
@@ -59,11 +57,31 @@ impl SyncOutcome {
             Self::Downloaded => Some(Cow::Borrowed("Downloaded the remote's changes")),
             Self::Merged => Some(Cow::Borrowed("Merged this Mac with the remote")),
             Self::WaitingForChoice => Some(Cow::Borrowed("Waiting for your choice")),
-            Self::WaitingForVault => Some(Cow::Borrowed(
-                "Automatic sync is waiting for the vault to be unlocked",
-            )),
             Self::Failed(reason) => Some(Cow::Owned(format!("Last sync failed: {reason}"))),
         }
+    }
+}
+
+/// What Settings → Sync and the sidebar's Sync pill read, so they cannot disagree: the last
+/// sync's outcome, and whether automatic sync is waiting for the vault. The wait is kept apart
+/// so it never takes the place of a failure: a failure is marked until a sync succeeds.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct SyncState {
+    pub(crate) last: SyncOutcome,
+    pub(crate) waiting_for_vault: bool,
+}
+
+impl SyncState {
+    /// The sentence shown in Settings → Sync and on the Sync pill's hover tip / VoiceOver label:
+    /// the wait for the vault while there is one, else the last outcome.
+    #[must_use]
+    pub(crate) fn sentence(&self) -> Option<Cow<'static, str>> {
+        if self.waiting_for_vault {
+            return Some(Cow::Borrowed(
+                "Automatic sync is waiting for the vault to be unlocked",
+            ));
+        }
+        self.last.sentence()
     }
 }
 
@@ -130,8 +148,7 @@ pub(crate) struct SyncModule {
     ask: Option<Ask>,
     /// The text of the last automatic failure already shown as an Alert.
     alerted: Option<String>,
-    /// The last sync's outcome, or why automatic sync is waiting.
-    outcome: SyncOutcome,
+    state: SyncState,
 }
 
 impl EventEmitter<SyncEvent> for SyncModule {}
@@ -152,7 +169,7 @@ impl SyncModule {
             busy: false,
             ask: None,
             alerted: None,
-            outcome: SyncOutcome::None,
+            state: SyncState::default(),
         });
         cx.set_global(GlobalSyncModule(entity.clone()));
         entity
@@ -174,19 +191,20 @@ impl SyncModule {
     }
 
     #[must_use]
-    pub(crate) fn outcome(&self) -> &SyncOutcome {
-        &self.outcome
+    pub(crate) fn state(&self) -> &SyncState {
+        &self.state
     }
 
+    /// Sets what a sync would leave behind, which a test cannot reach without a remote.
     #[cfg(test)]
     pub(crate) fn set_state_for_test(
         &mut self,
         busy: bool,
-        outcome: SyncOutcome,
+        state: SyncState,
         cx: &mut Context<Self>,
     ) {
         self.busy = busy;
-        self.outcome = outcome;
+        self.state = state;
         cx.notify();
     }
 
@@ -280,8 +298,8 @@ impl SyncModule {
             Next::Run => self.begin(Who::Background, None, Resolutions::new(), cx),
             Next::Wait => {}
             Next::WaitForVault => {
-                if self.outcome != SyncOutcome::WaitingForVault {
-                    self.outcome = SyncOutcome::WaitingForVault;
+                if !self.state.waiting_for_vault {
+                    self.state.waiting_for_vault = true;
                     cx.notify();
                 }
             }
@@ -375,7 +393,8 @@ impl SyncModule {
             Err(_) => End::Other,
         };
         self.timing.finished(end, Instant::now());
-        self.outcome = match &result {
+        self.state.waiting_for_vault = false;
+        self.state.last = match &result {
             Ok(Outcome::UpToDate) => SyncOutcome::UpToDate,
             Ok(Outcome::Pushed) => SyncOutcome::Uploaded,
             Ok(Outcome::Pulled) => SyncOutcome::Downloaded,

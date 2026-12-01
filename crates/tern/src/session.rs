@@ -194,6 +194,11 @@ impl Session {
         })
     }
 
+    /// How this session dials: what it was opened with, kept when its Saved connection changes.
+    pub(super) fn spec(&self) -> &ConnectSpec {
+        self.link.driver.spec()
+    }
+
     /// The server this session dials.
     pub(super) fn host(&self) -> &str {
         &self.link.driver.spec().host

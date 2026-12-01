@@ -352,7 +352,7 @@ mod tests {
                 width: crate::settings::SIDEBAR_DEFAULT,
                 low_dpi: false,
             },
-            crate::chrome_list::SyncPill::of(false, &crate::sync_module::SyncOutcome::None),
+            crate::chrome_list::SyncPill::of(false, &crate::sync_module::SyncState::default()),
             None,
         )
         .sidebar

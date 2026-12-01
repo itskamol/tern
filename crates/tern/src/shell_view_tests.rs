@@ -6,7 +6,7 @@ use crate::connections::{self, Connection};
 use crate::host_description::HostDescription;
 use crate::indicator::Dot;
 use crate::shell::testing::TestShell;
-use crate::sync_module::{SyncModule, SyncOutcome};
+use crate::sync_module::{SyncModule, SyncOutcome, SyncState};
 use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
 
 fn saved(name: &str) -> Connection {
@@ -63,9 +63,13 @@ fn the_sidebar_lists_each_saved_connection_lit_by_its_own_sessions() {
 fn the_window_chrome_list_reflects_the_sync_module_state() {
     let dir = tempfile::tempdir().unwrap();
     let mut shell = TestShell::open(dir.path());
-    let set_sync = |shell: &mut TestShell, busy: bool, outcome: SyncOutcome| {
+    let set_sync = |shell: &mut TestShell, busy: bool, last: SyncOutcome, waiting: bool| {
+        let state = SyncState {
+            last,
+            waiting_for_vault: waiting,
+        };
         shell.update(|_, _, cx| {
-            SyncModule::global(cx).update(cx, |m, cx| m.set_state_for_test(busy, outcome, cx));
+            SyncModule::global(cx).update(cx, |m, cx| m.set_state_for_test(busy, state, cx));
         });
     };
 
@@ -77,7 +81,7 @@ fn the_window_chrome_list_reflects_the_sync_module_state() {
         }
     );
 
-    set_sync(&mut shell, true, SyncOutcome::None);
+    set_sync(&mut shell, true, SyncOutcome::None, false);
     assert_eq!(
         shell.update(|s, w, cx| s.chrome_list(w, cx)).sync_pill,
         SyncPill {
@@ -86,7 +90,7 @@ fn the_window_chrome_list_reflects_the_sync_module_state() {
         }
     );
 
-    set_sync(&mut shell, false, SyncOutcome::WaitingForChoice);
+    set_sync(&mut shell, false, SyncOutcome::WaitingForChoice, false);
     assert_eq!(
         shell.update(|s, w, cx| s.chrome_list(w, cx)).sync_pill,
         SyncPill {
@@ -95,7 +99,12 @@ fn the_window_chrome_list_reflects_the_sync_module_state() {
         }
     );
 
-    set_sync(&mut shell, false, SyncOutcome::Failed("unreachable".into()));
+    set_sync(
+        &mut shell,
+        false,
+        SyncOutcome::Failed("unreachable".into()),
+        false,
+    );
     assert_eq!(
         shell.update(|s, w, cx| s.chrome_list(w, cx)).sync_pill,
         SyncPill {
@@ -104,7 +113,7 @@ fn the_window_chrome_list_reflects_the_sync_module_state() {
         }
     );
 
-    set_sync(&mut shell, false, SyncOutcome::WaitingForVault);
+    set_sync(&mut shell, false, SyncOutcome::None, true);
     assert_eq!(
         shell.update(|s, w, cx| s.chrome_list(w, cx)).sync_pill,
         SyncPill {

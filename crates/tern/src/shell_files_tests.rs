@@ -8,7 +8,7 @@ use tern_ssh::ConnectSpec;
 
 use super::super::testing::TestShell;
 use super::super::{Content, Launch};
-use super::live_session_for;
+use super::{Address, live_session_for};
 use crate::connections::{self, Connection};
 use crate::files_tab::Target;
 use crate::indicator::Dot;
@@ -101,7 +101,8 @@ impl TabStore for Nowhere {
     fn save(&self, _: &SavedTabs) {}
 }
 
-/// Stand-in Pane with a Host name, a Session state, a handle id, and whether it is a Session.
+/// Stand-in Pane with a Host name, a Session state, a handle id, the address it dialled, and
+/// whether it is a Session.
 #[derive(Debug)]
 struct StandIn {
     id: PaneId,
@@ -109,6 +110,20 @@ struct StandIn {
     state: Dot,
     session: bool,
     handle: Option<u32>,
+    dialled: Address,
+}
+
+fn address(user: &str, host: &str, port: u16) -> Address {
+    Address {
+        user: user.into(),
+        host: host.into(),
+        port,
+    }
+}
+
+/// The address every stand-in dials unless a test says otherwise.
+fn here() -> Address {
+    address("deploy", "127.0.0.1", 22)
 }
 
 impl StandIn {
@@ -119,6 +134,7 @@ impl StandIn {
             state,
             session: true,
             handle,
+            dialled: here(),
         }
     }
 
@@ -129,6 +145,7 @@ impl StandIn {
             state: Dot::Connected,
             session: false,
             handle,
+            dialled: here(),
         }
     }
 }
@@ -152,7 +169,33 @@ fn tab_set() -> TabSet<StandIn> {
 }
 
 fn find_live(tabs: &TabSet<StandIn>, host: &str) -> Option<u32> {
-    live_session_for(tabs, host, |p| Some(p.state), |p| p.handle)
+    find_live_at(tabs, host, &here())
+}
+
+fn find_live_at(tabs: &TabSet<StandIn>, host: &str, at: &Address) -> Option<u32> {
+    live_session_for(
+        tabs,
+        host,
+        at,
+        |p| Some(p.state),
+        |p| Some((p.dialled.clone(), p.handle?)),
+    )
+}
+
+#[test]
+fn a_live_session_that_dialled_another_address_than_the_saved_connection_has_now_is_not_used() {
+    let mut tabs = tab_set();
+    tabs.open(StandIn::session(1, FIRST, Dot::Connected, Some(1)));
+
+    // The Saved connection's user, host or port was edited and its name kept.
+    for edited in [
+        address("root", "127.0.0.1", 22),
+        address("deploy", "10.0.0.9", 22),
+        address("deploy", "127.0.0.1", 2222),
+    ] {
+        assert_eq!(find_live_at(&tabs, FIRST, &edited), None, "{edited:?}");
+    }
+    assert_eq!(find_live_at(&tabs, FIRST, &here()), Some(1));
 }
 
 #[test]

@@ -69,8 +69,8 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Row texts | the name is main on the keyboard's row and the named row strength on the others; the address is secondary; each asked of the theme on the surface the row is drawn on (the filled row or the window colour) | `sidebar_colors.rs` `row_name`, `row_address`; `theme_surface.rs` `Text` |
 | Sidebar texts | the title "Hosts" at the named title strength, the section and group labels in secondary, "No hosts match" in muted, each on the window colour | `sidebar_colors.rs` `title`, `section_label`, `no_match` |
 | Row label (VoiceOver) | name, address when it differs, then the words of the dot's state (none for idle) | `sidebar_a11y.rs` `host_label` |
-| Sync pill marker | 6 pt status dot after "Sync" at the pill's 8 px gap: accent breathing while running, still warning ring while waiting for a choice, danger after failure, none otherwise; still under Reduce motion, nothing ticks when idle | `status_dot.rs` `draw`, `chrome_list.rs` `SyncPill`, `sidebar.rs` `footer` |
-| Sync pill tip & label (VoiceOver) | "Sync" when no sync has run, else "Sync, <Settings → Sync sentence>" from the last sync outcome (including automatic sync waiting for the vault) | `sync_module.rs` `SyncOutcome`, `chrome_list.rs` `SyncPill`, `hover.rs` `Tip` |
+| Sync pill marker | 6 pt status dot after "Sync" at the pill's 8 px gap: accent breathing while running, still warning ring while waiting for a choice, danger after failure until a sync succeeds (a wait for the vault keeps it), none otherwise; still under Reduce motion, nothing ticks when idle | `status_dot.rs` `draw`, `chrome_list.rs` `SyncPill`, `sidebar.rs` `footer` |
+| Sync pill tip & label (VoiceOver) | "Sync" when no sync has run, else "Sync, <Settings → Sync sentence>": automatic sync waiting for the vault while it waits, else the last sync outcome | `sync_module.rs` `SyncState`, `chrome_list.rs` `SyncPill`, `hover.rs` `Tip` |
 
 ## Tabs and terminal
 

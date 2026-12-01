@@ -8,7 +8,6 @@ use crate::connections::Connection;
 use crate::host_description::HostDescription;
 use crate::host_live::HostLive;
 use crate::indicator::Dot;
-use crate::sync_module::SyncOutcome;
 use crate::tab_set::{TabSet, TabStore};
 use crate::tabs_store::SavedTabs;
 
@@ -44,7 +43,7 @@ fn row(c: &Connection, width: f32) -> HostRow {
         std::slice::from_ref(c),
         &live,
         &input,
-        SyncPill::of(false, &SyncOutcome::None),
+        SyncPill::of(false, &crate::sync_module::SyncState::default()),
         None,
     );
     list.sidebar.rows().next().unwrap().clone()

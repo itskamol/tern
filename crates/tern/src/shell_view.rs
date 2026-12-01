@@ -22,7 +22,6 @@ use crate::host_live::HostLive;
 use crate::picker::{self, ToggleHostPicker};
 use crate::settings;
 use crate::sidebar;
-use crate::tab_set::Paned as _;
 use crate::tabs::{self, ActivateTab, CloseTab, NextTab, PrevTab, TabInfo};
 use crate::theme::{Surface, Text, UI_FONT};
 
@@ -36,7 +35,7 @@ impl Shell {
             })
             .map(|(tab, panes)| TabInfo {
                 heading: tab.heading(),
-                prod: list.is_prod(tab.front().host()),
+                prod: list.is_prod(tab.front()),
                 logging: tab.session().is_some_and(|s| s.read(cx).is_logging()),
                 broadcast: self.is_broadcasting(tab.id),
                 dots: tabs::tab_dots(panes.iter().map(|p| p.session().map(|s| s.read(cx).dot()))),
@@ -56,7 +55,7 @@ impl Shell {
         let live = HostLive::of(&self.tabs, |p| p.session().map(|s| s.read(cx).dot()));
         let query = self.search_query(cx);
         let sync = crate::sync_module::SyncModule::global(cx).read(cx);
-        let sync_pill = SyncPill::of(sync.busy(), sync.outcome());
+        let sync_pill = SyncPill::of(sync.busy(), sync.state());
         ChromeList::of(
             Self::saved(cx).list(),
             &live,

@@ -8,7 +8,8 @@ use crate::indicator::Dot;
 use crate::prod_mark;
 use crate::sidebar;
 use crate::start_page::StartPage;
-use crate::sync_module::SyncOutcome;
+use crate::sync_module::{SyncOutcome, SyncState};
+use crate::tab_set::Paned;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChromeList {
@@ -63,8 +64,8 @@ pub struct SidebarGroup {
 /// label.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncPill {
-    /// The 6 pt marker drawn after "Sync", or none when the last sync went well, is waiting for
-    /// the vault, or sync was never run.
+    /// The 6 pt marker drawn after "Sync", or none when the last sync went well or sync was
+    /// never run. A wait for the vault draws none of its own and keeps a failure's.
     pub dot: Option<Dot>,
     /// Hover tip and VoiceOver accessibility label.
     pub tip: String,
@@ -74,22 +75,21 @@ impl SyncPill {
     /// First matching state wins: running (accent, breathing), waiting for a choice (still warning
     /// ring), failed (danger); anything else draws no marker.
     #[must_use]
-    pub(crate) fn of(running: bool, outcome: &SyncOutcome) -> Self {
+    pub(crate) fn of(running: bool, state: &SyncState) -> Self {
         let dot = if running {
             Some(Dot::Connecting)
         } else {
-            match outcome {
+            match &state.last {
                 SyncOutcome::WaitingForChoice => Some(Dot::WaitingForInput),
                 SyncOutcome::Failed(_) => Some(Dot::Closed),
                 SyncOutcome::None
                 | SyncOutcome::UpToDate
                 | SyncOutcome::Uploaded
                 | SyncOutcome::Downloaded
-                | SyncOutcome::Merged
-                | SyncOutcome::WaitingForVault => None,
+                | SyncOutcome::Merged => None,
             }
         };
-        let tip = match outcome.sentence() {
+        let tip = match state.sentence() {
             Some(sentence) => format!("Sync, {sentence}"),
             None => "Sync".to_owned(),
         };
@@ -147,10 +147,11 @@ impl ChromeList {
 }
 
 impl ChromeList {
-    /// Whether the Host a Pane is named for is prod. A Pane whose name is no Saved connection's
-    /// has no group and no tags, so it never is.
-    pub fn is_prod(&self, name: &str) -> bool {
-        self.hosts.iter().any(|h| h.name == name && h.prod)
+    /// Whether `pane` is a Session on a prod Host. A Pane whose name is no Saved connection's
+    /// has no group and no tags, so it never is; nor is a Pane that is no Session (the Files
+    /// tab), whatever Saved connection shares its name.
+    pub fn is_prod(&self, pane: &impl Paned) -> bool {
+        pane.is_session() && self.hosts.iter().any(|h| h.name == pane.host() && h.prod)
     }
 }
 
@@ -303,7 +304,7 @@ mod tests {
             &[saved("web"), saved("db")],
             &live,
             &input,
-            SyncPill::of(false, &SyncOutcome::None),
+            SyncPill::of(false, &crate::sync_module::SyncState::default()),
             None,
         )
         .sidebar
