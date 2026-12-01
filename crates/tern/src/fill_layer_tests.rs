@@ -37,6 +37,7 @@ fn stacked(t: &Theme, fill: Fill) -> Option<Vec<Hsla>> {
         Fill::HoverOnActive => vec![t.row_active, t.row_hover],
         Fill::ConflictControl => vec![t.warning.opacity(0.08), t.row_hover],
         Fill::CardFieldSearchHit => vec![card, t.row_hover, t.accent.opacity(0.22)],
+        Fill::CardControl => vec![card, t.row_hover, t.ink(0.10)],
         _ => return None,
     })
 }

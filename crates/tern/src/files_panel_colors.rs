@@ -57,24 +57,17 @@ impl Row {
         self.text(t, Text::Plain(Status::Danger))
     }
 
-    /// A size or a date.
+    /// A size or a date: muted.
     pub(super) fn detail(self, t: &Theme) -> Hsla {
         let [rest, pointed, _] = self.surfaces();
-        t.text_on_hover(Text::Secondary, rest, pointed)
+        t.text_on_hover(Text::Muted, rest, pointed)
     }
 
-    /// A size or a date under an upload: secondary, and main on a picked row, where the
-    /// upload tint under the active fill leaves secondary short of 4.5:1 in light.
+    /// A size or a date under an upload: muted, and main on a picked row, where the upload
+    /// tint under the active fill leaves muted short of 4.5:1 in light.
     pub(super) fn detail_on_upload(self, t: &Theme) -> Hsla {
         let [_, _, upload] = self.surfaces();
-        t.text_on(
-            if self.picked {
-                Text::Main
-            } else {
-                Text::Secondary
-            },
-            upload,
-        )
+        t.text_on(if self.picked { Text::Main } else { Text::Muted }, upload)
     }
 }
 

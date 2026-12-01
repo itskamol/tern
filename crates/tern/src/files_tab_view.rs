@@ -484,12 +484,15 @@ impl FilesView {
                         vec![e.clone()]
                     },
                 };
-                // Asked on the fill the row has when picked or under the pointer.
-                let surface = Surface::on(
-                    Ground::Terminal,
-                    if selected { Fill::Active } else { Fill::Hover },
-                );
-                let secondary = t.text_on(Text::Secondary, surface);
+                // On the active fill when picked, else at rest and on the hover fill under the
+                // pointer.
+                let on = |fill| Surface::on(Ground::Terminal, fill);
+                let (rest, pointed) = if selected {
+                    (on(Fill::Active), on(Fill::Active))
+                } else {
+                    (Surface::TERMINAL, on(Fill::Hover))
+                };
+                let detail = t.text_on_hover(Text::Muted, rest, pointed);
 
                 div()
                     .id(("files-row", side * 1_000_000 + ix))
@@ -525,9 +528,9 @@ impl FilesView {
                         .size(px(ICON_WIDTH))
                         .flex_none()
                         .text_color(if e.is_dir {
-                            t.mark_on(Mark::Status(Status::Accent), surface)
+                            t.mark_on_hover(Mark::Status(Status::Accent), rest, pointed)
                         } else {
-                            t.mark_on(Mark::Icon, surface)
+                            t.mark_on_hover(Mark::Icon, rest, pointed)
                         }),
                     )
                     .child(
@@ -543,7 +546,7 @@ impl FilesView {
                             .flex_none()
                             .flex()
                             .justify_end()
-                            .text_color(secondary)
+                            .text_color(detail)
                             .child(SharedString::from(if e.is_dir {
                                 String::new()
                             } else {
@@ -555,7 +558,7 @@ impl FilesView {
                             .w(px(MODIFIED_WIDTH))
                             .flex_none()
                             .truncate()
-                            .text_color(secondary)
+                            .text_color(detail)
                             .child(SharedString::from(modified)),
                     )
                     .into_any_element()

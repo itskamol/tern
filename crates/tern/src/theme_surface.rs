@@ -72,6 +72,9 @@ walked! {
         /// A text field on a Settings card, or a card's row under the pointer: the hover fill
         /// over the card.
         CardField,
+        /// A control under the pointer on a card's row under the pointer (the vault's Delete):
+        /// ink at 0.10 over the row's fill.
+        CardControl,
         /// The active fill over the active fill: a Tab's badge on the active Tab, the Send to…
         /// button on a picked Files row.
         Badge,
@@ -138,6 +141,7 @@ impl Fill {
             | Fill::Active
             | Fill::Card
             | Fill::CardField
+            | Fill::CardControl
             | Fill::Badge
             | Fill::HoverBadge
             | Fill::DoubleHover
@@ -176,7 +180,7 @@ impl Fill {
             Fill::DoubleHover => Some(Fill::Hover),
             Fill::HoverOnActive => Some(Fill::Active),
             Fill::ConflictControl => Some(Fill::TransferConflict),
-            Fill::CardFieldSearchHit => Some(Fill::CardField),
+            Fill::CardFieldSearchHit | Fill::CardControl => Some(Fill::CardField),
             Fill::None
             | Fill::Field
             | Fill::Hover
@@ -401,6 +405,7 @@ impl Theme {
             | Fill::UploadPicked => self.row_active,
             Fill::Card => self.ink(0.045),
             Fill::Control => self.ink(0.11),
+            Fill::CardControl => self.ink(0.10),
             Fill::Button => self.ink(0.06),
             Fill::ButtonSelected => self.ink(0.18),
             Fill::SegmentPicked => self.ink(0.16),

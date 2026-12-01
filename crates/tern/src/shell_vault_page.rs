@@ -188,6 +188,8 @@ impl Shell {
         for (ix, key) in list.iter().enumerate() {
             let (title, sub) = describe_entry(key, Self::saved(cx).hosts());
             let group: SharedString = format!("vault-entry-{ix}").into();
+            let delete: SharedString = format!("vault-delete-{ix}").into();
+            let pointed = t.mark_on(Mark::Icon, Surface::on(Ground::Window, Fill::CardControl));
             let (menu_key, trash_key, copy_key) = (key.clone(), key.clone(), key.clone());
             let is_key = matches!(key, Key::SshKey { .. });
             let actions = div()
@@ -204,6 +206,7 @@ impl Shell {
                 .child(
                     div()
                         .id(("vault-delete", ix))
+                        .group(delete.clone())
                         .size(px(28.))
                         .flex()
                         .items_center()
@@ -212,13 +215,19 @@ impl Shell {
                         .cursor_pointer()
                         .invisible()
                         .group_hover(group.clone(), |s| s.visible())
-                        // No fill of its own: the danger mark holds 3:1 on the row's fill under
-                        // the pointer, and not on a darker one over it.
+                        // Under its own pointer its fill over the row's, where the danger mark
+                        // cannot hold 3:1 and the mark is the icon's.
+                        .hover(move |s| s.bg(t.layer(Fill::CardControl)))
                         .on_click(cx.listener(move |s, _, _, cx| s.delete_secret(&trash_key, cx)))
-                        .child(icon(icons::TRASH).size(px(16.)).text_color(t.mark_on(
-                            Mark::Status(Status::Danger),
-                            Surface::on(Ground::Window, Fill::CardField),
-                        ))),
+                        .child(
+                            icon(icons::TRASH)
+                                .size(px(16.))
+                                .text_color(t.mark_on(
+                                    Mark::Status(Status::Danger),
+                                    Surface::on(Ground::Window, Fill::CardField),
+                                ))
+                                .group_hover(delete, move |s| s.text_color(pointed)),
+                        ),
                 );
             card = card.child(
                 div()

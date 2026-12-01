@@ -129,6 +129,8 @@ pub(super) fn listed(surface: Surface) -> Listed {
             &[Faint],
         ),
         (Ground::Window, Fill::CardField) => both(&[Main, Muted, Placeholder], &[DANGER_MARK]),
+        // The danger mark holds 2.98:1 here in light: the Delete control's mark is the icon's.
+        (Ground::Window, Fill::CardControl) => marks(&[Icon]),
         (Ground::Terminal, Fill::ClipboardControl) => marks(&[Icon]),
         // A Tab's badge; its close mark under the pointer is main.
         (
@@ -152,7 +154,7 @@ pub(super) fn listed(surface: Surface) -> Listed {
             &[Faint, Icon, ACCENT_MARK],
         ),
         (Ground::Terminal, Fill::UploadPicked) => {
-            // Secondary cannot hold on the two tints in light: a picked row's size and date are main.
+            // Muted cannot hold on the two tints in light: a picked row's size and date are main.
             both(&[Main, DANGER], &[Icon, ACCENT_MARK])
         }
         (Ground::Window, Fill::SettingsNav) => texts(&[Main, Muted]),
@@ -176,7 +178,7 @@ pub(super) fn listed(surface: Surface) -> Listed {
             | Fill::SyncHover,
         )
         | (Ground::Popup, Fill::Badge | Fill::HoverBadge | Fill::DoubleHover)
-        | (Ground::Popup | Ground::Terminal, Fill::HoverOnActive)
+        | (Ground::Popup | Ground::Terminal, Fill::HoverOnActive | Fill::CardControl)
         | (
             Ground::Popup | Ground::Terminal,
             Fill::SettingsNav | Fill::SettingsSearchHit | Fill::CardFieldSearchHit,
