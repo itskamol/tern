@@ -1,4 +1,4 @@
-//! Main window rendering: titlebar, sidebar/main tiles, empty state and top-level action wiring.
+//! Main window rendering: titlebar, sidebar/main tiles, the Start page and top-level action wiring.
 
 use std::rc::Rc;
 

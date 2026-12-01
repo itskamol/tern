@@ -80,6 +80,8 @@ pub(crate) mod size {
     pub const RECENT_GAP: f32 = 2.;
     /// The sidebar Host row.
     pub const COMMAND_ROW: f32 = 29.;
+    /// Today's gap between the hints.
+    pub const COMMAND_GAP: f32 = 8.;
     /// Kept clear above and below the column, so it never touches the Main area's edges.
     pub const MARGIN: f32 = 16.;
 }
@@ -105,7 +107,8 @@ fn recent_rows(height: f32, failed: bool, nothing_saved: bool) -> usize {
     } else {
         0.
     };
-    let commands = size::GAP + COMMANDS.len() as f32 * size::COMMAND_ROW;
+    let rows = COMMANDS.len() as f32;
+    let commands = size::GAP + rows * size::COMMAND_ROW + (rows - 1.) * size::COMMAND_GAP;
     let left = height - 2. * size::MARGIN - heading - buttons - commands - size::GAP;
     let rows = (left + size::RECENT_GAP) / (size::RECENT_ROW + size::RECENT_GAP);
     if rows < 1. { 0 } else { rows.floor() as usize }

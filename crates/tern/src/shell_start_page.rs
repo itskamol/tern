@@ -164,7 +164,7 @@ impl Shell {
                         .children(recent),
                 )
             })
-            .child(list().children(commands))
+            .child(list().gap(px(size::COMMAND_GAP)).children(commands))
             .into_any_element()
     }
 

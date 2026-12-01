@@ -115,5 +115,5 @@ fn a_failed_open_s_reason_takes_its_room_from_the_recent_hosts() {
     let (connections, names) = twenty();
     let recent: Vec<&str> = names.iter().map(String::as_str).collect();
     let page = StartPage::of(&connections, &recent, &Keymap::default(), MIN_MAIN, true);
-    assert_eq!(page.recent.len(), 9);
+    assert_eq!(page.recent.len(), 8);
 }
