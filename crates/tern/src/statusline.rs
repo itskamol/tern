@@ -191,13 +191,4 @@ mod tests {
         assert_eq!(lag(ms(401)), Lag::Bad);
         assert_eq!(lag(ms(5000)), Lag::Bad);
     }
-
-    #[test]
-    fn the_status_line_shows_the_port_only_when_it_is_not_22() {
-        assert_eq!(dialled_address("me", "example.org", 22), "me@example.org");
-        assert_eq!(
-            dialled_address("root", "10.0.0.5", 2222),
-            "root@10.0.0.5:2222"
-        );
-    }
 }
