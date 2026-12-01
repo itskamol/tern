@@ -151,6 +151,10 @@ impl Keeper {
     }
 
     fn emit(transition: VaultTransition, cx: &mut App) {
+        match transition {
+            VaultTransition::Unlocked => Self::set_idle_check(cx),
+            VaultTransition::Locked => Self::end_idle_check(cx),
+        }
         cx.defer(move |cx| {
             if !cx.has_global::<Self>() {
                 return;
@@ -696,3 +700,7 @@ mod recovery_tests;
 #[cfg(test)]
 #[path = "keeper_ops_tests.rs"]
 mod ops_tests;
+
+#[cfg(test)]
+#[path = "keeper_idle_tests.rs"]
+mod idle_tests;

@@ -602,3 +602,34 @@ fn automatic_sync_keeps_its_schedule_with_no_window() {
     a.polls(200);
     assert_eq!(a.read("snippets.json"), r#"["top"]"#);
 }
+
+#[test]
+fn a_background_sync_that_changed_the_idle_time_tells_the_keeper_with_no_window() {
+    use crate::keeper::LockRule;
+    use crate::settings::Settings;
+
+    let hub = Hub::default();
+    let (mut a, b) = two_in_step(&hub);
+    let rule = |a: &mut Mac| a.app.read(Keeper::lock_rule);
+    assert_eq!(rule(&mut a), LockRule::default());
+
+    // Another Mac changes the idle time and the sleep lock.
+    Settings {
+        vault_lock_minutes: 5,
+        vault_lock_on_sleep: false,
+        ..Settings::default()
+    }
+    .save(b.path())
+    .unwrap();
+    assert_eq!(Mac::other_mac(&hub, b.path()), Ok(Outcome::Pushed));
+
+    a.background();
+
+    assert_eq!(
+        rule(&mut a),
+        LockRule {
+            minutes: 5,
+            on_sleep: false
+        }
+    );
+}

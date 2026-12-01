@@ -18,8 +18,9 @@ use tern_sync::bundle::{self, Remote};
 use tern_vault::Vault;
 
 use crate::activity_log::ActivityLog;
-use crate::keeper::Keeper;
+use crate::keeper::{Keeper, LockRule};
 use crate::saved_connections::SavedConnections;
+use crate::settings::Settings;
 
 #[path = "sync_engine.rs"]
 mod engine;
@@ -390,11 +391,14 @@ impl SyncModule {
         ActivityLog::global(cx).update(cx, |log, cx| log.alert_failed(text, cx));
     }
 
-    /// After a pull: the shortcuts and the catalog are re-read, then subscribers are told.
+    /// After a pull: the shortcuts, the catalog and the vault's lock rule are re-read, then
+    /// subscribers are told. The lock rule is one of the synced settings, and the keeper must
+    /// not hold the old one while no window is open to tell it the new.
     fn reload(&mut self, cx: &mut Context<Self>) {
         if let Some(dir) = &self.dir {
             cx.set_global(crate::keymap::Keymap::load(dir));
             crate::keymap::apply(cx);
+            Keeper::set_lock_rule(LockRule::from(&Settings::load(dir)), cx);
         }
         SavedConnections::global(cx).update(cx, |saved, cx| saved.reload(cx));
         cx.emit(SyncEvent::Changed);

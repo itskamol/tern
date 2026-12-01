@@ -625,6 +625,11 @@ fn scroll() -> PlatformInput {
     })
 }
 
+/// The app's clock, which `advance_clock` moves and the keeper reads.
+fn clock(shell: &TestShell) -> Instant {
+    shell.read(|_, cx| cx.background_executor().now())
+}
+
 #[test]
 fn key_mouse_and_scroll_input_to_the_window_tell_the_keeper_the_person_was_active() {
     for (name, event) in [
@@ -637,29 +642,32 @@ fn key_mouse_and_scroll_input_to_the_window_tell_the_keeper_the_person_was_activ
         let mut shell = TestShell::open(dir.path());
         shell.update(|s, _, cx| s.update_settings(|st| st.vault_lock_minutes = 5, cx));
         shell.draw();
-        // The person last did something an hour ago: the vault is due to lock.
-        let long_ago = Instant::now() - Duration::from_secs(3600);
-        open_vault_after_input_at(&mut shell, long_ago);
+        // The person last did something four minutes ago: two minutes from now the vault is due.
+        let started = clock(&shell);
+        open_vault_after_input_at(&mut shell, started);
+        shell.advance_clock(Duration::from_secs(4 * 60));
+        let in_two_minutes = clock(&shell) + Duration::from_secs(2 * 60);
         assert!(
-            shell.read(|_, cx| Keeper::idle_due(Instant::now(), cx)),
+            shell.read(|_, cx| Keeper::idle_due(in_two_minutes, cx)),
             "{name}: due before the input"
         );
         shell.dispatch_event(event);
         assert!(
-            !shell.read(|_, cx| Keeper::idle_due(Instant::now(), cx)),
+            !shell.read(|_, cx| Keeper::idle_due(in_two_minutes, cx)),
             "{name}: input to the window pushes the lock back"
         );
     }
 }
 
 #[test]
-fn the_windows_loop_asks_the_keeper_and_says_why_the_vault_locked() {
+fn the_keeper_locks_an_idle_vault_with_a_window_open_and_says_why() {
     let dir = tempfile::tempdir().unwrap();
     let mut shell = TestShell::open(dir.path());
     shell.update(|s, _, cx| s.update_settings(|st| st.vault_lock_minutes = 5, cx));
-    open_vault_after_input_at(&mut shell, Instant::now() - Duration::from_secs(3600));
+    let started = clock(&shell);
+    open_vault_after_input_at(&mut shell, started);
 
-    shell.advance_clock(Duration::from_secs(10));
+    shell.advance_clock(Duration::from_secs(5 * 60));
 
     assert!(shell.read(|_, cx| Keeper::len(cx).is_none()));
     let texts: Vec<String> = shell.read(|_, cx| {
@@ -673,13 +681,39 @@ fn the_windows_loop_asks_the_keeper_and_says_why_the_vault_locked() {
 }
 
 #[test]
-fn the_windows_loop_leaves_a_vault_that_is_not_idle_open() {
+fn a_shown_key_is_hidden_when_the_keeper_locks_for_idleness() {
     let dir = tempfile::tempdir().unwrap();
     let mut shell = TestShell::open(dir.path());
     shell.update(|s, _, cx| s.update_settings(|st| st.vault_lock_minutes = 5, cx));
-    open_vault_after_input_at(&mut shell, Instant::now());
+    let started = clock(&shell);
+    open_vault_after_input_at(&mut shell, started);
+    shell.update(|s, _, cx| {
+        s.ensure_vault_ui(cx);
+        s.vault_ui.as_mut().unwrap().shown_key = Some((
+            "laptop".to_owned(),
+            tern_vault::keys::KeyInfo {
+                algorithm: "ssh-ed25519".to_owned(),
+                public: "ssh-ed25519 AAAA".to_owned(),
+                fingerprint: "SHA256:x".to_owned(),
+            },
+        ));
+    });
 
-    shell.advance_clock(Duration::from_secs(10));
+    shell.advance_clock(Duration::from_secs(5 * 60));
+
+    assert!(shell.read(|_, cx| Keeper::len(cx).is_none()));
+    assert!(shell.read(|s, _| s.vault_ui.as_ref().unwrap().shown_key.is_none()));
+}
+
+#[test]
+fn the_keeper_leaves_a_vault_that_is_not_idle_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    shell.update(|s, _, cx| s.update_settings(|st| st.vault_lock_minutes = 5, cx));
+    let started = clock(&shell);
+    open_vault_after_input_at(&mut shell, started);
+
+    shell.advance_clock(Duration::from_secs(4 * 60));
 
     assert!(shell.read(|_, cx| Keeper::len(cx).is_some()));
 }

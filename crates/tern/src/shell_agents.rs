@@ -5,7 +5,7 @@
 //! window subscriptions (Activity, Settings → Agents repaint, contextual Unlock Vault prompt)
 //! and delegates Settings actions to `AgentCoordinator`.
 
-use gpui::{Context, Subscription};
+use gpui::{App, Context, Subscription};
 
 use super::Shell;
 use super::agent_vault_ui::AgentVaultPromptUi;
@@ -14,6 +14,18 @@ use crate::agents::coordinator::{AgentCoordinator, AgentEvent, AgentSnapshot, In
 use crate::agents::store::StoreError;
 use crate::decision_center::DecisionCenter;
 use crate::keeper::{Keeper, VaultTransition};
+
+/// Routes every vault transition to the main window, when there is one: the one app-level hook
+/// the window's reaction to a lock hangs on (a revealed secret is hidden).
+pub(crate) fn route_vault_transitions(cx: &mut App) {
+    Keeper::subscribe(cx, |transition, cx| {
+        if let Some(window) = super::main_window(cx) {
+            let _ = window.update(cx, |shell, _, cx| {
+                shell.on_vault_transition(transition, cx);
+            });
+        }
+    });
+}
 
 /// Window-local Agent UI state owned by [`Shell`].
 #[derive(Debug, Default)]

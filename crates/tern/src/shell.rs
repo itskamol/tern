@@ -128,6 +128,7 @@ pub(crate) mod testing;
 #[path = "shell_window_tests.rs"]
 mod window_tests;
 
+pub(crate) use agents_ui::route_vault_transitions;
 pub(crate) use hostlist::{FocusHostSearch, RedoHosts, UndoHosts};
 pub(crate) use snippets_ui::ToggleSnippets;
 
@@ -306,7 +307,6 @@ pub(crate) fn open_main_window_in(
     // the focused element's path, so the shell itself must be focused for ⌘T to work.
     window.update(cx, |shell, window, cx| window.focus(&shell.focus, cx))?;
     window.update(cx, |shell, window, cx| shell.restore_tabs(window, cx))?;
-    window.update(cx, |shell, _, cx| shell.watch_idle(cx))?;
     Ok(window)
 }
 

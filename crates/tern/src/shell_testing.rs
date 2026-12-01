@@ -75,6 +75,7 @@ impl TestShell {
             Updates::install_with(Some(dir.to_path_buf()), updates.clone(), cx);
             SavedConnections::install(Some(dir.to_path_buf()), cx);
             SyncModule::install(Some(dir.to_path_buf()), cx);
+            super::route_vault_transitions(cx);
             let decisions = DecisionCenter::install(cx);
             AgentCoordinator::install_for_test(
                 dir.to_path_buf(),

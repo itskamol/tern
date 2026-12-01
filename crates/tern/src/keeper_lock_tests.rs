@@ -250,7 +250,7 @@ fn transitions_triggered_inside_a_subscribed_entity_update_do_not_reenter_the_en
         })
     });
 
-    // Mirrors `Shell::watch_idle`, `Shell::lock_vault`, and `Shell::lock_vault_for`.
+    // Mirrors the keeper's idle lock, `Shell::lock_vault`, and `Shell::lock_vault_for`.
     app.update(|cx| {
         entity.update(cx, |_, cx| {
             assert!(Keeper::lock(cx));

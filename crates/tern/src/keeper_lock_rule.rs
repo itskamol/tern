@@ -1,13 +1,20 @@
 //! When the vault locks by itself, decided in the keeper from three facts it is told: the lock
 //! rule (Settings -> Vault), the moment of the person's last input to a tern window, and the
-//! `now` of the question. No caller reads a clock for it, so a test moves time by passing a
-//! later `now`.
+//! `now` of the question. The questions take that `now`, so a test moves time by passing a
+//! later one; the keeper's own check reads the app's clock, which a test moves too.
+//!
+//! The keeper asks itself, with no window needed: one timer, set for the moment the vault is
+//! due, and only while a vault is open and the rule has an idle time. A key press moves the
+//! last input and starts nothing: the timer, when it fires, sees the input and sets itself
+//! again for what is left.
 
 use std::time::{Duration, Instant};
 
-use gpui::App;
+use gpui::{App, Task};
 
 use super::Keeper;
+use crate::activity_log::ActivityLog;
+use crate::settings::Settings;
 
 /// The person's choices about when the vault locks (Settings -> Vault).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,11 +34,22 @@ impl Default for LockRule {
     }
 }
 
-/// The rule and the last input it counts from.
-#[derive(Debug)]
+impl From<&Settings> for LockRule {
+    fn from(settings: &Settings) -> Self {
+        Self {
+            minutes: settings.vault_lock_minutes,
+            on_sleep: settings.vault_lock_on_sleep,
+        }
+    }
+}
+
+/// The rule, the last input it counts from, and the timer that asks when the vault is due.
 pub(super) struct IdleWatch {
     rule: LockRule,
     last_input: Instant,
+    /// The one timer: set while a vault is open and the rule has an idle time, dropped when the
+    /// vault locks or the rule turns the idle lock off.
+    check: Option<Task<()>>,
 }
 
 impl Default for IdleWatch {
@@ -39,8 +57,17 @@ impl Default for IdleWatch {
         Self {
             rule: LockRule::default(),
             last_input: Instant::now(),
+            check: None,
         }
     }
+}
+
+/// What the keeper's timer does after looking.
+enum Look {
+    /// Nothing to wait for: the vault is locked, or the idle lock is off, or it just locked.
+    Done,
+    /// Not due yet: look again in this long.
+    Wait(Duration),
 }
 
 impl Keeper {
@@ -53,6 +80,7 @@ impl Keeper {
     /// after a sync changed the settings. A new idle time counts from the last input.
     pub fn set_lock_rule(rule: LockRule, cx: &mut App) {
         cx.global_mut::<Self>().idle.rule = rule;
+        Self::set_idle_check(cx);
     }
 
     /// The person pressed a key or the mouse at `now`, in a tern window.
@@ -77,6 +105,61 @@ impl Keeper {
         }
         let minutes = cx.global::<Self>().idle.rule.minutes;
         Self::lock(cx).then_some(minutes)
+    }
+}
+
+impl Keeper {
+    /// Sets the timer that asks when the vault is due, in place of the one there is: called
+    /// when a vault opens and when the rule changes, so a new idle time applies at once. With no
+    /// open vault or no idle time there is no timer at all.
+    pub(super) fn set_idle_check(cx: &mut App) {
+        let k = cx.global_mut::<Self>();
+        k.idle.check = None;
+        if k.open.is_none() || k.idle.rule.minutes == 0 {
+            return;
+        }
+        let task = cx.spawn(async move |cx| {
+            loop {
+                match cx.update(Self::look_at_idle) {
+                    Look::Done => break,
+                    Look::Wait(wait) => cx.background_executor().timer(wait).await,
+                }
+            }
+        });
+        cx.global_mut::<Self>().idle.check = Some(task);
+    }
+
+    /// Stops the timer: the vault locked.
+    pub(super) fn end_idle_check(cx: &mut App) {
+        cx.global_mut::<Self>().idle.check = None;
+    }
+
+    /// One look at the clock: locks the vault if it is due, saying so in the Activity list
+    /// (the app's, so it is there with no window), else says how long until it will be.
+    fn look_at_idle(cx: &mut App) -> Look {
+        let now = cx.background_executor().now();
+        if let Some(minutes) = Self::lock_if_idle(now, cx) {
+            ActivityLog::raise(cx, |log, cx| {
+                log.activity(format!("Vault locked after {minutes} minutes idle"), cx);
+            });
+            return Look::Done;
+        }
+        let k = cx.global::<Self>();
+        if k.open.is_none() || k.idle.rule.minutes == 0 {
+            return Look::Done;
+        }
+        let limit = Duration::from_secs(u64::from(k.idle.rule.minutes) * 60);
+        Look::Wait(limit.saturating_sub(now.saturating_duration_since(k.idle.last_input)))
+    }
+
+    /// Whether the timer is set: a test of "no timer while locked or with the idle lock off".
+    #[cfg(test)]
+    pub(crate) fn idle_check_running(cx: &App) -> bool {
+        cx.global::<Self>()
+            .idle
+            .check
+            .as_ref()
+            .is_some_and(|t| !t.is_ready())
     }
 }
 

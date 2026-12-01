@@ -4,7 +4,6 @@
 //! UI thread.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext, ClipboardItem, Context, Entity, Subscription, Task};
 use tern_ssh::{HostEntry, SecretString};
@@ -16,8 +15,6 @@ use crate::keeper::{Answer, Ask, Keeper, LockRule, Typed, nothing_typed};
 use crate::lock_on_sleep::{self, Cause};
 use crate::text_input::{InputColors, TextInput};
 
-/// How often the idle lock looks at the clock.
-const IDLE_CHECK: Duration = Duration::from_secs(10);
 /// A private key file larger than this is not one.
 const MAX_KEY_FILE: u64 = 64 * 1024;
 
@@ -377,35 +374,12 @@ impl Shell {
     /// Tells the keeper the lock rule in the settings: at launch, when they change, and after a
     /// sync changed them.
     pub(super) fn tell_lock_rule(&self, cx: &mut Context<Self>) {
-        let rule = LockRule {
-            minutes: self.settings.vault_lock_minutes,
-            on_sleep: self.settings.vault_lock_on_sleep,
-        };
-        Keeper::set_lock_rule(rule, cx);
+        Keeper::set_lock_rule(LockRule::from(&self.settings), cx);
     }
 
-    /// A key or mouse input to the window: the person is here.
+    /// A key or mouse input to the window: the person is here. The keeper does the rest.
     pub(super) fn note_input(&self, cx: &mut Context<Self>) {
-        Keeper::person_was_active(Instant::now(), cx);
-    }
-
-    /// Asks the keeper, every [`IDLE_CHECK`], whether the vault is due to lock after the idle
-    /// time; the keeper holds the rule and the last input. Sessions already open keep running.
-    pub(super) fn watch_idle(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(IDLE_CHECK).await;
-                let alive = this.update(cx, |s, cx| {
-                    if let Some(minutes) = Keeper::lock_if_idle(Instant::now(), cx) {
-                        s.activity(format!("Vault locked after {minutes} minutes idle"), cx);
-                    }
-                });
-                if alive.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        Keeper::person_was_active(cx.background_executor().now(), cx);
     }
 
     // ---- entries ------------------------------------------------------------------------
