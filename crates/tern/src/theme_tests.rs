@@ -23,6 +23,12 @@ pub(crate) fn rgb_u32(c: Hsla) -> u32 {
     super::rgb_u32(c)
 }
 
+/// The ratio `color`, laid on `on` as the drawing lays it, holds there.
+pub(crate) fn ratio_on(t: &Theme, color: Hsla, on: Surface) -> f32 {
+    let under = t.fill(on);
+    contrast_ratio(rgb_u32(flatten(color, under)), rgb_u32(under))
+}
+
 /// The light palette with nothing else on.
 pub(crate) fn light() -> Theme {
     Theme::resolve(Look {
@@ -293,7 +299,7 @@ fn the_walk_reaches_every_wash() {
 
 /// Each channel of `a` within one 8-bit step of `b`: the palette's HSL round trip may land
 /// a channel one step off a value worked out in RGB.
-fn near(a: u32, b: u32) -> bool {
+pub(crate) fn near(a: u32, b: u32) -> bool {
     (0..3).all(|i| ((a >> (8 * i)) & 0xff).abs_diff((b >> (8 * i)) & 0xff) <= 1)
 }
 

@@ -129,8 +129,8 @@ pub(super) fn listed(surface: Surface) -> Listed {
             &[Faint],
         ),
         (Ground::Window, Fill::CardField) => both(&[Main, Muted, Placeholder], &[DANGER_MARK]),
-        // The danger mark holds 2.98:1 here in light: the Delete control's mark is the icon's.
-        (Ground::Window, Fill::CardControl) => marks(&[Icon]),
+        // The vault's Delete under its own pointer: its trash mark.
+        (Ground::Window, Fill::CardControl) => marks(&[DANGER_MARK]),
         (Ground::Terminal, Fill::ClipboardControl) => marks(&[Icon]),
         // A Tab's badge; its close mark under the pointer is main.
         (

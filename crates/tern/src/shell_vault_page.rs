@@ -3,8 +3,8 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    ClipboardItem, Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px,
+    ClipboardItem, Context, Entity, Hsla, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px,
 };
 use tern_vault::Key;
 
@@ -14,7 +14,18 @@ use crate::icons::{self, icon};
 use crate::keeper::{self, Keeper};
 use crate::settings_widgets as w;
 use crate::text_input::TextInput;
+use crate::theme::Theme;
 use crate::theme::surface::{Fill, Ground, Mark, Status, Surface, Text};
+
+/// A row of the list under the pointer, where its Delete shows.
+const ENTRY_POINTED: Surface = Surface::on(Ground::Window, Fill::CardField);
+/// The Delete under its own pointer: its fill over the row's.
+const DELETE_POINTED: Surface = Surface::on(Ground::Window, Fill::CardControl);
+
+/// The Delete's trash mark: on its row under the pointer, and under its own.
+fn delete_mark(t: &Theme) -> Hsla {
+    t.mark_on_hover(Mark::Status(Status::Danger), ENTRY_POINTED, DELETE_POINTED)
+}
 
 /// The Status row's title and line under it: what the vault is, never what it holds.
 fn vault_status(saved: Option<usize>, exists: bool) -> (&'static str, String) {
@@ -188,8 +199,7 @@ impl Shell {
         for (ix, key) in list.iter().enumerate() {
             let (title, sub) = describe_entry(key, Self::saved(cx).hosts());
             let group: SharedString = format!("vault-entry-{ix}").into();
-            let delete: SharedString = format!("vault-delete-{ix}").into();
-            let pointed = t.mark_on(Mark::Icon, Surface::on(Ground::Window, Fill::CardControl));
+            let trash = delete_mark(&t);
             let (menu_key, trash_key, copy_key) = (key.clone(), key.clone(), key.clone());
             let is_key = matches!(key, Key::SshKey { .. });
             let actions = div()
@@ -206,7 +216,6 @@ impl Shell {
                 .child(
                     div()
                         .id(("vault-delete", ix))
-                        .group(delete.clone())
                         .size(px(28.))
                         .flex()
                         .items_center()
@@ -215,19 +224,10 @@ impl Shell {
                         .cursor_pointer()
                         .invisible()
                         .group_hover(group.clone(), |s| s.visible())
-                        // Under its own pointer its fill over the row's, where the danger mark
-                        // cannot hold 3:1 and the mark is the icon's.
+                        // Under its own pointer its fill over the row's.
                         .hover(move |s| s.bg(t.layer(Fill::CardControl)))
                         .on_click(cx.listener(move |s, _, _, cx| s.delete_secret(&trash_key, cx)))
-                        .child(
-                            icon(icons::TRASH)
-                                .size(px(16.))
-                                .text_color(t.mark_on(
-                                    Mark::Status(Status::Danger),
-                                    Surface::on(Ground::Window, Fill::CardField),
-                                ))
-                                .group_hover(delete, move |s| s.text_color(pointed)),
-                        ),
+                        .child(icon(icons::TRASH).size(px(16.)).text_color(trash)),
                 );
             card = card.child(
                 div()
@@ -484,7 +484,7 @@ fn field(input: &Entity<TextInput>, t: &crate::theme::Theme) -> impl IntoElement
 mod tests {
     use super::*;
     use crate::settings_search::Query;
-    use crate::theme::Theme;
+    use crate::theme::tests::{every_look, ratio_on};
 
     /// How many rows of the Vault page a search for `words` lets through, built before the
     /// page's fields exist (a search before Vault was ever opened).
@@ -517,5 +517,18 @@ mod tests {
     fn the_status_never_says_what_the_vault_holds() {
         assert_eq!(vault_status(Some(1), true).1, "1 saved secret");
         assert_eq!(vault_status(Some(3), true).1, "3 saved secrets");
+    }
+
+    #[test]
+    fn the_delete_stays_red_on_its_row_and_under_its_own_pointer() {
+        for t in every_look() {
+            let trash = delete_mark(&t);
+            let red = t.mark_on(Mark::Status(Status::Danger), Surface::WINDOW);
+            assert_eq!(trash, red, "{:?}", t.look());
+            for on in [ENTRY_POINTED, DELETE_POINTED] {
+                let r = ratio_on(&t, trash, on);
+                assert!(r >= 3.0, "{:?} {on:?}: {r:.2}", t.look());
+            }
+        }
     }
 }

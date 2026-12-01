@@ -277,10 +277,13 @@ pub enum Mark {
     Faint,
     /// An icon: muted at full strength.
     Icon,
-    /// A status colour on a mark (a dot, a status icon, a picked box's edge): the palette
-    /// colour itself, not its text shade.
+    /// A status colour on a mark (a dot, a status icon, a picked box's edge): its mark shade,
+    /// not its text shade.
     Status(Status),
 }
+
+/// The ratio every mark holds on every surface it is listed for.
+pub const MARK_FLOOR: f32 = 3.0;
 
 /// A named surface: a fill on a ground, maybe under a status wash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -340,7 +343,8 @@ impl Surface {
     }
 }
 
-/// The colours searched over the list once per palette.
+/// The colours searched over the list once per palette: the dim texts, and each status
+/// colour's text shade and mark shade, mixed toward main in 5 % steps by the fewest that hold.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Shades {
     pub(super) secondary: Hsla,
@@ -349,6 +353,8 @@ pub(super) struct Shades {
     pub(super) warning: Hsla,
     pub(super) success: Hsla,
     pub(super) accent: Hsla,
+    /// Each status colour as a mark, in `Status::ALL`'s order.
+    pub(super) marks: [Hsla; 4],
 }
 
 impl Shades {
@@ -360,6 +366,7 @@ impl Shades {
         warning: Hsla::transparent_black(),
         success: Hsla::transparent_black(),
         accent: Hsla::transparent_black(),
+        marks: [Hsla::transparent_black(); 4],
     };
 }
 
@@ -480,7 +487,7 @@ impl Theme {
         match mark {
             Mark::Faint => self.faint,
             Mark::Icon => self.muted,
-            Mark::Status(s) => self.status(s),
+            Mark::Status(s) => self.shades.marks[s as usize],
         }
     }
 
@@ -524,13 +531,15 @@ impl Theme {
                 .find(|c| self.holds(*c, text))
                 .unwrap_or(self.muted)
         };
-        let shade = |s: Status| {
+        let toward_main = |s: Status, holds: &dyn Fn(Hsla) -> bool| {
             let base = self.status(s);
             (0..=20)
                 .map(|step| flatten(self.text.opacity(step as f32 * 0.05), base))
-                .find(|c| self.holds(*c, Text::Plain(s)))
+                .find(|c| holds(*c))
                 .unwrap_or(self.text)
         };
+        let shade = |s: Status| toward_main(s, &|c| self.holds(c, Text::Plain(s)));
+        let mark = |s: Status| toward_main(s, &|c| self.mark_holds(c, Mark::Status(s)));
         Shades {
             secondary: dim(
                 Text::Secondary,
@@ -541,6 +550,13 @@ impl Theme {
             warning: shade(Status::Warning),
             success: shade(Status::Success),
             accent: shade(Status::Accent),
+            marks: [
+                Status::Danger,
+                Status::Warning,
+                Status::Success,
+                Status::Accent,
+            ]
+            .map(mark),
         }
     }
 
@@ -548,5 +564,13 @@ impl Theme {
     fn holds(&self, color: Hsla, text: Text) -> bool {
         let c = rgb_u32(color);
         Surface::listing(text).all(|s| contrast_ratio(c, rgb_u32(self.fill(s))) >= text.floor(s))
+    }
+
+    /// Whether `color` keeps a mark's 3:1 on every surface listing `mark`.
+    fn mark_holds(&self, color: Hsla, mark: Mark) -> bool {
+        let c = rgb_u32(color);
+        Surface::all()
+            .filter(|s| s.marks().contains(&mark))
+            .all(|s| contrast_ratio(c, rgb_u32(self.fill(s))) >= MARK_FLOOR)
     }
 }
