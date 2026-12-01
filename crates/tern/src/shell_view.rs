@@ -1,12 +1,11 @@
-//! Main window rendering: titlebar, sidebar/main tiles, empty state and top-level action wiring.
+//! Main window rendering: titlebar, sidebar/main tiles, the Start page and top-level action wiring.
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    Styled, Window, div,
 };
 
-use super::connections_ui;
 use super::forwards_ui::{ClearTerminal, FillPassword};
 use super::history_ui::ToggleCommandHistory;
 use super::hostlist::{FocusHostSearch, RedoHosts, UndoHosts};
@@ -67,6 +66,7 @@ impl Shell {
                 low_dpi: crate::theme::low_dpi(),
             },
             sync_pill,
+            self.start_page(window, cx),
         )
     }
 
@@ -82,84 +82,15 @@ impl Shell {
         }
     }
 
-    /// The main panel's content: the active tab's panes, or the empty view.
-    fn panel_content(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The main panel's content: the active tab's panes, or the Start page.
+    fn panel_content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if let Some(tab) = self.tabs.active_tab() {
             return self.render_panes(tab, cx);
         }
-        let t = self.theme;
-        let keymap = cx.global::<crate::keymap::Keymap>();
-        let hint = |id: crate::keymap::ShortcutId, label: &'static str| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .min_w(px(44.))
-                        .flex()
-                        .justify_end()
-                        .text_sm()
-                        .text_color(t.text)
-                        .child(SharedString::from(crate::keymap::badge(keymap.combo(id)))),
-                )
-                .child(div().text_sm().text_color(t.muted).child(label))
-        };
-        let (title, detail) = self.empty_window_message(cx);
-        div()
-            .size_full()
-            .relative()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(16.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(div().text_size(px(15.)).text_color(t.text).child(title))
-                    .when_some(detail, |el, d| {
-                        el.child(div().text_sm().text_color(t.muted).child(d))
-                    }),
-            )
-            .when(Self::saved(cx).hosts().is_empty(), |el| {
-                el.child(
-                    div()
-                        .flex()
-                        .gap(px(8.))
-                        .child(
-                            connections_ui::button("empty-main-new", "New connection", true, &t)
-                                .on_click(
-                                    cx.listener(|s, _, w, cx| s.open_form(None, None, w, cx)),
-                                ),
-                        )
-                        .child(
-                            connections_ui::button(
-                                "empty-main-import",
-                                "Import from ~/.ssh/config…",
-                                false,
-                                &t,
-                            )
-                            .on_click(cx.listener(|s, _, w, cx| s.open_import(w, cx))),
-                        ),
-                )
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(hint(crate::keymap::ShortcutId::HostPicker, "Find a host"))
-                    .child(hint(
-                        crate::keymap::ShortcutId::NewConnection,
-                        "New connection",
-                    ))
-                    .child(hint(crate::keymap::ShortcutId::Settings, "Settings")),
-            )
-            .into_any_element()
+        match self.chrome_list(window, cx).start_page {
+            Some(page) => self.render_start_page(page, cx),
+            None => div().into_any_element(),
+        }
     }
 }
 
@@ -330,7 +261,12 @@ impl Render for Shell {
                     .child(self.side_tile(sidebar_now, sidebar))
                     .child(
                         self.main_tile(panel_bg)
-                            .child(div().flex_1().min_h_0().child(self.panel_content(cx)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .child(self.panel_content(window, cx)),
+                            )
                             .when_some(status_line, |el, line| el.child(line)),
                     )
                     .children(self.files_panel_tile(cx))

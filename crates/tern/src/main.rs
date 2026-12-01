@@ -75,6 +75,7 @@ mod sidebar;
 mod single_instance;
 mod snippets;
 mod split;
+mod start_page;
 mod status_dot;
 mod statusline;
 mod sync_module;

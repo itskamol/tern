@@ -123,6 +123,19 @@ impl TestShell {
         self.app.run_until_parked();
     }
 
+    /// The window's content is made `size`, as dragging its edge does.
+    pub fn resize(&mut self, size: gpui::Size<gpui::Pixels>) {
+        let handle: gpui::AnyWindowHandle = self.window.into();
+        self.app.update(|cx| {
+            cx.update_window(handle, |_, window, cx| {
+                window.resize(size);
+                window.bounds_changed(cx);
+            })
+            .unwrap();
+        });
+        self.app.run_until_parked();
+    }
+
     /// Draws a frame and says how many animation frames the window asks for next: how many
     /// things on the screen are in motion. Nothing is asked for while the screen is still.
     pub fn frames_asked(&mut self) -> usize {

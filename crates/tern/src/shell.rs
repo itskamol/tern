@@ -97,6 +97,8 @@ mod sample_ui;
 mod settings_ui;
 #[path = "shell_split.rs"]
 mod split_ui;
+#[path = "shell_start_page.rs"]
+mod start_page_ui;
 #[path = "shell_sync.rs"]
 mod sync_ui;
 #[path = "shell_tabs.rs"]

@@ -353,6 +353,7 @@ mod tests {
                 low_dpi: false,
             },
             crate::chrome_list::SyncPill::of(false, &crate::sync_module::SyncOutcome::None),
+            None,
         )
         .sidebar
         .visible_order()

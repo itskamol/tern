@@ -43,6 +43,10 @@ _Avoid_: splitter, separator
 The region of the window right of the sidebar, showing the active tab or Settings.
 _Avoid_: main pane
 
+**Start page**:
+What the Main area shows when no Tab is open.
+_Avoid_: empty state, home, dashboard
+
 **Side panel**:
 A panel beside the main area.
 _Avoid_: right pane
