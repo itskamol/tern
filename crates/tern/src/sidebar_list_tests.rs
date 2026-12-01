@@ -175,3 +175,102 @@ fn up_and_down_arrows_in_the_window_walk_the_drawn_list_skipping_folded_groups()
     shell.dispatch_keystroke("up");
     assert_eq!(selected_name(&mut shell).as_deref(), Some("web"));
 }
+
+#[test]
+fn a_grouped_row_drops_an_address_that_fits_ungrouped_at_the_same_sidebar_width() {
+    let live = empty_live();
+
+    // Narrowest sidebar width (224 px), 2x (11 px meta):
+    // ungrouped inner = 224 - 61 = 163 (55% = 89.65), grouped inner = 163 - 12 = 151 (55% = 83.05).
+    // "103.50.20.106" is 13 chars = 85.8 px: fits ungrouped, does not fit grouped.
+    let narrow = [
+        conn("plain", "103.50.20.106", 22, None),
+        conn("nested", "103.50.20.106", 22, Some("prod")),
+    ];
+    let list = ChromeList::of(&narrow, &live, &input("", &[], None, 224., false));
+    let plain = &list.sidebar.ungrouped[0];
+    let nested = &list.sidebar.groups[0].rows[0];
+    assert_eq!(plain.width, 163.);
+    assert_eq!(nested.width, 151.);
+    assert_eq!(plain.address.as_deref(), Some("103.50.20.106"));
+    assert_eq!(plain.tip, None);
+    assert_eq!(nested.address, None);
+    assert_eq!(nested.tip.as_deref(), Some("deploy@103.50.20.106"));
+
+    // Default sidebar width (256 px), 1x (12 px meta):
+    // ungrouped inner = 195 (55% = 107.25), grouped inner = 183 (55% = 100.65).
+    // "103.50.205.106" is 14 chars = 100.8 px: fits ungrouped, dropped grouped so the long name keeps room.
+    let long = "production-database-replica-01";
+    let wide = [
+        conn(long, "103.50.205.106", 22, None),
+        conn(long, "103.50.205.106", 22, Some("prod")),
+    ];
+    let list = ChromeList::of(&wide, &live, &input("", &[], None, 256., true));
+    let plain = &list.sidebar.ungrouped[0];
+    let nested = &list.sidebar.groups[0].rows[0];
+    assert_eq!(plain.address.as_deref(), Some("103.50.205.106"));
+    assert_eq!(nested.address, None);
+    assert!(
+        nested.name.chars().count() > plain.name.chars().count(),
+        "dropping the address lets the grouped name keep room: grouped={:?} ungrouped={:?}",
+        nested.name,
+        plain.name
+    );
+
+    // When a short address still fits grouped, the grouped name shortens further for the 12 px indent.
+    let short_addr = [
+        conn(long, "10.0.0.5", 22, None),
+        conn(long, "10.0.0.5", 22, Some("prod")),
+    ];
+    let list = ChromeList::of(&short_addr, &live, &input("", &[], None, 256., false));
+    assert_eq!(list.sidebar.ungrouped[0].name, "produ…-replica-01");
+    assert_eq!(list.sidebar.groups[0].rows[0].name, "prod…replica-01");
+}
+
+#[test]
+fn a_grouped_row_drops_its_port_before_its_host_and_never_cuts_an_address() {
+    let live = empty_live();
+    let hosts = [
+        conn("plain", "10.0.0.100", 22222, None),
+        conn("nested", "10.0.0.100", 22222, Some("prod")),
+    ];
+
+    // At 256 px (2x): "10.0.0.100:22222" (16 chars = 105.6 px) fits ungrouped (107.25)
+    // but exceeds grouped (100.65), so the grouped row falls back to the bare host.
+    let list = ChromeList::of(&hosts, &live, &input("", &[], None, 256., false));
+    assert_eq!(
+        list.sidebar.ungrouped[0].address.as_deref(),
+        Some("10.0.0.100:22222")
+    );
+    assert_eq!(list.sidebar.ungrouped[0].tip, None);
+    assert_eq!(
+        list.sidebar.groups[0].rows[0].address.as_deref(),
+        Some("10.0.0.100")
+    );
+    assert_eq!(
+        list.sidebar.groups[0].rows[0].tip.as_deref(),
+        Some("deploy@10.0.0.100:22222")
+    );
+
+    // Narrow enough that even the bare host ("10.0.0.100" = 66 px) exceeds grouped budget (58.85):
+    // dropped completely, never truncated.
+    let tighter = ChromeList::of(&hosts, &live, &input("", &[], None, 180., false));
+    assert_eq!(tighter.sidebar.groups[0].rows[0].address, None);
+    assert_eq!(
+        tighter.sidebar.groups[0].rows[0].tip.as_deref(),
+        Some("deploy@10.0.0.100:22222")
+    );
+}
+
+#[test]
+fn a_search_match_for_a_grouped_host_is_unindented_and_gets_the_ungrouped_width() {
+    let live = empty_live();
+    let hosts = [conn("nested", "103.50.20.106", 22, Some("prod"))];
+    let list = ChromeList::of(&hosts, &live, &input("nested", &[], None, 224., false));
+    assert!(list.sidebar.searching);
+    assert_eq!(list.sidebar.ungrouped[0].width, 163.);
+    assert_eq!(
+        list.sidebar.ungrouped[0].address.as_deref(),
+        Some("103.50.20.106")
+    );
+}

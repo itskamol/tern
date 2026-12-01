@@ -98,7 +98,7 @@ pub fn render(
         .overflow_y_scroll()
         .flex()
         .flex_col()
-        .px(px(8.));
+        .px(px(LIST_PAD_X));
     let sidebar = &s.list.sidebar;
     let meta_size = sidebar.meta_size;
     if sidebar.searching {
@@ -149,7 +149,12 @@ pub fn render(
                 header
             });
             if !group.rows.is_empty() {
-                let mut body = div().pt(px(4.)).pl(px(12.)).flex().flex_col().gap(px(2.));
+                let mut body = div()
+                    .pt(px(4.))
+                    .pl(px(GROUP_INDENT))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.));
                 for item in &group.rows {
                     body = body.child(row("host", item, meta_size, t, cx));
                 }
@@ -286,7 +291,7 @@ fn section_header(
         .mt(px(if nested { 4. } else { 12. }))
         .h(px(28.))
         .px(px(8.))
-        .when(nested, |el| el.ml(px(12.)))
+        .when(nested, |el| el.ml(px(GROUP_INDENT)))
         .flex()
         .items_center()
         .gap(px(8.))
@@ -309,7 +314,7 @@ fn section_header(
 fn status_slot(ix: usize, status: Option<Dot>, t: &Theme) -> impl IntoElement + use<> {
     div()
         .flex_none()
-        .size(px(13.))
+        .size(px(DOT_SLOT))
         .flex()
         .items_center()
         .justify_center()
@@ -317,7 +322,7 @@ fn status_slot(ix: usize, status: Option<Dot>, t: &Theme) -> impl IntoElement + 
             el.child(status_dot::draw(
                 SharedString::from(format!("host-dot-{ix}")),
                 dot,
-                crate::theme::fit(13., status_dot::SIZE),
+                crate::theme::fit(DOT_SLOT, status_dot::SIZE),
                 t,
             ))
         })
@@ -352,11 +357,11 @@ fn row(
         .aria_label(a11y::host_label(host))
         .relative()
         .h(px(29.))
-        .px(px(8.))
+        .px(px(ROW_PAD_X))
         .rounded(px(8.))
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(ROW_GAP))
         .when(active || top, |el| el.bg(t.ink(0.11)))
         // Control-click is the secondary click on a Mac with one button.
         .on_click(cx.listener(move |shell, e: &gpui::ClickEvent, window, cx| {
@@ -481,14 +486,23 @@ pub fn icon_button(
         )
 }
 
+/// Layout numbers shared by drawing and [`row_inner_width`] so the width budget matches the row.
+const LIST_PAD_X: f32 = 8.;
+const GROUP_INDENT: f32 = 12.;
+const ROW_PAD_X: f32 = 8.;
+const DOT_SLOT: f32 = 13.;
+const ROW_GAP: f32 = 8.;
+
 /// Trailing address text size for the current display density.
 pub fn meta_size(low_dpi: bool) -> f32 {
     if low_dpi { 12. } else { 11. }
 }
 
-/// What a row has to lay out.
-pub fn row_inner_width(sidebar_width: f32, _grouped: bool) -> f32 {
-    (sidebar_width - 61.).max(0.)
+/// What a row has to lay out: the sidebar less list padding, optional group indent, row padding,
+/// the status dot slot and the two gaps around the name.
+pub fn row_inner_width(sidebar_width: f32, grouped: bool) -> f32 {
+    let indent = if grouped { GROUP_INDENT } else { 0. };
+    (sidebar_width - 2. * LIST_PAD_X - indent - 2. * ROW_PAD_X - DOT_SLOT - 2. * ROW_GAP).max(0.)
 }
 
 /// The widest the trailing meta may be, as a share of the row's inner width.
@@ -516,7 +530,7 @@ const NAME_SIZE: f32 = 13.;
 /// A row's name, shortened once in the middle to what the row has left beside `meta`, and to
 /// 26 at most, so the row never cuts it again at its end. Measured as `fit_meta` measures.
 pub fn fit_name(name: &str, inner: f32, meta: Option<&str>, meta_size: f32) -> String {
-    let beside = meta.map_or(0., |m| m.chars().count() as f32 * meta_size * 0.6 + 8.);
+    let beside = meta.map_or(0., |m| m.chars().count() as f32 * meta_size * 0.6 + ROW_GAP);
     let room = ((inner - beside) / (NAME_SIZE * 0.6)).max(0.) as usize;
     shorten(name, room.min(26))
 }
