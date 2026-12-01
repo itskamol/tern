@@ -563,8 +563,8 @@ fn footer_text(notice: Option<&str>, login_note: Option<&str>, picked: usize) ->
     }
 }
 
-/// The arrow keys move the pick by one row; Shift extends it and Alt changes nothing. Command
-/// and Control keep their other meanings.
+/// The arrow keys move the pick by one row; Shift extends it, and Alt makes no difference, as on
+/// `main`. Command and Control keep their other meanings.
 fn pick_step(key: &str, m: &gpui::Modifiers) -> Option<isize> {
     if m.platform || m.control {
         return None;
