@@ -127,7 +127,14 @@ impl Keeper {
                 ));
             }
         }
+        let left_shut = k.locks != since && k.open.is_none();
         let stored = Self::put_unless_locked(vault, since, cx);
+        if left_shut {
+            // An unlock that began after that lock may have read the file before it was sealed
+            // again: what it opened is under the old passphrase, and kept, it would seal the
+            // file under it again at the next write. This counts as a lock for it.
+            cx.global_mut::<Self>().locks += 1;
+        }
         match stored {
             Err(e) => done
                 .stale

@@ -95,6 +95,143 @@ fn with_no_window_an_open_vault_locks_once_the_idle_time_has_passed() {
     assert!(!is_open(&mut app));
 }
 
+/// A keeper over a saved vault that is locked, with the Keychain opt-in on and the passphrase in
+/// the (in-memory) Keychain: what a need finds when the automatic read is possible. The person
+/// last pressed a key now.
+fn locked_with_keychain(idle_minutes: u32) -> (TestApp, tempfile::TempDir, Arc<MemoryStore>) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vault.age");
+    Vault::new(SecretString::from("p".to_owned()))
+        .save(&path)
+        .unwrap();
+    let store = Arc::new(MemoryStore::holding("p"));
+    let mut app = TestApp::new();
+    app.update(|cx| {
+        Keeper::install_at_with_store(
+            path,
+            true,
+            Arc::clone(&store) as Arc<dyn CredentialStore>,
+            cx,
+        );
+        ActivityLog::install(cx);
+        Keeper::set_lock_rule(
+            LockRule {
+                minutes: idle_minutes,
+                on_sleep: true,
+            },
+            cx,
+        );
+        Keeper::person_was_active(now(cx), cx);
+    });
+    (app, dir, store)
+}
+
+/// Runs an unlock attempt to its end and returns what it answered.
+fn answer(app: &mut TestApp, attempt: impl FnOnce(&mut App) -> gpui::Task<Answer>) -> Answer {
+    let said = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot = std::rc::Rc::clone(&said);
+    app.update(|cx| {
+        let task = attempt(cx);
+        cx.spawn(async move |_| *slot.borrow_mut() = Some(task.await))
+            .detach();
+    });
+    app.run_until_parked();
+    said.borrow_mut().take().unwrap()
+}
+
+#[test]
+fn once_the_idle_time_has_passed_a_need_does_not_read_the_keychain() {
+    let (mut app, _dir, store) = locked_with_keychain(5);
+    idle_for(&mut app, minutes(5));
+
+    // A need for the vault with nobody at a tern window: the person is asked, nothing is read.
+    assert_ne!(
+        answer(&mut app, |cx| Keeper::attempt(None, cx)),
+        Answer::Opened
+    );
+    assert_eq!(store.reads(), 0);
+    assert!(!is_open(&mut app));
+
+    // The run's one automatic read was not spent: with the person back at a window it is made.
+    app.update(|cx| Keeper::person_was_active(now(cx), cx));
+    assert_eq!(
+        answer(&mut app, |cx| Keeper::attempt(None, cx)),
+        Answer::Opened
+    );
+    assert_eq!(store.reads(), 1);
+    assert!(is_open(&mut app));
+}
+
+#[test]
+fn a_moment_before_the_idle_time_a_need_still_reads_the_keychain() {
+    let (mut app, _dir, store) = locked_with_keychain(5);
+    idle_for(&mut app, minutes(5) - Duration::from_nanos(1));
+    assert_eq!(
+        answer(&mut app, |cx| Keeper::attempt(None, cx)),
+        Answer::Opened
+    );
+    assert_eq!(store.reads(), 1);
+}
+
+#[test]
+fn with_the_idle_lock_off_a_need_reads_the_keychain_however_long_it_was_quiet() {
+    let (mut app, _dir, store) = locked_with_keychain(0);
+    idle_for(&mut app, minutes(600));
+    assert_eq!(
+        answer(&mut app, |cx| Keeper::attempt(None, cx)),
+        Answer::Opened
+    );
+    assert_eq!(store.reads(), 1);
+}
+
+/// The vault just opened has its whole idle time: open a moment before it ends, locked at it.
+fn has_a_whole_idle_time(app: &mut TestApp, idle: Duration) {
+    assert!(is_open(app));
+    idle_for(app, idle - Duration::from_nanos(1));
+    assert!(is_open(app));
+    idle_for(app, Duration::from_nanos(1));
+    assert!(!is_open(app));
+}
+
+#[test]
+fn a_click_on_the_keychain_button_is_the_persons_input() {
+    let (mut app, _dir, store) = locked_with_keychain(5);
+    idle_for(&mut app, minutes(6));
+    assert_eq!(answer(&mut app, Keeper::attempt_by_click), Answer::Opened);
+    assert_eq!(store.reads(), 1);
+    has_a_whole_idle_time(&mut app, minutes(5));
+}
+
+#[test]
+fn a_typed_passphrase_is_the_persons_input() {
+    let (mut app, _dir, store) = locked_with_keychain(5);
+    idle_for(&mut app, minutes(6));
+    let typed = Typed::Passphrase(SecretString::from("p".to_owned()));
+    assert_eq!(
+        answer(&mut app, |cx| Keeper::attempt(Some(typed), cx)),
+        Answer::Opened
+    );
+    assert_eq!(
+        store.reads(),
+        0,
+        "what was typed opened it, not the Keychain"
+    );
+    has_a_whole_idle_time(&mut app, minutes(5));
+}
+
+#[test]
+fn a_vault_handed_to_the_keeper_after_the_idle_time_is_locked_at_once() {
+    // Nothing but the person's input to a window counts: a vault that turns up open while they
+    // have been away for the idle time does not stay open.
+    let (mut app, _dir) = windowless_app();
+    set_rule(&mut app, 5);
+    app.update(|cx| Keeper::person_was_active(now(cx), cx));
+    idle_for(&mut app, minutes(6));
+    app.update(|cx| Keeper::adopt(Vault::new(SecretString::from("p".to_owned())), cx));
+    app.run_until_parked();
+    assert!(!is_open(&mut app));
+}
+
 fn activity_texts(app: &TestApp) -> Vec<String> {
     app.read(|cx| {
         ActivityLog::global(cx)
@@ -162,17 +299,41 @@ fn no_timer_runs_while_the_vault_is_locked() {
 
     app.update(|cx| assert!(Keeper::lock(cx)));
     assert!(!timer_running(&mut app), "the lock ends the timer");
+}
 
-    app.update(|cx| Keeper::person_was_active(now(cx), cx));
-    assert!(!timer_running(&mut app), "a key press starts none");
+fn timers_set(app: &mut TestApp) -> u32 {
+    app.update(|cx| Keeper::idle_timers_set(cx))
 }
 
 #[test]
-fn a_key_press_starts_no_timer_of_its_own() {
+fn a_key_press_sets_no_timer() {
     let (mut app, _dir) = windowless_app();
-    open_vault(&mut app, 0);
-    app.update(|cx| Keeper::person_was_active(now(cx), cx));
-    assert!(!timer_running(&mut app));
+    // An open vault under an idle time: the one case in which a timer is set at all.
+    open_vault(&mut app, 5);
+    let before = timers_set(&mut app);
+    for _ in 0..3 {
+        app.update(|cx| Keeper::person_was_active(now(cx), cx));
+    }
+    assert_eq!(timers_set(&mut app), before);
+    assert!(
+        timer_running(&mut app),
+        "the one set when the vault opened still runs"
+    );
+}
+
+#[test]
+fn telling_the_keeper_the_rule_it_has_sets_no_timer() {
+    let (mut app, _dir) = windowless_app();
+    open_vault(&mut app, 5);
+    let before = timers_set(&mut app);
+    set_rule(&mut app, 5);
+    assert_eq!(timers_set(&mut app), before);
+    set_rule(&mut app, 6);
+    assert_eq!(
+        timers_set(&mut app),
+        before + 1,
+        "a new idle time sets a new one"
+    );
 }
 
 #[test]

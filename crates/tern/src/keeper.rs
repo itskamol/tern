@@ -153,8 +153,8 @@ impl Keeper {
     /// Registers a listener invoked on every [`VaultTransition`] (`Unlocked` or `Locked`).
     ///
     /// Delivery is deferred via [`App::defer`] so transitions triggered inside an entity update
-    /// (such as `Shell` locking the vault on idle or sleep) never re-enter that entity while it
-    /// is still leased.
+    /// (such as `Shell` locking the vault on Lock now or when the Mac sleeps) never re-enter
+    /// that entity while it is still leased.
     pub fn subscribe(cx: &mut App, listener: impl FnMut(VaultTransition, &mut App) + 'static) {
         cx.global_mut::<Self>().listeners.push(Box::new(listener));
     }
@@ -277,6 +277,7 @@ impl Keeper {
         if !Self::click_can_recover(cx) {
             return false;
         }
+        Self::person_is_here(cx);
         cx.global_mut::<Self>().gate.allow_explicit_retry();
         Self::keychain_then(cx, then)
     }
@@ -285,9 +286,15 @@ impl Keeper {
     /// passphrase and opens the vault off the UI thread, then runs `then`. Returns `true` when
     /// `then` will run once the attempt resolves, whether this call started it or joined one in
     /// flight; the vault is in the keeper by then if it opened. Returns `false` when the Keychain
-    /// is not to be asked (off, already asked this run, nothing to open) and `then` is dropped:
-    /// the caller prompts as usual. A missing item, a refusal or a stale passphrase say nothing.
+    /// is not to be asked (off, already asked this run, nothing to open, or the person has been
+    /// away for the idle time) and `then` is dropped: the caller prompts as usual. A missing
+    /// item, a refusal or a stale passphrase say nothing.
     fn keychain_then(cx: &mut App, then: impl FnOnce(&mut App, bool) + 'static) -> bool {
+        // The read needs nobody at the Mac. Once the idle time has passed since the person's
+        // last input it is not made, and the run's one try is kept for when they are back.
+        if Self::person_is_away(cx) {
+            return false;
+        }
         let locked = Self::locked(cx);
         let k = cx.global_mut::<Self>();
         if k.path.is_none() {

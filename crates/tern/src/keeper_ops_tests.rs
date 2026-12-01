@@ -303,6 +303,33 @@ fn a_passphrase_change_that_finishes_after_a_lock_leaves_the_vault_locked() {
 }
 
 #[test]
+fn an_unlock_that_read_the_file_before_a_dropped_passphrase_change_is_not_kept() {
+    let store = Arc::new(MemoryStore::default());
+    let (mut app, dir) = open(true, &store);
+    // What an unlock reads from the file while the old passphrase still opens it.
+    let read_before_the_change = on_disk(&dir, "p").unwrap();
+    // The change begins and a lock lands; that unlock began after the lock.
+    let (change, unlock_began) = app.update(|cx| {
+        let change = Keeper::change_passphrase(secret("p"), secret("q"), cx).unwrap();
+        Keeper::lock(cx);
+        (change, cx.global::<Keeper>().locks)
+    });
+    // The change ends first and leaves the vault locked; then the unlock ends.
+    finish(&mut app, change).unwrap();
+    assert!(on_disk(&dir, "q").is_ok());
+    let answer = app.update(|cx| {
+        Keeper::unlock_done(
+            vault_pin::Outcome::Opened(read_before_the_change),
+            unlock_began,
+            cx,
+        )
+    });
+    // Kept, it would seal the file under the old passphrase again at the next write.
+    assert_eq!(app.update(|cx| Keeper::len(cx)), None);
+    assert_ne!(answer, Answer::Opened);
+}
+
+#[test]
 fn a_passphrase_change_replaces_a_vault_opened_again_while_it_ran() {
     let store = Arc::new(MemoryStore::default());
     let (mut app, dir) = open(false, &store);
