@@ -23,6 +23,10 @@ cd "$tree" || exit 3
 
 for ticket in "$@"; do
   branch=$(state get "$ticket" branch) || exit 3
+  if [ -z "$branch" ] || ! git rev-parse -q --verify "refs/heads/$branch" >/dev/null; then
+    echo "merge: $ticket has no branch to merge (state.py set $ticket branch=...; got '$branch')"
+    exit 3
+  fi
   issue=$(state get "$ticket" issue)
   title=$(state get "$ticket" title)
   if git merge -q --no-ff --no-edit -m "Merge ticket #$issue: $title" "$branch" >/dev/null 2>&1; then

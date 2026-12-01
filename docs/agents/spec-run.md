@@ -30,7 +30,9 @@ implementer:
    saved to `spec.md`. `state.py frontier` names the tickets that can start.
 4. **Hand out.** `scripts/spec-run/brief.py <ticket>` prints the task for an implementer. Put
    what has landed since the ticket was written in the ticket's `hint`. Start the whole
-   frontier at once.
+   frontier at once, and record each ticket as it goes out:
+   `state.py set <ticket> status=running branch=<its branch> worktree=<its worktree>`.
+   The frontier, `merge.sh` and `reap.sh` read those three.
 5. **Merge.** On a report, `scripts/spec-run/merge.sh --gates <ticket>...`. It stops at a
    conflict; resolve that one by hand. Once the gates pass,
    `scripts/spec-run/reap.sh <ticket>...` removes the worktree and its build directory. The
