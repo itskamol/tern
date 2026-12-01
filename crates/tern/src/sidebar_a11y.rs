@@ -5,7 +5,7 @@ use tern_ssh::HostEntry;
 
 use crate::indicator::Dot;
 
-/// A host row: the name, where it connects, and how its newest tab is doing.
+/// A host row: the name, where it connects, and the Host's state, from the same answer as its dot.
 pub(super) fn host_label(host: &HostEntry, status: Option<Dot>) -> String {
     let mut label = host.alias.clone();
     let address = super::address(host);
@@ -67,6 +67,30 @@ mod tests {
             host_label(&h, Some(Dot::WaitingForInput)),
             "web, Waiting for your answer"
         );
+    }
+
+    #[test]
+    fn a_host_is_read_with_the_words_of_its_state() {
+        let h = host("web", "web", None);
+        let words = [
+            Dot::Idle,
+            Dot::Connecting,
+            Dot::WaitingForInput,
+            Dot::Connected,
+            Dot::Closed,
+        ]
+        .map(|dot| host_label(&h, Some(dot)));
+        assert_eq!(
+            words,
+            [
+                "web",
+                "web, Connecting…",
+                "web, Waiting for your answer",
+                "web, Connected",
+                "web, Disconnected",
+            ]
+        );
+        assert_eq!(host_label(&h, None), "web", "a Host with no Session");
     }
 
     #[test]

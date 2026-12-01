@@ -44,6 +44,9 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Row menu | Connect, Connect in new tab, Edit, Duplicate, Delete | §1.6 Rename/Archive/Delete, adapted |
 | Re-sort | rows glide to new position, 260ms cubic-bezier(0.22,1,0.36,1) | §1.6, `motion.rs` |
 | Edges | fade masks, no visible scrollbar | §1.6 |
+| Row dot | the Host's own state, from every Pane whose name is the Saved connection's (never its address), in any Tab: waiting for input, then connecting, connected, closed, idle; no dot with no Session; the Files tab's Panes never count | `host_live.rs` `HostLive`, read through `chrome_list.rs` `ChromeList` |
+| Row fill | the Host whose Pane is the Active tab's Focused pane (the keyboard's), or the row ↑/↓ reached; only the keyboard's row has full-strength text | `chrome_list.rs` `Fill`, `sidebar.rs` `row` |
+| Row label (VoiceOver) | name, address when it differs, then the words of the dot's state (none for idle) | `sidebar_a11y.rs` `host_label` |
 
 ## Tabs and terminal
 

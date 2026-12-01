@@ -31,7 +31,6 @@ fn a_dropped_pane_behind_the_focused_one_is_said_and_red() {
 
 fn info(dot: Dot) -> TabInfo {
     TabInfo {
-        alias: "web".into(),
         heading: Heading {
             text: "web".into(),
             others: 0,

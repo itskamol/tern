@@ -6,29 +6,50 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::*;
+use crate::indicator::Dot;
 use crate::split::{Floor, Rect};
 
+/// A stand-in pane: an id, the host it names and its state. `P(id, host)` makes an Idle one.
 #[derive(Debug)]
-struct P(PaneId, &'static str);
+pub(crate) struct P {
+    id: PaneId,
+    host: &'static str,
+    pub(crate) state: Dot,
+}
+
+#[allow(non_snake_case)]
+pub(crate) fn P(id: PaneId, host: &'static str) -> P {
+    P {
+        id,
+        host,
+        state: Dot::Idle,
+    }
+}
+
+impl P {
+    pub(crate) fn at(self, state: Dot) -> P {
+        P { state, ..self }
+    }
+}
 
 impl PartialEq for P {
     fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
+        self.id == other.id
     }
 }
 
 impl Paned for P {
     fn pane_id(&self) -> PaneId {
-        self.0
+        self.id
     }
 
     fn host(&self) -> &str {
-        self.1
+        self.host
     }
 
     /// Ids from 1000 up stand for a Files tab's pane.
     fn is_session(&self) -> bool {
-        self.0 < 1000
+        self.id < 1000
     }
 }
 
@@ -487,7 +508,7 @@ fn three_panes() -> TabSet<P> {
 }
 
 fn asking(ids: &'static [PaneId]) -> impl Fn(&P) -> bool {
-    move |p| ids.contains(&p.0)
+    move |p| ids.contains(&p.id)
 }
 
 #[test]
@@ -560,8 +581,8 @@ fn panes_read_left_to_right_and_top_to_bottom_whatever_order_they_were_made_in()
     tabs.split(1, Direction::Right, pane(right), floor())
         .unwrap();
     let tab = tabs.active_tab().unwrap();
-    let made: Vec<PaneId> = tab.panes().iter().map(|p| p.0).collect();
-    let read: Vec<PaneId> = tab.in_reading_order().iter().map(|p| p.0).collect();
+    let made: Vec<PaneId> = tab.panes().iter().map(|p| p.id).collect();
+    let read: Vec<PaneId> = tab.in_reading_order().iter().map(|p| p.id).collect();
     assert_eq!(made, [1, below, right]);
     assert_eq!(read, [1, right, below]);
 }
@@ -647,6 +668,27 @@ fn a_pane_number_is_its_place_in_reading_order_both_ways() {
     assert_eq!(
         [1, 2, 3].map(|n| tab.pane_numbered(n)),
         [Some(1), Some(right), Some(below)]
+    );
+}
+
+/// What each Host shows, read the way the window reads a Pane's state.
+fn live(tabs: &TabSet<P>) -> Vec<(Option<Dot>, bool)> {
+    let live = crate::host_live::HostLive::of(tabs, |p| Some(p.state));
+    ["web", "db"]
+        .map(|name| (live.host(name).dot(), live.host(name).has_keyboard()))
+        .to_vec()
+}
+
+#[test]
+fn a_split_tab_across_two_hosts_lights_each_host_with_its_own_pane() {
+    let (mut tabs, _) = set(&[]);
+    tabs.open("web".into(), P(1, "web").at(Dot::Connected));
+    tabs.split(1, Direction::Right, P(2, "db").at(Dot::Connecting), floor())
+        .unwrap();
+    assert_eq!(
+        live(&tabs),
+        [(Some(Dot::Connected), false), (Some(Dot::Connecting), true)],
+        "the keyboard is in db's pane, in a tab opened on web"
     );
 }
 

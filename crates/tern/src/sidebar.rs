@@ -14,11 +14,12 @@ use gpui::{
 };
 use tern_ssh::HostEntry;
 
+use crate::chrome_list::{ChromeList, Fill};
 use crate::connections::{Connection, Spot};
 use crate::icons::{self, icon};
 use crate::indicator::Dot;
 use crate::shell::Shell;
-use crate::tabs::{self, TabInfo};
+use crate::tabs;
 use crate::text_input::TextInput;
 use crate::theme::Theme;
 pub(crate) use drag::DraggedHost;
@@ -28,15 +29,13 @@ use drag::{drop_line, spring_load};
 pub struct SidebarState<'a> {
     pub hosts: &'a [HostEntry],
     pub connections: &'a [Connection],
-    pub open: &'a [TabInfo],
-    pub active_alias: Option<&'a str>,
+    /// `list.rows[i]` is the row of `hosts[i]`.
+    pub list: &'a ChromeList,
     pub width: f32,
     pub collapsed_groups: &'a [String],
     /// Indices into `hosts`, newest first, already limited to what the section shows.
     pub query: &'a str,
     pub search: &'a Entity<TextInput>,
-    /// The connection ↑/↓ reached from the search box, drawn selected.
-    pub selected: Option<usize>,
 }
 
 /// How the Saved section is laid out: ungrouped hosts first, then one folder per group.
@@ -107,15 +106,20 @@ pub fn render(
     let inner = s.width - 61.;
     let one = |scope: &'static str, ix: usize, cx: &mut Context<Shell>| {
         let host = &s.hosts[ix];
-        let status = s
-            .open
-            .iter()
-            .rev()
-            .find(|tab| tab.alias == host.alias)
-            .map(TabInfo::dot);
-        let active = s.active_alias == Some(host.alias.as_str());
-        let selected = s.selected == Some(ix);
-        row(scope, ix, host, status, active, selected, inner, t, cx)
+        let lit = s.list.rows.get(ix);
+        let status = lit.and_then(|r| r.dot);
+        let fill = lit.map_or(Fill::None, |r| r.fill);
+        row(
+            scope,
+            ix,
+            host,
+            status,
+            fill == Fill::Keyboard,
+            fill == Fill::Selected,
+            inner,
+            t,
+            cx,
+        )
     };
     if !s.query.trim().is_empty() {
         let found = search(s.query, s.connections);
@@ -333,7 +337,7 @@ fn section_header(
         .child(div().text_size(px(12.)).text_color(faint).child(label))
 }
 
-/// The leading 13 pt slot: a 6 pt dot coloured by the host's newest tab.
+/// The leading 13 pt slot: a 6 pt dot coloured by the Host's state.
 fn status_dot(status: Option<Dot>, t: &Theme) -> impl IntoElement + use<> {
     let color: Option<(Hsla, bool)> = status.map(|d| {
         let alpha = match d {
