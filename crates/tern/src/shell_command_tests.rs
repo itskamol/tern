@@ -176,7 +176,8 @@ fn broadcast_input_while_broadcasting_stops_it() {
     let (mut shell, _dir) = two_tabs();
     let beta = shell.read(|s, _| s.tabs[1].id);
     dispatch(&mut shell, ToggleBroadcast);
-    shell.update(|s, _, cx| s.toggle_broadcast_target(0, cx));
+    let alpha = shell.read(|s, _| s.tabs[0].id);
+    shell.update(|s, _, cx| s.toggle_broadcast_target(alpha, cx));
     assert!(shell.read(|s, _| s.is_broadcasting(beta)));
 
     dispatch(&mut shell, ToggleBroadcast);
@@ -274,4 +275,26 @@ fn rebinding_a_command_with_no_default_chord_dispatches_it() {
     shell.dispatch_keystroke("cmd-shift-y");
 
     assert!(shell.read(|s, _| s.is_renaming(1)));
+}
+
+#[test]
+fn a_broadcast_row_picks_its_tab_after_the_list_changed_under_it() {
+    let (mut shell, _dir) = two_tabs();
+    shell.update(|s, window, cx| {
+        let spec = super::testing::spec("deploy@10.0.0.3");
+        s.open_tab(super::Launch::SshIdle(spec), "gamma", window, cx);
+    });
+    let (source, gamma) = shell.read(|s, _| (s.tabs[1].id, s.tabs[2].id));
+    shell.update(|s, _, cx| s.open_broadcast_picker(1, gpui::Point::default(), cx));
+    let row = shell.update(|s, window, cx| {
+        let list = s.chrome_list(window, cx);
+        let rows = s.broadcast_rows(source, &list, cx);
+        rows.into_iter().find(|r| r.label == "gamma").unwrap()
+    });
+    // The Tab before it closes between the frame and the click.
+    shell.update(|s, window, cx| s.close_tab_at(0, window, cx));
+
+    shell.update(|s, _, cx| s.toggle_broadcast_target(row.id, cx));
+
+    assert!(shell.read(|s, _| s.broadcast.as_ref().unwrap().targets == [gamma]));
 }

@@ -59,8 +59,9 @@ fn the_mark_takes_the_room_of_the_address_on_a_narrow_row() {
     let plain = row(&conn("web", "10.20.30.40", &["eu"]), 224.);
     assert_eq!(plain.address.as_deref(), Some("10.20.30.40"));
 
-    let prod = row(&conn("web", "10.20.30.40", &["prod"]), 224.);
-    assert_eq!(prod.address, None);
+    let narrow = list(&conn("web", "10.20.30.40", &["prod"]), 224.);
+    assert_eq!(narrow.sidebar.rows().next().unwrap().address, None);
+    assert!(narrow.hosts[0].prod, "the row still carries the mark");
 
     // Wide enough for both: both show.
     let wide = row(&conn("web", "10.20.30.40", &["prod"]), 400.);

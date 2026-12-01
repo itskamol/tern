@@ -635,4 +635,35 @@ mod tests {
             .collect();
         assert_eq!(documented, defaults);
     }
+
+    #[test]
+    fn the_five_commands_the_keyboard_document_says_have_no_default_have_none() {
+        let five = [
+            ShortcutId::PortForwards,
+            ShortcutId::BroadcastInput,
+            ShortcutId::SessionLogging,
+            ShortcutId::RenameTab,
+            ShortcutId::Theme,
+        ];
+        let labels: Vec<_> = COMMANDS
+            .iter()
+            .filter(|command| five.contains(&command.id))
+            .map(|command| {
+                assert!(
+                    !command.has_default_on(true) && !command.has_default_on(false),
+                    "{} has a default",
+                    command.label
+                );
+                command.label
+            })
+            .collect();
+        assert_eq!(labels.len(), five.len());
+        let (last, first) = labels.split_last().unwrap();
+        let sentence = format!("{} and {last} have no default chord", first.join(", "));
+        let document = include_str!("../../../docs/keyboard.md");
+        assert!(
+            document.contains(&sentence),
+            "the document says: {sentence}"
+        );
+    }
 }
