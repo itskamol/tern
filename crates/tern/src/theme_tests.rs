@@ -333,15 +333,13 @@ fn in_light_secondary_and_placeholder_come_out_as_muted() {
 }
 
 #[test]
-fn in_dark_secondary_is_a_little_brighter_than_before_and_still_dimmer_than_muted() {
+fn in_dark_secondary_and_placeholder_are_dimmer_steps_of_muted() {
     let t = Theme::zeron_dark();
     let secondary = rgb_u32(t.text_on(Text::Secondary, Surface::WINDOW));
     assert!(near(secondary, 0x929296), "{secondary:06x}");
+    // Between faint (#797981) and muted (#a9a9ae), as docs/ui.md gives it.
     let placeholder = rgb_u32(t.input_colors().placeholder);
-    assert!(
-        placeholder < 0xa9a9ae && placeholder > 0x797981,
-        "{placeholder:06x}"
-    );
+    assert!(near(placeholder, 0x8a8a8e), "{placeholder:06x}");
 }
 
 #[test]

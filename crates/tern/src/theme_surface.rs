@@ -42,10 +42,10 @@ walked! {
         /// The window colour (`Theme::shell`).
         Window,
         Popup,
-        /// The theme's own terminal background: the status line, the empty Main area, the
-        /// start page, the Files tab, and the Files panel while a Files tab or no Tab is in
-        /// front. While a Session is in front the Files panel is painted on the Focused pane's
-        /// Host's scheme, where this list does not reach.
+        /// The theme's own terminal background: the empty Main area, the Start page and the
+        /// Files tab. The Files panel and the status line are drawn on the Focused pane's
+        /// Host's scheme, which is this colour while the Host has none and otherwise outside
+        /// this list.
         Terminal,
     }
 }
