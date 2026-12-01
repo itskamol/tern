@@ -612,3 +612,7 @@ mod tests {
         assert_eq!(Keymap::load(dir.path()), k);
     }
 }
+
+#[cfg(test)]
+#[path = "keyboard_doc_tests.rs"]
+mod keyboard_doc_tests;
