@@ -521,3 +521,36 @@ fn tabs_menu_names_split_tab_by_custom_title() {
 
     assert_eq!(shell.read(|s, _| s.menu_labels()), names(&["deploy  ✓"]));
 }
+
+#[test]
+fn forwards_popover_names_focused_pane_host_on_split_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    open_split_tab(&mut shell, "web-01", "db-01");
+
+    shell.update(|s, window, cx| {
+        s.open_forwards_panel(0, gpui::point(gpui::px(10.), gpui::px(10.)), window, cx);
+    });
+
+    assert_eq!(
+        shell.read(|s, _| s.forwards_panel_title()),
+        Some("Port forwards on db-01".to_owned())
+    );
+}
+
+#[test]
+fn forwards_popover_names_custom_title_when_set() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    open_split_tab(&mut shell, "web-01", "db-01");
+    shell.update(|s, _, _| s.tabs.set_title(0, Some("deploy".into())));
+
+    shell.update(|s, window, cx| {
+        s.open_forwards_panel(0, gpui::point(gpui::px(10.), gpui::px(10.)), window, cx);
+    });
+
+    assert_eq!(
+        shell.read(|s, _| s.forwards_panel_title()),
+        Some("Port forwards on deploy".to_owned())
+    );
+}
