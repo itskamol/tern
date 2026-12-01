@@ -352,10 +352,11 @@ impl Render for Shell {
             .children(activity_list)
             .when_some(toast, |el, t| el.child(t))
             .when_some(self.picker.as_ref(), |el, p| {
-                let hosts: Vec<HostDescription> = Self::saved(cx)
-                    .list()
-                    .iter()
-                    .map(|c| HostDescription::saved(c, None))
+                let hosts: Vec<HostDescription> = self
+                    .chrome_list(window, cx)
+                    .rows
+                    .into_iter()
+                    .map(|row| row.host)
                     .collect();
                 let matches = self.picker_matches(cx);
                 el.child(picker::render(
