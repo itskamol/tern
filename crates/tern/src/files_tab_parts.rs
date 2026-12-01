@@ -91,6 +91,18 @@ fn tick_edge(on: bool, t: &Theme, surface: Surface) -> gpui::Hsla {
     }
 }
 
+/// What an icon button is drawn on: the terminal background, and the active fill under the
+/// pointer.
+const ICON_BUTTON: [Surface; 2] = [
+    Surface::TERMINAL,
+    Surface::on(Ground::Terminal, Fill::Active),
+];
+
+/// An icon button's glyph: the icon colour, at rest and under the pointer.
+fn icon_button_glyph(t: &Theme) -> gpui::Hsla {
+    t.mark_on_each(Mark::Icon, &ICON_BUTTON)
+}
+
 pub(crate) fn icon_button(id: String, glyph: &'static str, t: &Theme) -> gpui::Stateful<gpui::Div> {
     div()
         .id(SharedString::from(id))
@@ -101,12 +113,8 @@ pub(crate) fn icon_button(id: String, glyph: &'static str, t: &Theme) -> gpui::S
         .justify_center()
         .rounded(px(7.))
         .cursor_pointer()
-        .hover(|s| s.bg(t.layer(Fill::Active)))
-        .child(
-            icon(glyph)
-                .size(px(15.))
-                .text_color(t.mark_on(Mark::Icon, Surface::on(Ground::Terminal, Fill::Active))),
-        )
+        .hover(|s| s.bg(t.layer(ICON_BUTTON[1].fill)))
+        .child(icon(glyph).size(px(15.)).text_color(icon_button_glyph(t)))
 }
 
 /// What the Dotfiles toggle is drawn on: shown, the active fill, which the hover fill takes the
@@ -259,6 +267,16 @@ mod tests {
                     let r = ratio_on(&t, dotfiles_color(shown, &t), on);
                     assert!(r >= 4.5, "{:?} shown {shown} {on:?}: {r:.2}", t.look());
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn an_icon_buttons_glyph_holds_at_rest_and_under_the_pointer() {
+        for t in every_look() {
+            for on in ICON_BUTTON {
+                let r = ratio_on(&t, icon_button_glyph(&t), on);
+                assert!(r >= 3.0, "{:?} {on:?}: {r:.2}", t.look());
             }
         }
     }
