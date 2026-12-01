@@ -86,7 +86,7 @@ impl Keeper {
     }
 
     /// What is asked of a person who has typed nothing yet, without reading the Keychain.
-    /// `refused` is what the last Keychain read came to.
+    /// `refused` is what the Keychain read that came before this question came to.
     fn question(cx: &App, refused: bool) -> Answer {
         let k = cx.global::<Self>();
         let left =

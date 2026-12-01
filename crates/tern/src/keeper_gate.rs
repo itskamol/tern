@@ -175,7 +175,8 @@ pub(crate) enum Need {
 pub(crate) struct Gate<W> {
     tried: bool,
     in_flight: bool,
-    /// What the last read came to: the store refused.
+    /// Some read this run was refused by the store. What one read came to is told by that read
+    /// (the `refused` it hands its waiters), not by this.
     pub(crate) refused: bool,
     waiting: Vec<W>,
 }
@@ -227,7 +228,7 @@ impl<W> Gate<W> {
     /// The attempt resolved; hands back everything that waited, in order.
     pub(crate) fn finish(&mut self, refused: bool) -> Vec<W> {
         self.in_flight = false;
-        self.refused = refused;
+        self.refused |= refused;
         std::mem::take(&mut self.waiting)
     }
 }
@@ -407,6 +408,15 @@ mod tests {
         assert!(!store_due(true, true, false, false));
         let (_dir, path) = vault_file("right");
         assert!(attempt(&refused(), &path).refused);
+    }
+
+    #[test]
+    fn a_refusal_stays_noted_for_the_run_after_a_later_read_that_was_not_refused() {
+        let mut gate: Gate<u32> = Gate::default();
+        gate.need(true, true, 1);
+        gate.finish(true);
+        gate.finish(false);
+        assert!(gate.refused, "the item is still not to be written over");
     }
 
     #[test]
