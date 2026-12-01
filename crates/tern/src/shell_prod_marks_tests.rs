@@ -188,6 +188,23 @@ mod broadcast {
     }
 
     #[test]
+    fn a_row_is_marked_by_the_host_not_by_the_name_the_person_gave_the_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = open(dir.path(), &["scratch", "web", "staging"]);
+        shell.update(|s, _, _| {
+            s.tabs.set_title(1, Some("staging".into()));
+            s.tabs.set_title(2, Some("web".into()));
+        });
+        let rows = shell.update(|s, window, cx| {
+            let list = s.chrome_list(window, cx);
+            let source = s.tabs[0].id;
+            s.broadcast_rows(source, &list, cx)
+        });
+        let seen: Vec<String> = rows.iter().map(|r| r.spoken()).collect();
+        assert_eq!(seen, ["staging, production", "web"]);
+    }
+
+    #[test]
     fn the_source_is_not_listed_and_a_row_not_connected_says_so_without_losing_the_mark() {
         let dir = tempfile::tempdir().unwrap();
         let mut shell = open(dir.path(), &["web", "staging"]);
@@ -272,5 +289,15 @@ mod status_line {
             }));
         }
         assert_eq!(answers, [true, false, false]);
+        // A name the person gave a Tab says nothing of its Host.
+        shell.update(|s, window, cx| {
+            s.tabs.set_title(1, Some("web".into()));
+            s.tabs.set_title(0, Some("staging".into()));
+            s.tabs.activate(0);
+            let list = s.chrome_list(window, cx);
+            assert!(s.active_host_is_prod(&list));
+            s.tabs.activate(1);
+            assert!(!s.active_host_is_prod(&list));
+        });
     }
 }
