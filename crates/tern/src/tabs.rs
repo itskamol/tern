@@ -17,6 +17,7 @@ use crate::files_panel_clip::DraggedRows;
 use crate::host_description::shorten;
 use crate::icons::{self, icon};
 use crate::indicator::Dot;
+use crate::prod_mark;
 use crate::shell::Shell;
 use crate::status_dot;
 use crate::tab_set::Heading;
@@ -62,6 +63,8 @@ pub fn bindings() -> Vec<KeyBinding> {
 pub struct TabInfo {
     /// What the tab is called and how many other panes it holds.
     pub heading: Heading,
+    /// The focused pane's Host is prod: the title shortens and the `PROD` mark follows it.
+    pub prod: bool,
     /// The session's output is being written to a file.
     pub logging: bool,
     /// Typing here, or receiving what is typed in another tab.
@@ -82,9 +85,32 @@ impl TabInfo {
         &self.heading.text
     }
 
+    /// The title as the strip draws it: cut once in the middle, to fewer characters when the
+    /// mark takes room beside it.
+    pub fn title(&self) -> String {
+        shorten(self.label(), title_chars(self.prod))
+    }
+
     /// The focused pane's dot.
     pub fn dot(&self) -> Dot {
         self.dots.get(self.front).copied().unwrap_or(Dot::Idle)
+    }
+}
+
+/// The narrowest a tab gets: dots, a few characters of title and the close mark.
+const MIN_WIDTH: f32 = 72.;
+/// How many characters a title keeps before the middle is cut.
+const TITLE_CHARS: usize = 18;
+/// What a character of the title takes, in points, at the strip's text size.
+const TITLE_CHAR_WIDTH: f32 = 7.5;
+
+/// The characters a title keeps: the mark's room comes off them, so the title shortens before
+/// the mark is dropped.
+fn title_chars(prod: bool) -> usize {
+    if prod {
+        TITLE_CHARS - (prod_mark::room() / TITLE_CHAR_WIDTH).ceil() as usize
+    } else {
+        TITLE_CHARS
     }
 }
 
@@ -260,7 +286,7 @@ fn pill_box(ix: usize) -> gpui::Stateful<gpui::Div> {
         .group("tab")
         .h(px(26.))
         .flex_shrink(1.)
-        .min_w(px(72.))
+        .min_w(px(MIN_WIDTH))
         .max_w(px(200.))
         .pl(px(10.))
         .pr(px(4.))
@@ -283,7 +309,7 @@ fn tab_pill(
     let popup = Surface::on(Ground::Popup, Fill::None);
     let dragged = DraggedTab {
         ix,
-        label: SharedString::from(shorten(tab.label(), 18)),
+        label: SharedString::from(shorten(tab.label(), TITLE_CHARS)),
         background: t.fill(popup),
         color: t.text_on(Text::Main, popup),
     };
@@ -297,6 +323,8 @@ fn tab_pill(
         .rounded(px(CONTROL_RADIUS))
         .cursor_pointer()
         .text_sm()
+        // The mark is never cut, so a prod tab keeps its room for it at the narrowest.
+        .when(tab.prod, |el| el.min_w(px(MIN_WIDTH + prod_mark::room())))
         .when(active, |el| {
             el.bg(t.row_active)
                 .text_color(t.text_on(Text::Main, tab_surface))
@@ -354,9 +382,11 @@ fn tab_pill(
                 .min_w_0()
                 .truncate()
                 .when(active, |el| el.font_weight(FontWeight::MEDIUM))
-                .child(SharedString::from(shorten(tab.label(), 18)))
+                .child(SharedString::from(tab.title()))
                 .into_any_element(),
         })
+        // After the title, which has already given up the room; never cut by the layout.
+        .when(tab.prod, |el| el.child(prod_mark::mark(t)))
         .when(tab.heading.others > 0, |el| {
             el.child(badge(format!("+{}", tab.heading.others).into(), active, t))
         })
@@ -432,7 +462,7 @@ pub fn status_words(dot: Dot) -> Option<&'static str> {
 }
 
 /// A tab as VoiceOver reads it: the title, then what the badges and the dot show.
-fn tab_label(tab: &TabInfo) -> String {
+pub(crate) fn tab_label(tab: &TabInfo) -> String {
     let dropped = tab
         .dots
         .iter()
@@ -449,7 +479,7 @@ fn tab_label(tab: &TabInfo) -> String {
         1 => format!("1{also} pane disconnected"),
         n => format!("{n}{also} panes disconnected"),
     };
-    let mut label = tab.label().to_owned();
+    let mut label = prod_mark::said(tab.label(), tab.prod);
     let more = format!("{} more panes", tab.heading.others);
     for (on, words) in [
         (tab.heading.others > 0, more.as_str()),

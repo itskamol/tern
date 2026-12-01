@@ -6,12 +6,15 @@ use crate::theme::surface::{Status as TextStatus, Surface, Text};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
-    SharedString, StatefulInteractiveElement, Styled, anchored, deferred, div, px,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Point, Role,
+    SharedString, StatefulInteractiveElement, Styled, Toggled, anchored, deferred, div, px,
 };
 
 use super::Shell;
+use crate::chrome_list::ChromeList;
+use crate::prod_mark;
 use crate::session::Status;
+use crate::tab_set::Paned as _;
 
 /// A tab's identity for as long as it is open; unlike its slot it survives reordering, and
 /// unlike its session it survives a change of the focused pane.
@@ -56,6 +59,28 @@ impl Broadcast {
     pub fn retain_open(&mut self, open: &[TabId]) -> bool {
         self.targets.retain(|t| open.contains(t));
         open.contains(&self.source) && !self.targets.is_empty()
+    }
+}
+
+/// One row of the receiver list: a Tab, and what is known of the Host its Focused pane is on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct BroadcastRow {
+    /// The Tab's slot.
+    pub ix: usize,
+    pub id: TabId,
+    pub label: String,
+    /// The Focused pane's Host is prod.
+    pub prod: bool,
+    /// The Focused pane's Session is connected, so it can take input.
+    pub live: bool,
+    /// Already a target.
+    pub on: bool,
+}
+
+impl BroadcastRow {
+    /// What VoiceOver reads: the Tab's name, then "production" when marked.
+    pub fn spoken(&self) -> String {
+        prod_mark::said(&self.label, self.prod)
     }
 }
 
@@ -189,7 +214,39 @@ impl Shell {
         false
     }
 
-    pub(super) fn render_broadcast_picker(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The receiver list as it is drawn: a row for each Tab but `source`, marked by the Host its
+    /// Focused pane is on.
+    pub(super) fn broadcast_rows(
+        &self,
+        source: TabId,
+        list: &ChromeList,
+        cx: &App,
+    ) -> Vec<BroadcastRow> {
+        self.tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| tab.id != source)
+            .map(|(ix, tab)| BroadcastRow {
+                ix,
+                id: tab.id,
+                label: tab.heading().text,
+                prod: list.is_prod(tab.front().host()),
+                live: tab
+                    .session()
+                    .is_some_and(|s| s.read(cx).status() == Status::Connected),
+                on: self
+                    .broadcast
+                    .as_ref()
+                    .is_some_and(|b| b.targets.contains(&tab.id)),
+            })
+            .collect()
+    }
+
+    pub(super) fn render_broadcast_picker(
+        &self,
+        list: &ChromeList,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let picker = self.broadcast_picker.as_ref()?;
         let t = self.theme;
         let source_label = self
@@ -226,24 +283,20 @@ impl Shell {
                         "What you type in {source_label} also goes to:"
                     ))),
             );
-        let mut any = false;
-        for (ix, tab) in self.tabs.iter().enumerate() {
-            let id = tab.id;
-            if id == picker.source {
-                continue;
-            }
-            any = true;
-            let live = tab
-                .session()
-                .is_some_and(|s| s.read(cx).status() == Status::Connected);
-            let on = self
-                .broadcast
-                .as_ref()
-                .is_some_and(|b| b.targets.contains(&id));
-            let label = tab.heading().text;
+        let rows = self.broadcast_rows(picker.source, list, cx);
+        let any = !rows.is_empty();
+        for row in rows {
+            let BroadcastRow {
+                ix, live, on, prod, ..
+            } = row;
+            let spoken = row.spoken();
+            let label = row.label;
             card = card.child(
                 div()
                     .id(("broadcast-target", ix))
+                    .role(Role::CheckBox)
+                    .aria_label(spoken)
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
                     .px(px(8.))
                     .py(px(6.))
                     .rounded(px(7.))
@@ -274,8 +327,11 @@ impl Shell {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .child(SharedString::from(label)),
+                            .flex()
+                            .items_center()
+                            .gap(px(prod_mark::GAP))
+                            .child(div().min_w_0().truncate().child(SharedString::from(label)))
+                            .when(prod, |el| el.child(prod_mark::mark(&t))),
                     )
                     .when(!live, |el| {
                         el.child(

@@ -35,6 +35,7 @@ fn info(dot: Dot) -> TabInfo {
             text: "web".into(),
             others: 0,
         },
+        prod: false,
         logging: false,
         broadcast: false,
         dots: vec![dot],

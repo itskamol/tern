@@ -194,8 +194,9 @@ fn saved_tabs_in_old_format_restore_and_keep_custom_title_everywhere() {
         1,
         "active slot restored"
     );
-    let strip_labels: Vec<String> = shell.read(|s, cx| {
-        s.tab_infos(cx)
+    let strip_labels: Vec<String> = shell.update(|s, window, cx| {
+        let list = s.chrome_list(window, cx);
+        s.tab_infos(&list, cx)
             .into_iter()
             .map(|info| info.label().to_owned())
             .collect()

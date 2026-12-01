@@ -8,9 +8,12 @@ use crate::theme::surface::{Status, Surface, Text};
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
-use gpui::{Div, Hsla, IntoElement, ParentElement, SharedString, Styled, div, px};
+use gpui::{
+    Div, Hsla, InteractiveElement as _, IntoElement, ParentElement, SharedString, Styled, div, px,
+};
 
 use crate::indicator::Dot;
+use crate::prod_mark;
 use crate::status_dot;
 use crate::theme::Theme;
 
@@ -64,11 +67,18 @@ pub fn format_latency(rtt: Duration) -> String {
     }
 }
 
+/// What the line says of the Host: its dialled address, and whether the Host is prod.
+#[derive(Debug, Clone, Copy)]
+pub struct Address<'a> {
+    pub label: &'a str,
+    pub prod: bool,
+}
+
 /// The strip for one tab; `elapsed` is `None` until the session has connected, `activity` is
 /// the Activity showing now, if any.
 pub fn render(
     t: &Theme,
-    label: &str,
+    address: Address<'_>,
     dot: Dot,
     latency: Option<Duration>,
     elapsed: Option<Duration>,
@@ -91,13 +101,29 @@ pub fn render(
         .border_color(t.hairline)
         .text_size(px(TEXT_SIZE))
         .text_color(t.muted)
+        // The address gives way to the mark: it is cut, the mark never is.
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .text_color(t.text)
-                .child(label.to_owned()),
+                .flex()
+                .items_center()
+                .gap(px(prod_mark::GAP))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(t.text)
+                        .child(address.label.to_owned()),
+                )
+                .when(address.prod, |el| {
+                    el.child(
+                        div()
+                            .flex_none()
+                            .debug_selector(|| "status-line-prod".into())
+                            .child(prod_mark::mark(t)),
+                    )
+                }),
         )
         // An Activity (ADR 0002) sits by the host, in the line's own type: quiet, not a banner.
         .when_some(activity, |row, text| {
