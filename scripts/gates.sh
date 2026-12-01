@@ -6,9 +6,10 @@
 #   scripts/gates.sh --deny          the same, then cargo-deny (the pre-push hook adds it)
 #   scripts/gates.sh --keep-going    run the gates after a failed one too
 #
-# About three minutes on a warm build: run it in the foreground and give it ten. A failed gate
-# says why (the files to format, clippy's first errors, the failed tests by name) and the gates
-# after it are not run. Full output: target/gate-*.log and target/test-gate.log.
+# About a minute on a warm build, and several after a dependency changed: run it in the
+# foreground and give it ten. A failed gate says why (the files to format, clippy's first
+# errors, the failed tests by name) and the gates after it are not run. Full output:
+# target/gate-*.log and target/test-gate.log.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_INCREMENTAL=0
