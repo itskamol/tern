@@ -298,6 +298,19 @@ impl Shell {
         self.activity.snackbars.showing_text()
     }
 
+    #[cfg(test)]
+    pub(crate) fn trigger_snackbar_action(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(run) = self.activity.snackbars.showing_action() else {
+            return false;
+        };
+        run(self, window, cx);
+        true
+    }
+
     pub(super) fn activity_list_open(&self) -> bool {
         self.activity.list_state == ListState::Open
     }

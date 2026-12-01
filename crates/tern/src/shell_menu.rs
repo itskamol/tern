@@ -245,7 +245,8 @@ impl Shell {
             .iter()
             .enumerate()
             .map(|(ix, tab)| {
-                let name = crate::tabs::middle_ellipsis(tab.title().unwrap_or(&tab.alias), 40);
+                let heading = tab.heading();
+                let name = crate::tabs::middle_ellipsis(&heading.text, 40);
                 let label = if ix == self.tabs.active() {
                     format!("{name}  ✓")
                 } else {
@@ -305,6 +306,22 @@ impl Shell {
             self.close_overlay(crate::main_area::Overlay::ContextMenu);
             cx.notify();
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn menu_labels(&self) -> Vec<String> {
+        self.context_menu
+            .as_ref()
+            .map(|menu| {
+                menu.items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Action { label, .. } => Some(label.to_string()),
+                        Item::Separator => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Closes the menu, then does what the chosen row does.

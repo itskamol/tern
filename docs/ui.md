@@ -66,6 +66,8 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Feature | Value | Source |
 | --- | --- | --- |
 | Menus / popovers | `menu-in` 0.14s, scale 0.96 + translateY −2, origin tracks anchor | §1.12 |
+| Tabs menu | each Tab named by its strip heading (person's title, else Focused pane's Host), middle-ellipsised at 40 chars, active Tab marked with `✓` | `tab_set.rs` (`Tab::heading`), `shell_menu.rs` |
+| Port forwards popover | 340 wide, 6 inset, 12 radius, 11 pt muted title `Port forwards on <Tab heading>` (person's title, else Focused pane's Host) | zeron `popover_card`, `tab_set.rs` (`Tab::heading`) |
 | Dialogs (password, host key) | `dialog-in` 0.18s, scale 0.96→1 | §1.12 |
 | Entrances | `fade-in` 0.5s cubic-bezier(0.16,1,0.3,1), translateY 4→0 | §1.12 |
 | Quick fades | 0.15s | §1.12 |
