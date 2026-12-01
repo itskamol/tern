@@ -10,9 +10,9 @@
 # passes says how many tests ran and how long they took.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# Two Session scenario tests wait for a question that names a file under TMPDIR, and a long
-# TMPDIR (a sandboxed agent session has one) wraps it across terminal lines. The per-user temp
-# folder is short.
+# Unix domain socket tests (agents::* and single_instance) bind sockets under TMPDIR, and
+# macOS caps sockaddr_un.sun_path at 104 bytes (SUN_LEN). A sandboxed agent session's TMPDIR
+# exceeds that; the per-user temp folder is short.
 tmp=${TMPDIR:-}
 if [ "$(uname -s)" = Darwin ] && [ "${#tmp}" -gt 64 ]; then
   TMPDIR=$(getconf DARWIN_USER_TEMP_DIR)

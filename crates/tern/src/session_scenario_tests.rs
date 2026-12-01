@@ -82,6 +82,7 @@ fn scene_with(auth: LinkAuth) -> Scene {
         Keeper::install_at(vault_path, cx);
         cx.set_global(CommandHistory::new(dir.path().join("history")));
     });
+    let widen = auth.password_command.is_some();
     let window = app.open_window(|window, cx| {
         let theme = crate::theme::Theme::zeron_dark().terminal(13.0, None);
         Host(Session::open(
@@ -97,9 +98,16 @@ fn scene_with(auth: LinkAuth) -> Scene {
     let session = window.read(|host, _| host.0.clone());
     let approved = dir.path().join("approved");
     app.update(|cx| {
-        session.update(cx, |s, _| {
+        session.update(cx, |s, cx| {
             *s.link.driver.approvals_mut() =
                 crate::password_command::Approvals::in_dir(Some(approved));
+            if widen {
+                // Wide enough that a password_command naming a path under any TMPDIR stays on
+                // one row instead of soft-wrapping across an 80-column boundary.
+                let rows = u16::try_from(s.terminal.read(cx).rows()).unwrap();
+                s.terminal
+                    .update(cx, |t, _| t.resize(2048, rows, 8.0, 16.0));
+            }
         })
     });
     Scene {
