@@ -37,7 +37,7 @@ pub struct SidebarInput<'a> {
 }
 
 /// What the Start page is worked out from, beside the Host descriptions the list holds.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct StartInput<'a> {
     /// The recent Hosts' names, newest first.
     pub recent: &'a [&'a str],

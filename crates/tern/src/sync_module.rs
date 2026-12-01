@@ -200,11 +200,12 @@ impl SyncModule {
         &self.state
     }
 
-    /// Sets whether a sync runs and what the pill reads, for a window test of the two states
-    /// that need a remote: a failure, and a wait for a choice after a conflict. A window test has
-    /// none to sync with. The wait for the vault is not set this way: a window test reaches it
-    /// as a person does, through [`SyncModule::configure`] and a poll with the vault locked. The
-    /// module's own transitions are tested through a fake remote in `sync_module_tests.rs`.
+    /// Sets whether a sync runs and what the pill reads, for a window test of a state only a
+    /// remote brings: a sync running, its outcome, a failure, a wait for a choice after a
+    /// conflict. A window test has no remote to sync with. The wait for the vault is not set this
+    /// way: a window test reaches it as a person does, through [`SyncModule::configure`] and a
+    /// poll with the vault locked. The module's own transitions are tested through a fake remote
+    /// in `sync_module_tests.rs`.
     #[cfg(test)]
     pub(crate) fn set_state_for_test(
         &mut self,

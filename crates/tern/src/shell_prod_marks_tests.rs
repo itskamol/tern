@@ -266,7 +266,8 @@ mod broadcast {
 
     #[test]
     fn a_row_that_is_connected_is_read_without_the_words_not_connected() {
-        // No window test can connect a Session, so the row is the value the list draws from.
+        // The Sessions these window tests open are idle, never connected, so the row is built by
+        // hand: the value the list draws from.
         let row = |label: &str, prod: bool, live: bool| BroadcastRow {
             ix: 0,
             label: label.into(),
