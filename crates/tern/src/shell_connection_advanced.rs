@@ -1,7 +1,7 @@
 //! The connection form's collapsed "Advanced" section, and the rule for when it opens by itself.
 
 use crate::theme::Theme;
-use crate::theme::surface::{Fill, Status, Surface, Text};
+use crate::theme::surface::{Fill, Mark, Status, Surface, Text};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -25,6 +25,11 @@ const CONTROL: [Surface; 2] = [Surface::POPUP, Surface::POPUP_FIELD];
 /// `text` on a control of the form, at rest and under the pointer.
 fn control_text(t: &Theme, text: Text) -> Hsla {
     t.text_on_each(text, &CONTROL)
+}
+
+/// The Advanced header's chevron, at rest and under the pointer: a mark, faint.
+fn chevron(t: &Theme) -> Hsla {
+    t.mark_on_each(Mark::Faint, &CONTROL)
 }
 
 /// True when a connection has any advanced value set, so editing it never hides one.
@@ -71,8 +76,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = &self.theme;
-        // The header's word and its chevron, at rest and under the pointer's hover fill.
-        let faint = control_text(t, Text::Secondary);
+        // The header's word, at rest and under the pointer's hover fill.
+        let word = control_text(t, Text::Secondary);
         let open = form.advanced_open;
         let header = div()
             .id("form-advanced")
@@ -93,14 +98,14 @@ impl Shell {
             .child(
                 icon(icons::CHEVRON_RIGHT)
                     .size(px(12.))
-                    .text_color(faint)
+                    .text_color(chevron(t))
                     .with_transformation(Transformation::rotate(percentage(if open {
                         0.25
                     } else {
                         0.
                     }))),
             )
-            .child(div().text_size(px(12.)).text_color(faint).child("Advanced"));
+            .child(div().text_size(px(12.)).text_color(word).child("Advanced"));
         div()
             .flex()
             .flex_col()
@@ -234,6 +239,25 @@ mod tests {
                     let r = ratio_on(&t, control_text(&t, text), on);
                     assert!(r >= 4.5, "{:?} {text:?} on {on:?}: {r:.2}", t.look());
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_advanced_chevron_is_the_faint_mark_at_rest_and_under_the_pointer() {
+        use crate::theme::tests::rgb_u32;
+        for t in every_look() {
+            let faint = match (t.light, t.increase_contrast) {
+                (true, false) => 0x797981,
+                (false, false) => 0x85858a,
+                // Increase contrast makes the faint mark the icon colour.
+                (true, true) => 0x62626a,
+                (false, true) => 0xa9a9ae,
+            };
+            assert_eq!(rgb_u32(chevron(&t)), faint, "{:?}", t.look());
+            for on in CONTROL {
+                let r = ratio_on(&t, chevron(&t), on);
+                assert!(r >= 3.0, "{:?} on {on:?}: {r:.2}", t.look());
             }
         }
     }
