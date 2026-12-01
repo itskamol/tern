@@ -34,6 +34,8 @@ pub enum Fill {
     Hover,
     /// The sidebar's filled row.
     Filled,
+    /// The `PROD` badge: the danger colour, solid, on any ground.
+    Danger,
     /// `Theme::row_active`: the active Tab, the picker's active row, a menu row under the
     /// pointer, a picked Files row.
     Active,
@@ -98,6 +100,8 @@ pub enum Text {
     MenuRow,
     /// A status colour used as plain text: its text shade.
     Plain(Status),
+    /// A word on a solid danger fill: white or near-black by the rule for text on an accent.
+    OnDanger,
     /// Not text: a dot, an icon, a Tab's close mark. Faint at full strength, held to 3:1.
     Mark,
 }
@@ -122,11 +126,12 @@ pub struct Surface {
 }
 
 const GROUNDS: [Ground; 3] = [Ground::Window, Ground::Popup, Ground::Terminal];
-const FILLS: [Fill; 18] = [
+const FILLS: [Fill; 19] = [
     Fill::None,
     Fill::Field,
     Fill::Hover,
     Fill::Filled,
+    Fill::Danger,
     Fill::Active,
     Fill::Card,
     Fill::CardField,
@@ -176,7 +181,10 @@ impl Surface {
     /// The texts that may be drawn here. Empty: the chrome draws no text on this surface.
     pub fn texts(self) -> &'static [Text] {
         if self.wash.is_some() {
-            return if Surface::on(self.ground, self.fill).texts().is_empty() {
+            // A solid fill takes no wash.
+            return if self.fill == Fill::Danger
+                || Surface::on(self.ground, self.fill).texts().is_empty()
+            {
                 &[]
             } else {
                 &[Main]
@@ -219,6 +227,7 @@ impl Surface {
                 &[Main, Muted, Secondary, Placeholder, DANGER, ACCENT, Mark]
             }
             (Ground::Window, Fill::Filled) => &[Main, Muted, Secondary, RowName, Mark],
+            (_, Fill::Danger) => &[Text::OnDanger],
             (Ground::Window, Fill::Active) => &[Main, Muted, Secondary, Placeholder, Mark],
             (Ground::Terminal, Fill::Active) => {
                 &[Main, Muted, Secondary, Placeholder, DANGER, ACCENT, Mark]
@@ -314,6 +323,7 @@ impl Theme {
             Fill::Field => flatten(self.ink(0.04), ground),
             Fill::Hover => flatten(self.row_hover, ground),
             Fill::Filled => flatten(self.ink(if self.light { 0.09 } else { 0.11 }), ground),
+            Fill::Danger => self.danger,
             Fill::Active | Fill::ButtonHover => flatten(self.row_active, ground),
             Fill::Card => flatten(self.ink(0.045), ground),
             Fill::CardField => flatten(self.row_hover, flatten(self.ink(0.045), ground)),
@@ -364,6 +374,7 @@ impl Theme {
             Text::Plain(Status::Warning) => self.shades.warning,
             Text::Plain(Status::Success) => self.shades.success,
             Text::Plain(Status::Accent) => self.shades.accent,
+            Text::OnDanger => super::on_accent_for(self.danger),
             Text::Mark => self.faint,
         }
     }

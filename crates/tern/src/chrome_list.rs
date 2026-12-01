@@ -5,6 +5,7 @@ use crate::connections::Connection;
 use crate::host_description::HostDescription;
 use crate::host_live::HostLive;
 use crate::indicator::Dot;
+use crate::prod_mark;
 use crate::sidebar;
 use crate::sync_module::SyncOutcome;
 
@@ -159,8 +160,14 @@ impl SidebarList {
                 Fill::None
             };
             let width = sidebar::row_inner_width(input.width, grouped);
-            let address = sidebar::fit_meta(&host, width, meta_size);
-            let name = sidebar::fit_name(&host.name, width, address.as_deref(), meta_size);
+            // The mark is fitted first: what it takes is not there for the address or the name.
+            let beside = if host.prod {
+                (width - prod_mark::room()).max(0.)
+            } else {
+                width
+            };
+            let address = sidebar::fit_meta(&host, beside, meta_size);
+            let name = sidebar::fit_name(&host.name, beside, address.as_deref(), meta_size);
             let tip = sidebar::tip(&host, address.as_deref()).map(str::to_owned);
             HostRow {
                 ix,

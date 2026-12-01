@@ -3,9 +3,12 @@
 
 use crate::host_description::HostDescription;
 
-/// A host row: the name, where it connects, and the Host's state, from the same answer as its dot.
+/// A host row: the name, "production" when it is marked, where it connects, and the Host's state, from the same answer as its dot.
 pub(super) fn host_label(host: &HostDescription) -> String {
     let mut label = host.name.clone();
+    if host.prod {
+        label.push_str(", production");
+    }
     if host.address != host.name {
         label.push_str(", ");
         label.push_str(&host.address);

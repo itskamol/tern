@@ -20,6 +20,7 @@ use crate::connections::{Connection, Spot};
 use crate::host_description::{HostDescription, shorten};
 use crate::icons::{self, icon};
 use crate::indicator::Dot;
+use crate::prod_mark;
 use crate::shell::Shell;
 use crate::status_dot;
 use crate::text_input::TextInput;
@@ -392,20 +393,29 @@ fn row(
             }),
         )
         .child(status_slot(ix, status, t))
+        // The name, and a prod Host's mark straight after it.
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_size(px(NAME_SIZE))
-                .line_height(px(17.))
-                .text_color(if active {
-                    t.text
-                } else {
-                    t.text.opacity(crate::theme::by_dpi(0.8, 0.9))
-                })
-                .child(name),
+                .flex()
+                .items_center()
+                .gap(px(prod_mark::GAP))
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_size(px(NAME_SIZE))
+                        .line_height(px(17.))
+                        .text_color(if active {
+                            t.text
+                        } else {
+                            t.text.opacity(crate::theme::by_dpi(0.8, 0.9))
+                        })
+                        .child(name),
+                )
+                .when(host.prod, |el| el.child(prod_mark::mark(t))),
         )
         // The meta is only drawn whole: `fit_meta` already dropped what would not fit, so the
         // name is what is shortened, never an address cut mid-octet.
@@ -554,6 +564,9 @@ mod a11y;
 #[path = "sidebar_drag.rs"]
 mod drag;
 
+#[cfg(test)]
+#[path = "sidebar_prod_tests.rs"]
+mod prod_tests;
 #[cfg(test)]
 #[path = "sidebar_tests.rs"]
 mod tests;
