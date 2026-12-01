@@ -146,6 +146,14 @@ impl ChromeList {
     }
 }
 
+impl ChromeList {
+    /// Whether the Host a Pane is named for is prod. A Pane whose name is no Saved connection's
+    /// has no group and no tags, so it never is.
+    pub fn is_prod(&self, name: &str) -> bool {
+        self.hosts.iter().any(|h| h.name == name && h.prod)
+    }
+}
+
 impl SidebarList {
     fn of(
         connections: &[Connection],

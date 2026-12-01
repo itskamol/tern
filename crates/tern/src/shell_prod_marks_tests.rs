@@ -1,0 +1,140 @@
+//! The `PROD` mark in the places beyond the sidebar: what a host picker row, a Start page
+//! recent row, a Tab, a broadcast row and the status line say of a prod Host, asked of the
+//! values they are drawn from.
+#![allow(clippy::unwrap_used)]
+
+use crate::connections::Connection;
+use crate::host_description::HostDescription;
+use crate::indicator::Dot;
+
+fn saved(name: &str, host: &str, tags: &[&str]) -> Connection {
+    Connection {
+        name: name.into(),
+        host: host.into(),
+        port: 22,
+        user: "deploy".into(),
+        tags: tags.iter().map(|t| (*t).into()).collect(),
+        ..Connection::default()
+    }
+}
+
+mod host_rows {
+    use super::*;
+
+    #[test]
+    fn a_picker_row_and_a_recent_row_read_the_name_then_production_then_the_address() {
+        let prod = HostDescription::saved(&saved("web", "10.0.0.5", &["Prod"]), None);
+        assert_eq!(prod.label(), "web, production, deploy@10.0.0.5");
+        let plain = HostDescription::saved(&saved("web", "10.0.0.5", &["eu"]), None);
+        assert_eq!(plain.label(), "web, deploy@10.0.0.5");
+    }
+
+    #[test]
+    fn an_address_that_repeats_the_name_is_read_once_and_the_state_is_left_out() {
+        let bare = HostDescription::unsaved("web", None, "web", 22, Some(Dot::Connected));
+        assert_eq!(bare.label(), "web");
+        let prod = HostDescription::saved(&saved("web", "web", &["prod"]), Some(Dot::Connected));
+        assert_eq!(prod.label(), "web, production, deploy@web");
+    }
+}
+
+mod tabs {
+    use super::*;
+    use crate::connections;
+    use crate::shell::testing::TestShell;
+    use crate::tabs::{self, TabInfo};
+
+    /// `names` open as Tabs, in order, on idle Sessions: no dial runs. `connections` are saved.
+    fn open(dir: &std::path::Path, saved: &[Connection], names: &[&str]) -> TestShell {
+        connections::save(dir, saved).unwrap();
+        let mut shell = TestShell::open(dir);
+        for name in names {
+            let spec = tern_ssh::ConnectSpec::parse("deploy@10.0.0.1").unwrap();
+            shell.update(|s, window, cx| {
+                s.open_tab(crate::session::Launch::SshIdle(spec), name, window, cx);
+            });
+        }
+        shell.draw();
+        shell
+    }
+
+    fn infos(shell: &mut TestShell) -> Vec<TabInfo> {
+        shell.update(|s, window, cx| {
+            let list = s.chrome_list(window, cx);
+            s.tab_infos(&list, cx)
+        })
+    }
+
+    fn catalog() -> Vec<Connection> {
+        vec![
+            saved("web", "10.0.0.5", &["prod"]),
+            saved("staging", "10.0.0.6", &["preprod"]),
+            saved("production-database-01", "10.0.0.7", &["PRODUCTION"]),
+        ]
+    }
+
+    #[test]
+    fn a_tab_is_prod_when_its_focused_panes_host_is_a_saved_prod_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        // `scratch` was opened from an address typed into the picker: no Saved connection.
+        let mut shell = open(dir.path(), &catalog(), &["web", "staging", "scratch"]);
+        let prod: Vec<bool> = infos(&mut shell).iter().map(|i| i.prod).collect();
+        assert_eq!(prod, [true, false, false]);
+    }
+
+    #[test]
+    fn a_tab_named_by_the_person_is_still_prod_by_its_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = open(dir.path(), &catalog(), &["web"]);
+        shell.update(|s, _, _| s.tabs.set_title(0, Some("deploys".into())));
+        let info = infos(&mut shell).remove(0);
+        assert!(info.prod);
+        assert_eq!(tabs::tab_label(&info), "deploys, production");
+    }
+
+    #[test]
+    fn a_split_tab_is_marked_by_its_focused_pane_not_by_the_other_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = open(dir.path(), &catalog(), &["web"]);
+        let first = shell.read(|s, _| s.focused_pane().unwrap());
+        let spec = tern_ssh::ConnectSpec::parse("deploy@10.0.0.2").unwrap();
+        shell.update(|s, window, cx| {
+            s.split_with(
+                first,
+                crate::split::Direction::Right,
+                crate::session::Launch::SshIdle(spec),
+                "staging",
+                window,
+                cx,
+            );
+        });
+        // The new pane, on `staging`, has the focus; `web` is prod but out of focus.
+        assert!(!infos(&mut shell)[0].prod);
+    }
+
+    #[test]
+    fn a_prod_tab_says_production_straight_after_its_title() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = open(dir.path(), &catalog(), &["web", "staging"]);
+        let labels: Vec<String> = infos(&mut shell).iter().map(tabs::tab_label).collect();
+        assert_eq!(labels, ["web, production", "staging"]);
+    }
+
+    #[test]
+    fn the_title_shortens_to_leave_room_for_the_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = open(
+            dir.path(),
+            &[saved("production-database-01", "10.0.0.7", &["prod"])],
+            &["production-database-01"],
+        );
+        let prod = infos(&mut shell).remove(0);
+        assert_eq!(prod.title(), "pro…base-01");
+        // The same name on a Host that is not prod keeps what it had.
+        let plain = TabInfo {
+            prod: false,
+            ..prod
+        };
+        assert_eq!(plain.title(), "produ…-database-01");
+    }
+}

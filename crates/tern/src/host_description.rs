@@ -63,6 +63,19 @@ impl HostDescription {
     }
 }
 
+impl HostDescription {
+    /// What VoiceOver reads for a row that lists the Host: its name, "production" when marked,
+    /// then its address (left out when it repeats the name). The state is the caller's to add.
+    pub fn label(&self) -> String {
+        let mut label = crate::prod_mark::said(&self.name, self.prod);
+        if self.address != self.name {
+            label.push_str(", ");
+            label.push_str(&self.address);
+        }
+        label
+    }
+}
+
 /// Writes an SSH address, omitting the user when absent and the port when it is 22.
 pub fn format_address(user: Option<&str>, host: &str, port: u16) -> String {
     let mut address = match user.filter(|user| !user.is_empty()) {

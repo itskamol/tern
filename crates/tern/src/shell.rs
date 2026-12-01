@@ -138,6 +138,9 @@ mod pane_host_tests;
 #[cfg(test)]
 #[path = "shell_pane_names_tests.rs"]
 mod pane_names_tests;
+#[cfg(test)]
+#[path = "shell_prod_marks_tests.rs"]
+mod prod_marks_tests;
 #[path = "shell_snippets.rs"]
 mod snippets_ui;
 #[cfg(test)]

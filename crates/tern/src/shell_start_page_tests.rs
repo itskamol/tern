@@ -8,9 +8,9 @@ use gpui::{px, size};
 
 use super::super::hostlist::Recent;
 use super::super::testing::TestShell;
-use super::recent_label;
 use crate::commands::ShortcutId;
 use crate::connections::{self, Connection};
+use crate::host_description::HostDescription;
 use crate::keymap::Keymap;
 use crate::start_page::StartPage;
 use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
@@ -41,7 +41,7 @@ fn page(shell: &mut TestShell) -> Option<StartPage> {
 }
 
 fn recent(page: &StartPage) -> Vec<String> {
-    page.recent.iter().map(recent_label).collect()
+    page.recent.iter().map(HostDescription::label).collect()
 }
 
 #[test]

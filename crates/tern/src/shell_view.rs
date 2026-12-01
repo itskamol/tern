@@ -22,11 +22,12 @@ use crate::host_live::HostLive;
 use crate::picker::{self, ToggleHostPicker};
 use crate::settings;
 use crate::sidebar;
+use crate::tab_set::Paned as _;
 use crate::tabs::{self, ActivateTab, CloseTab, NextTab, PrevTab, TabInfo};
 use crate::theme::UI_FONT;
 
 impl Shell {
-    pub(super) fn tab_infos(&self, cx: &App) -> Vec<TabInfo> {
+    pub(super) fn tab_infos(&self, list: &ChromeList, cx: &App) -> Vec<TabInfo> {
         self.tabs
             .iter()
             .map(|tab| {
@@ -35,6 +36,7 @@ impl Shell {
             })
             .map(|(tab, panes)| TabInfo {
                 heading: tab.heading(),
+                prod: list.is_prod(tab.front().host()),
                 logging: tab.session().is_some_and(|s| s.read(cx).is_logging()),
                 broadcast: self.is_broadcasting(tab.id),
                 dots: tabs::tab_dots(panes.iter().map(|p| p.session().map(|s| s.read(cx).dot()))),
@@ -108,9 +110,9 @@ impl Render for Shell {
         self.sync_sample(window, cx);
         self.sync_frame(window);
         let t = self.theme;
-        let infos = self.tab_infos(cx);
-        let strip = tabs::strip(&infos, self.tabs.active(), &self.tab_scroll, &t, cx);
         let chrome_list = self.chrome_list(window, cx);
+        let infos = self.tab_infos(&chrome_list, cx);
+        let strip = tabs::strip(&infos, self.tabs.active(), &self.tab_scroll, &t, cx);
         let sidebar = sidebar::render(
             &sidebar::SidebarState {
                 list: &chrome_list,

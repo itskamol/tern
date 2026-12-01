@@ -20,6 +20,16 @@ pub const GAP: f32 = 6.;
 /// digits by.
 const CAP_WIDTH: f32 = 0.68;
 
+/// What VoiceOver reads for a Host's name: the name, then "production" when the Host is marked.
+/// The one place the word is written, so a row, a Tab and a broadcast row say it alike.
+pub fn said(name: &str, prod: bool) -> String {
+    if prod {
+        format!("{name}, production")
+    } else {
+        name.to_owned()
+    }
+}
+
 /// What the mark takes of a row, beyond the name: its gap and its box, so a row can fit its
 /// texts to what is left.
 pub fn room() -> f32 {
