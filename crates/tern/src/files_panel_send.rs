@@ -4,7 +4,7 @@
 //! which reads from one connection and writes to the other, so nothing lands on the Mac's disk
 //! on the way. A target pane's SFTP channel is opened on demand, on that pane's own connection.
 
-use crate::theme::surface::{Fill, Ground, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Mark, Surface, Text};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -250,7 +250,7 @@ impl FilesPanel {
         };
         let here = self.model.dir().map(|d| d.cwd.as_str());
         let targets = self.model.send_targets(here);
-        // A row takes the active fill under the pointer; its texts are asked there.
+        // A row takes the active fill under the pointer: its texts hold at rest and there.
         let row_surface = Surface::on(Ground::Popup, Fill::Active);
         let item =
             |id: (&'static str, usize), glyph: &'static str, host: String, folder: String| {
@@ -266,13 +266,13 @@ impl FilesPanel {
                     .hover_fade(
                         format!("{}-{}", id.0, id.1),
                         gpui::transparent_black(),
-                        t.row_active,
+                        t.layer(Fill::Active),
                     )
                     .child(
                         icon(glyph)
                             .size(px(16.))
                             .flex_none()
-                            .text_color(t.text_on(Text::Icon, row_surface)),
+                            .text_color(t.mark_on_hover(Mark::Icon, Surface::POPUP, row_surface)),
                     )
                     .child(
                         div()
@@ -282,7 +282,11 @@ impl FilesPanel {
                             .child(
                                 div()
                                     .text_size(px(11.))
-                                    .text_color(t.text_on(Text::Secondary, row_surface))
+                                    .text_color(t.text_on_hover(
+                                        Text::Secondary,
+                                        Surface::POPUP,
+                                        row_surface,
+                                    ))
                                     .truncate()
                                     .child(SharedString::from(folder)),
                             ),
@@ -395,7 +399,8 @@ impl FilesPanel {
 }
 
 /// The button that opens Send to…, over the row's end while the row is hovered or picked. It
-/// floats, on the row's own colour, so Size and Modified stay under their titles.
+/// floats, on the row's own colour, so Size and Modified stay under their titles: its fill is
+/// laid over the row's, and the active fill over the row's under the pointer.
 pub(crate) fn send_button(
     ix: usize,
     selected: bool,
@@ -403,6 +408,13 @@ pub(crate) fn send_button(
     cx: &mut Context<FilesPanel>,
 ) -> gpui::Stateful<gpui::Div> {
     use crate::hover::Accessible as _;
+    let on = |fill| Surface::on(Ground::Terminal, fill);
+    let (rest, pointed) = if selected {
+        (on(Fill::Badge), on(Fill::Badge))
+    } else {
+        (on(Fill::DoubleHover), on(Fill::HoverBadge))
+    };
+    let t = *t;
     div()
         .id(("files-panel-send", ix))
         .absolute()
@@ -413,14 +425,13 @@ pub(crate) fn send_button(
         .items_center()
         .justify_center()
         .rounded(px(5.))
-        .bg(if selected { t.row_active } else { t.row_hover })
-        // Under the pointer the active fill, which its icon is asked on.
-        .hover(|s| s.bg(t.layer(Fill::Active)))
-        .icon_button("Send to\u{2026}", t)
+        .bg(t.layer(rest.fill))
+        .hover(move |s| s.bg(t.layer(pointed.fill)))
+        .icon_button("Send to\u{2026}", &t)
         .child(
             icon(icons::ARROW_UP)
                 .size(px(13.))
-                .text_color(t.text_on(Text::Icon, Surface::on(Ground::Terminal, Fill::Active)))
+                .text_color(t.mark_on_hover(Mark::Icon, rest, pointed))
                 // Solar's arrow-up, turned to point right: the arrow-right of the same set.
                 .with_transformation(gpui::Transformation::rotate(gpui::radians(
                     std::f32::consts::FRAC_PI_2,

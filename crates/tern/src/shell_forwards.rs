@@ -77,7 +77,7 @@ impl Shell {
             return;
         };
         let t = self.theme;
-        let colors = t.input_colors();
+        let colors = t.input_colors_on(crate::theme::Surface::POPUP_FIELD);
         let input = cx.new(|cx| {
             TextInput::new(
                 "-L 8080:db:5432  (-R, -D too)".to_owned(),

@@ -59,7 +59,7 @@ impl Shell {
             return;
         }
         let t = self.theme;
-        let colors = t.input_colors();
+        let colors = t.input_colors_on(crate::theme::Surface::CARD_FIELD);
         let token_input =
             cx.new(|cx| TextInput::new("ghp_… with the gist scope", true, colors, cx));
         let pass_input = cx.new(|cx| TextInput::new("Vault passphrase", true, colors, cx));

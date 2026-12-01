@@ -33,7 +33,13 @@ impl Shell {
         let id = tab.id;
         let current = tab.heading().text;
         let t = self.theme;
-        let colors = t.input_colors();
+        // A Tab renamed from its menu need not be the one in front.
+        let on = if ix == self.tabs.active() {
+            crate::theme::Surface::TAB_FIELD
+        } else {
+            crate::theme::Surface::WINDOW
+        };
+        let colors = t.input_colors_on(on);
         let input = cx.new(|cx| {
             let mut input = TextInput::new(tab.untitled().to_owned(), false, colors, cx);
             input.set_text(current, cx);

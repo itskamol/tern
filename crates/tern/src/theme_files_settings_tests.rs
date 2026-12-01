@@ -4,8 +4,8 @@ use super::surface::{Fill, Ground, Surface, Text};
 use super::{Theme, flatten, rgb_u32};
 
 #[test]
-fn special_files_and_settings_fills_are_listed_with_readable_text() {
-    for t in [Theme::zeron_light(), Theme::zeron_dark()] {
+fn the_files_and_settings_tints_are_listed_with_main_and_are_the_layers_their_sites_paint() {
+    for t in [super::tests::light(), Theme::zeron_dark()] {
         // Each named surface: listed with main, and the colour its draw site paints. The
         // clipboard row and the upload tint share a ground and an opacity, so the surface is
         // named, not found by its colour.
@@ -35,14 +35,6 @@ fn special_files_and_settings_fills_are_listed_with_readable_text() {
                 rgb_u32(flatten(overlay, background)),
                 "{surface:?}"
             );
-        }
-        for fill in [
-            Fill::Button,
-            Fill::ButtonHover,
-            Fill::ButtonSelected,
-            Fill::SyncHover,
-        ] {
-            assert!(Surface::all().any(|s| s == Surface::on(Ground::Window, fill)));
         }
     }
 }

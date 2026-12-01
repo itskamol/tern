@@ -1,0 +1,195 @@
+//! The list itself: for each opaque surface, the texts and the marks the chrome draws on it.
+//! The match is exhaustive, so a new ground or fill does not build until what it carries is
+//! listed here, and `Surface::all` walks every variant there is.
+
+use super::{Fill, Ground, Mark, Status, Surface, Text};
+
+use Mark::{Faint, Icon};
+use Text::{Main, MenuRow, Muted, Placeholder, RowName, Secondary, SyncWord, Title};
+
+const DANGER: Text = Text::Plain(Status::Danger);
+const WARNING: Text = Text::Plain(Status::Warning);
+const SUCCESS: Text = Text::Plain(Status::Success);
+const ACCENT: Text = Text::Plain(Status::Accent);
+/// The status colours on a mark: a connection's dot, a folder's icon, a picked box.
+const DANGER_MARK: Mark = Mark::Status(Status::Danger);
+const WARNING_MARK: Mark = Mark::Status(Status::Warning);
+const SUCCESS_MARK: Mark = Mark::Status(Status::Success);
+const ACCENT_MARK: Mark = Mark::Status(Status::Accent);
+
+/// What a status dot can be drawn as: the faint mark or a status colour.
+const DOTS: &[Mark] = &[Faint, DANGER_MARK, WARNING_MARK, SUCCESS_MARK, ACCENT_MARK];
+
+/// What one surface carries.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Listed {
+    pub(super) texts: &'static [Text],
+    pub(super) marks: &'static [Mark],
+}
+
+const fn both(texts: &'static [Text], marks: &'static [Mark]) -> Listed {
+    Listed { texts, marks }
+}
+
+const fn texts(texts: &'static [Text]) -> Listed {
+    Listed { texts, marks: &[] }
+}
+
+const fn marks(marks: &'static [Mark]) -> Listed {
+    Listed { texts: &[], marks }
+}
+
+const NOTHING: Listed = Listed {
+    texts: &[],
+    marks: &[],
+};
+
+/// Every mark a dot or a status icon can take, beside the faint one and the icon colour.
+const ALL_MARKS: &[Mark] = &[
+    Faint,
+    Icon,
+    DANGER_MARK,
+    WARNING_MARK,
+    SUCCESS_MARK,
+    ACCENT_MARK,
+];
+
+/// What `surface` carries. A washed surface carries main only, and only over a fill that
+/// carries text: a solid fill takes no wash.
+pub(super) fn listed(surface: Surface) -> Listed {
+    if surface.wash.is_some() {
+        let base = listed(Surface::on(surface.ground, surface.fill));
+        return if matches!(surface.fill, Fill::Danger | Fill::Accent) || base.texts.is_empty() {
+            NOTHING
+        } else {
+            texts(&[Main])
+        };
+    }
+    match (surface.ground, surface.fill) {
+        (Ground::Window, Fill::None) => both(
+            &[
+                Main,
+                Muted,
+                Secondary,
+                Placeholder,
+                Title,
+                RowName,
+                SyncWord,
+                DANGER,
+                WARNING,
+                SUCCESS,
+                ACCENT,
+            ],
+            ALL_MARKS,
+        ),
+        (Ground::Popup, Fill::None) => both(
+            &[
+                Main,
+                Muted,
+                Secondary,
+                Placeholder,
+                MenuRow,
+                DANGER,
+                WARNING,
+                SUCCESS,
+                ACCENT,
+            ],
+            ALL_MARKS,
+        ),
+        (Ground::Terminal, Fill::None) => both(
+            &[Main, Muted, Secondary, DANGER, WARNING, SUCCESS, ACCENT],
+            ALL_MARKS,
+        ),
+        (Ground::Window, Fill::Field) => both(&[Main, Muted, Placeholder], &[Faint, Icon]),
+        (Ground::Window, Fill::Hover) => {
+            both(&[Main, Muted, Secondary, Placeholder, RowName], DOTS)
+        }
+        (Ground::Popup, Fill::Hover) => both(
+            &[Main, Muted, Secondary, Placeholder, DANGER, ACCENT],
+            &[Faint, Icon],
+        ),
+        (Ground::Terminal, Fill::Hover) => both(
+            &[Main, Muted, Secondary, Placeholder, DANGER, ACCENT],
+            &[Faint, Icon, ACCENT_MARK],
+        ),
+        (Ground::Window, Fill::Filled) => both(&[Main, Muted, Secondary, RowName], DOTS),
+        (Ground::Terminal, Fill::Filled) => texts(&[Main, Muted]),
+        (_, Fill::Danger) => texts(&[Text::OnDanger]),
+        (_, Fill::Accent) => texts(&[Text::OnAccent]),
+        (Ground::Window, Fill::Active) => both(&[Main, Muted, Secondary, Placeholder], DOTS),
+        (Ground::Terminal, Fill::Active) => both(
+            &[Main, Muted, Secondary, Placeholder, DANGER, ACCENT],
+            &[Faint, Icon, ACCENT_MARK],
+        ),
+        (Ground::Popup, Fill::Active) => {
+            both(&[Main, Muted, Secondary, MenuRow, DANGER], ALL_MARKS)
+        }
+        (Ground::Window, Fill::Card) => both(
+            &[Main, Muted, Secondary, DANGER, WARNING, SUCCESS, ACCENT],
+            &[Faint],
+        ),
+        (Ground::Window, Fill::CardField) => both(&[Main, Muted, Placeholder], &[DANGER_MARK]),
+        // The danger mark holds 2.98:1 here in light: the Delete control's mark is the icon's.
+        (Ground::Window, Fill::CardControl) => marks(&[Icon]),
+        (Ground::Terminal, Fill::ClipboardControl) => marks(&[Icon]),
+        // A Tab's badge; its close mark under the pointer is main.
+        (
+            Ground::Window,
+            Fill::Badge | Fill::HoverBadge | Fill::DoubleHover | Fill::HoverOnActive,
+        ) => texts(&[Main]),
+        // The Send to… button on a Files row: its icon.
+        (Ground::Terminal, Fill::Badge | Fill::HoverBadge | Fill::DoubleHover) => marks(&[Icon]),
+        (Ground::Window, Fill::Control) => marks(&[Faint, Icon]),
+        // Muted cannot hold on a button laid on a card: its texts are main.
+        (Ground::Window, Fill::Button | Fill::ButtonHover) => texts(&[Main, DANGER]),
+        (Ground::Window, Fill::ButtonSelected | Fill::SegmentPicked) => texts(&[Main]),
+        (Ground::Window, Fill::SyncHover) => both(&[Main, Muted, SyncWord], ALL_MARKS),
+        // The faint mark cannot hold on the accent: a dot there takes the icon colour.
+        (Ground::Window, Fill::DropTarget) => both(
+            &[Main],
+            &[Icon, DANGER_MARK, WARNING_MARK, SUCCESS_MARK, ACCENT_MARK],
+        ),
+        (Ground::Terminal, Fill::Upload) => both(
+            &[Main, Muted, Secondary, DANGER, ACCENT],
+            &[Faint, Icon, ACCENT_MARK],
+        ),
+        (Ground::Terminal, Fill::UploadPicked) => {
+            // Muted cannot hold on the two tints in light: a picked row's size and date are main.
+            both(&[Main, DANGER], &[Icon, ACCENT_MARK])
+        }
+        (Ground::Window, Fill::SettingsNav) => texts(&[Main, Muted]),
+        (Ground::Terminal | Ground::Popup, Fill::TransferConflict | Fill::ConflictControl) => {
+            texts(&[Main])
+        }
+        (Ground::Terminal, Fill::ClipboardRow) => both(&[Main, Secondary], &[Faint, Icon]),
+        (Ground::Window, Fill::SettingsSearchHit | Fill::CardFieldSearchHit) => texts(&[Main]),
+        (Ground::Popup, Fill::Filled)
+        | (
+            Ground::Popup | Ground::Terminal,
+            Fill::Field
+            | Fill::Card
+            | Fill::CardField
+            | Fill::Control
+            | Fill::Button
+            | Fill::ButtonHover
+            | Fill::ButtonSelected
+            | Fill::SegmentPicked
+            | Fill::DropTarget
+            | Fill::SyncHover,
+        )
+        | (Ground::Popup, Fill::Badge | Fill::HoverBadge | Fill::DoubleHover)
+        | (Ground::Popup | Ground::Terminal, Fill::HoverOnActive | Fill::CardControl)
+        | (
+            Ground::Popup | Ground::Terminal,
+            Fill::SettingsNav | Fill::SettingsSearchHit | Fill::CardFieldSearchHit,
+        )
+        | (
+            Ground::Window,
+            Fill::TransferConflict | Fill::ConflictControl | Fill::ClipboardRow | Fill::Upload,
+        )
+        | (Ground::Popup, Fill::Upload)
+        | (Ground::Window | Ground::Popup, Fill::UploadPicked)
+        | (Ground::Popup, Fill::ClipboardRow)
+        | (Ground::Window | Ground::Popup, Fill::ClipboardControl) => NOTHING,
+    }
+}

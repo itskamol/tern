@@ -1,7 +1,7 @@
 //! Drawing a Files tab panel's login questions, connection failure card, and vault save offer.
 //! The login state machine lives in `panel_login.rs`; this module only turns its step into elements.
 
-use crate::theme::surface::{Status, Surface, Text};
+use crate::theme::surface::{Fill, Status, Surface, Text};
 
 use gpui::{
     AnyElement, Context, Focusable, IntoElement, ParentElement, SharedString,
@@ -163,7 +163,7 @@ impl FilesView {
                     .rounded(px(7.))
                     .border_1()
                     .border_color(t.border)
-                    .bg(t.row_hover)
+                    .bg(t.layer(Fill::Hover))
                     .child(input),
             );
         }

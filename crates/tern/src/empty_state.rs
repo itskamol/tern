@@ -5,7 +5,7 @@
 use gpui::{Div, ParentElement as _, SharedString, Styled as _, div, px};
 
 use crate::icons::{self, icon};
-use crate::theme::{Surface, Text, Theme};
+use crate::theme::{Mark, Surface, Text, Theme};
 
 /// What a list shows, given how many items exist and how many survive its filter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +45,7 @@ pub fn view(t: &Theme, on: Surface, glyph: &'static str, line: impl Into<SharedS
         .child(
             icon(glyph)
                 .size(px(24.))
-                .text_color(t.text_on(Text::Mark, on)),
+                .text_color(t.mark_on(Mark::Faint, on)),
         )
         .child(
             div()

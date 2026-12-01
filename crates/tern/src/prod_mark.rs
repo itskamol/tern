@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn the_badge_is_solid_danger_with_white_text_in_light_and_near_black_in_dark() {
-        let light = Theme::zeron_light();
+        let light = crate::theme::tests::light();
         assert_eq!(rgb(light.fill(BADGE)), rgb(light.danger));
         assert_eq!(rgb(light.text_on(Text::OnDanger, BADGE)), 0xff_ffff);
         assert!((ratio(&light) - 4.83).abs() < 0.01, "{}", ratio(&light));

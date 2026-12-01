@@ -1,7 +1,7 @@
 //! Pieces of the Files tab's window that stand apart from the panels: the buttons, what follows
 //! the pointer in a drag, the transfer list and the dialogs.
 
-use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Mark, Status, Surface, Text};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -36,7 +36,8 @@ pub(crate) fn drag_ghost(text: String) -> gpui::Div {
         .child(SharedString::from(text))
 }
 
-/// A small text button; unavailable ones are dimmed and ignore clicks.
+/// A small text button on `on`, the surface it sits on; unavailable ones are dimmed and ignore
+/// clicks. A plain one lays the hover fill over `on` under the pointer, a stack the list names.
 pub(crate) fn action(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
@@ -58,8 +59,13 @@ pub(crate) fn action(
                 .text_color(t.text_on(Text::OnAccent, Surface::on(on.ground, Fill::Accent)))
         })
         .when(!primary, |el| {
-            el.text_color(t.text_on(Text::Main, Surface::on(on.ground, Fill::Hover)))
-                .hover(|s| s.bg(t.layer(Fill::Hover)))
+            debug_assert!(
+                on.fill.hovered().is_some(),
+                "no hover is listed over {on:?}"
+            );
+            let pointed = Surface::on(on.ground, on.fill.hovered().unwrap_or(on.fill));
+            el.text_color(t.text_on_hover(Text::Main, on, pointed))
+                .hover(move |s| s.bg(t.layer(pointed.fill)))
         })
         .child(label.into())
 }
@@ -90,7 +96,7 @@ pub(crate) fn icon_button(id: String, glyph: &'static str, t: &Theme) -> gpui::S
         .child(
             icon(glyph)
                 .size(px(15.))
-                .text_color(t.text_on(Text::Icon, Surface::on(Ground::Terminal, Fill::Active))),
+                .text_color(t.mark_on(Mark::Icon, Surface::on(Ground::Terminal, Fill::Active))),
         )
 }
 
@@ -184,7 +190,7 @@ impl FilesView {
                     .rounded(px(7.))
                     .border_1()
                     .border_color(t.border)
-                    .bg(t.row_hover)
+                    .bg(t.layer(Fill::Hover))
                     .text_size(px(12.))
                     .child(input)
             }))

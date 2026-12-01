@@ -12,7 +12,7 @@ use themes::Scheme;
 
 #[path = "theme_surface.rs"]
 pub mod surface;
-pub use surface::{Surface, Text};
+pub use surface::{Mark, Surface, Text};
 
 /// Whether the window can blur the desktop behind it (macOS vibrancy). Windows and Linux
 /// compositors differ too much, so there the window is opaque.
@@ -142,7 +142,7 @@ pub struct Theme {
     pub text: Hsla,
     pub muted: Hsla,
     /// For marks only (a dot, an icon, a close mark), at full strength: a draw site asks for it
-    /// as `Text::Mark` on a surface, so it is not a field the drawing can read.
+    /// as `Mark::Faint` on a surface, so it is not a field the drawing can read.
     faint: Hsla,
     pub accent: Hsla,
     /// Text on an accent background, chosen to keep contrast (at least 4.5:1).
@@ -206,38 +206,25 @@ impl Theme {
         }
     }
 
-    /// The colours a text field draws with, on the search field's surface.
+    /// The colours a text field draws with on the search field (`Surface::SEARCH_FIELD`).
     pub fn input_colors(&self) -> crate::text_input::InputColors {
         self.input_colors_on(Surface::SEARCH_FIELD)
     }
 
-    /// The colours a text field draws with on `on`, the surface it sits on.
+    /// The colours a text field draws with on `on`, the surface it sits on: its text there and
+    /// over its selection, its placeholder there.
     pub fn input_colors_on(&self, on: Surface) -> crate::text_input::InputColors {
+        let selected = Surface {
+            wash: Some(surface::Wash::Selection),
+            ..on
+        };
         crate::text_input::InputColors {
-            text: self.text_on(Text::Main, on),
+            text: self.text_on_each(Text::Main, &[on, selected]),
             placeholder: self.text_on(Text::Placeholder, on),
             cursor: self.accent,
-            selection: self.accent.opacity(0.35),
+            selection: self.wash(surface::Wash::Selection),
+            on,
         }
-    }
-
-    /// This palette for macOS's Increase contrast: faint text as strong as muted, and edges
-    /// that keep WCAG's 3:1 for non-text against the shell (the default 8% hairline is nearer 1.2:1).
-    #[cfg(test)]
-    pub fn with_increased_contrast(self) -> Self {
-        Self::resolve(Look {
-            increase_contrast: true,
-            ..self.look()
-        })
-    }
-
-    /// The light palette.
-    #[cfg(test)]
-    pub fn zeron_light() -> Self {
-        Self::resolve(Look {
-            light: true,
-            ..Look::default()
-        })
     }
 
     /// The dark palette.
@@ -568,7 +555,7 @@ pub mod themes {
 
 #[cfg(test)]
 #[path = "theme_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "theme_files_settings_tests.rs"]

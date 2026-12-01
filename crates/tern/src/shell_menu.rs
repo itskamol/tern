@@ -361,11 +361,11 @@ impl Shell {
         let menu = self.context_menu.as_ref()?;
         let t = self.theme;
         let popup = Surface::on(Ground::Popup, Fill::None);
-        // A row takes the active fill under the pointer; its texts are asked there.
+        // A row takes the active fill under the pointer: its texts hold at rest and there.
         let row_surface = Surface::on(Ground::Popup, Fill::Active);
-        let row_text = t.text_on(Text::MenuRow, row_surface);
-        let danger_text = t.text_on(Text::Plain(Status::Danger), row_surface);
-        let muted_icon = t.text_on(Text::Muted, row_surface);
+        let row_text = t.text_on_hover(Text::MenuRow, popup, row_surface);
+        let danger_text = t.text_on_hover(Text::Plain(Status::Danger), popup, row_surface);
+        let muted_icon = t.text_on_hover(Text::Muted, popup, row_surface);
         let has_commands = menu.items.iter().any(|item| {
             matches!(
                 item,
@@ -426,7 +426,7 @@ impl Shell {
                             .hover_fade(
                                 format!("menu-item-{ix}"),
                                 gpui::transparent_black(),
-                                t.row_active,
+                                t.layer(Fill::Active),
                             )
                             .on_click(cx.listener(move |s, _, w, cx| s.run_menu_item(&run, w, cx)))
                             .child(icon(glyph).size(px(16.)).flex_none().text_color(

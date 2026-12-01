@@ -234,9 +234,9 @@ impl Shell {
                 .hover_fade(
                     format!("snippet-{n}"),
                     gpui::transparent_black(),
-                    t.row_active,
+                    t.layer(Fill::Active),
                 )
-                .when(n == active, |el| el.bg(t.row_active))
+                .when(n == active, |el| el.bg(t.layer(Fill::Active)))
                 .on_click(
                     cx.listener(move |shell, _, window, cx| shell.insert_snippet(ix, window, cx)),
                 )
@@ -252,9 +252,11 @@ impl Shell {
                         .min_w_0()
                         .truncate()
                         .text_xs()
-                        .text_color(
-                            t.text_on(Text::Muted, Surface::on(Ground::Popup, Fill::Active)),
-                        )
+                        .text_color(t.text_on_hover(
+                            Text::Muted,
+                            Surface::POPUP,
+                            Surface::on(Ground::Popup, Fill::Active),
+                        ))
                         .child(SharedString::from(snippets::preview(&s.command))),
                 )
         });
@@ -479,7 +481,7 @@ impl Shell {
             return;
         }
         let t = self.theme;
-        let colors = t.input_colors();
+        let colors = t.input_colors_on(crate::theme::Surface::POPUP_FIELD);
         let current = editing.and_then(|ix| self.snippets.items.get(ix).cloned());
         let mut field = |placeholder: &str, value: String| {
             cx.new(|cx| {

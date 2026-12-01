@@ -2,7 +2,7 @@
 //! The Files tab's window: two panels (source, path bar, column titles, rows, footer), the transfer
 //! list, and the dialogs. The state and what the buttons do live in `files_tab.rs`.
 
-use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Mark, Status, Surface, Text};
 
 use std::time::SystemTime;
 
@@ -113,44 +113,47 @@ impl FilesView {
         let active = self.active == side;
         let ready = p.state == State::Ready;
         let under_pointer = Surface::on(Ground::Terminal, Fill::Active);
-        let header = div()
-            .flex_none()
-            .px(px(10.))
-            .h(px(34.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .border_b_1()
-            .border_color(t.hairline)
-            .child(
-                div()
-                    .id(("files-source", side))
-                    .min_w_0()
-                    .h(px(24.))
-                    .px(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .rounded(px(7.))
-                    .cursor_pointer()
-                    .text_size(px(13.))
-                    .hover(|s| s.bg(t.layer(Fill::Active)))
-                    .child(
-                        icon(match p.target {
-                            Target::Mac => icons::HOME,
-                            Target::Host(_) => icons::SERVER,
-                        })
-                        .size(px(14.))
-                        .text_color(t.text_on(Text::Icon, under_pointer)),
-                    )
-                    .child(div().truncate().child(SharedString::from(p.target.label())))
-                    .child(
-                        icon(icons::CHEVRON_RIGHT)
-                            .size(px(12.))
-                            .text_color(t.text_on(Text::Mark, under_pointer)),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(side, cx))),
-            );
+        let header =
+            div()
+                .flex_none()
+                .px(px(10.))
+                .h(px(34.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .border_b_1()
+                .border_color(t.hairline)
+                .child(
+                    div()
+                        .id(("files-source", side))
+                        .min_w_0()
+                        .h(px(24.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(7.))
+                        .cursor_pointer()
+                        .text_size(px(13.))
+                        .hover(|s| s.bg(t.layer(Fill::Active)))
+                        .child(
+                            icon(match p.target {
+                                Target::Mac => icons::HOME,
+                                Target::Host(_) => icons::SERVER,
+                            })
+                            .size(px(14.))
+                            .text_color(t.mark_on_hover(
+                                Mark::Icon,
+                                Surface::TERMINAL,
+                                under_pointer,
+                            )),
+                        )
+                        .child(div().truncate().child(SharedString::from(p.target.label())))
+                        .child(icon(icons::CHEVRON_RIGHT).size(px(12.)).text_color(
+                            t.mark_on_hover(Mark::Faint, Surface::TERMINAL, under_pointer),
+                        ))
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(side, cx))),
+                );
         let path_bar = div()
             .flex_none()
             .px(px(8.))
@@ -178,9 +181,10 @@ impl FilesView {
                     .rounded(px(7.))
                     .border_1()
                     .border_color(t.border)
-                    .bg(t.row_hover)
+                    .bg(t.layer(Fill::Hover))
                     .overflow_hidden()
                     .text_size(px(12.))
+                    .text_color(t.text_on(Text::Main, Surface::on(Ground::Terminal, Fill::Hover)))
                     .child(p.path.clone()),
             )
             .child(
@@ -377,7 +381,7 @@ impl FilesView {
                         Target::Host(_) => icons::SERVER,
                     })
                     .size(px(14.))
-                    .text_color(t.text_on(Text::Icon, surface)),
+                    .text_color(t.mark_on(Mark::Icon, surface)),
                 )
                 .child(div().truncate().child(SharedString::from(target.label())))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -480,12 +484,15 @@ impl FilesView {
                         vec![e.clone()]
                     },
                 };
-                // Asked on the fill the row has when picked or under the pointer.
-                let surface = Surface::on(
-                    Ground::Terminal,
-                    if selected { Fill::Active } else { Fill::Hover },
-                );
-                let secondary = t.text_on(Text::Secondary, surface);
+                // On the active fill when picked, else at rest and on the hover fill under the
+                // pointer.
+                let on = |fill| Surface::on(Ground::Terminal, fill);
+                let (rest, pointed) = if selected {
+                    (on(Fill::Active), on(Fill::Active))
+                } else {
+                    (Surface::TERMINAL, on(Fill::Hover))
+                };
+                let detail = t.text_on_hover(Text::Muted, rest, pointed);
 
                 div()
                     .id(("files-row", side * 1_000_000 + ix))
@@ -521,9 +528,9 @@ impl FilesView {
                         .size(px(ICON_WIDTH))
                         .flex_none()
                         .text_color(if e.is_dir {
-                            t.text_on(Text::StatusMark(Status::Accent), surface)
+                            t.mark_on_hover(Mark::Status(Status::Accent), rest, pointed)
                         } else {
-                            t.text_on(Text::Icon, surface)
+                            t.mark_on_hover(Mark::Icon, rest, pointed)
                         }),
                     )
                     .child(
@@ -539,7 +546,7 @@ impl FilesView {
                             .flex_none()
                             .flex()
                             .justify_end()
-                            .text_color(secondary)
+                            .text_color(detail)
                             .child(SharedString::from(if e.is_dir {
                                 String::new()
                             } else {
@@ -551,7 +558,7 @@ impl FilesView {
                             .w(px(MODIFIED_WIDTH))
                             .flex_none()
                             .truncate()
-                            .text_color(secondary)
+                            .text_color(detail)
                             .child(SharedString::from(modified)),
                     )
                     .into_any_element()

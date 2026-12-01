@@ -23,7 +23,7 @@ use crate::status_dot;
 use crate::tab_set::Heading;
 use crate::text_input::TextInput;
 use crate::theme::surface::{Fill, Ground, Wash};
-use crate::theme::{CONTROL_RADIUS, Surface, Text, Theme};
+use crate::theme::{CONTROL_RADIUS, Mark, Surface, Text, Theme};
 
 actions!(tern, [CloseTab, NextTab, PrevTab]);
 
@@ -210,7 +210,7 @@ pub fn strip(
             .child(
                 icon(icons::CHEVRON_RIGHT)
                     .size(px(16.))
-                    .text_color(t.text_on(Text::Icon, Surface::WINDOW))
+                    .text_color(t.mark_on(Mark::Icon, Surface::WINDOW))
                     .with_transformation(gpui::Transformation::rotate(gpui::radians(
                         std::f32::consts::FRAC_PI_2,
                     ))),
@@ -308,7 +308,16 @@ fn tab_pill(
     let drop_fill = t.layer(Fill::DropTarget);
     let on_drop = t.text_on(Text::Main, Surface::on(Ground::Window, Fill::DropTarget));
     let renaming = tab.rename.clone();
-    let close_hover = t.text_on(Text::Main, tab_surface);
+    // The close button lays the hover fill over the Tab's under its own pointer.
+    let close_under = Surface::on(
+        Ground::Window,
+        if active {
+            Fill::HoverOnActive
+        } else {
+            Fill::DoubleHover
+        },
+    );
+    let close_hover = t.text_on(Text::Main, close_under);
     pill_box(ix)
         .role(Role::Tab)
         .aria_label(tab_label(tab))
@@ -323,12 +332,16 @@ fn tab_pill(
                 .max_w(px(MAX_WIDTH + prod_mark::room()))
         })
         .when(active, |el| {
-            el.bg(t.row_active)
+            el.bg(t.layer(Fill::Active))
                 .text_color(t.text_on(Text::Main, tab_surface))
         })
         .when(!active, |el| {
-            el.text_color(t.text_on(Text::Muted, tab_surface))
-                .hover_fade(format!("tab-{ix}"), gpui::transparent_black(), t.row_hover)
+            el.text_color(t.text_on_hover(Text::Muted, Surface::WINDOW, tab_surface))
+                .hover_fade(
+                    format!("tab-{ix}"),
+                    gpui::transparent_black(),
+                    t.layer(Fill::Hover),
+                )
         })
         // A click on a tab must not also start a window drag from the titlebar.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -364,7 +377,7 @@ fn tab_pill(
             MouseButton::Middle,
             cx.listener(move |shell, _, window, cx| shell.close_tab_at(ix, window, cx)),
         )
-        .child(pane_dots(ix, &tab.dots, t))
+        .child(pane_dots(ix, &tab.dots, active, t))
         .child(match renaming {
             Some(input) => div()
                 .flex_1()
@@ -406,14 +419,14 @@ fn tab_pill(
                 .items_center()
                 .justify_center()
                 .rounded(px(5.))
-                .text_color(t.text_on(Text::Mark, tab_surface))
+                .text_color(t.mark_on(Mark::Faint, tab_surface))
                 .invisible()
                 .group_hover("tab", |s| s.visible())
                 .when(active, |el| el.visible())
                 .hover_fade(
                     format!("tab-close-{ix}"),
                     gpui::transparent_black(),
-                    t.row_hover,
+                    t.layer(close_under.fill),
                 )
                 .hover(move |s| s.text_color(close_hover))
                 .group_drag_over::<DraggedTab>("tab", move |s| s.text_color(on_drop))
@@ -498,7 +511,7 @@ fn badge(text: SharedString, active: bool, t: &Theme) -> impl IntoElement + use<
         .px(px(5.))
         .py(px(1.))
         .rounded(px(3.))
-        .bg(t.row_active)
+        .bg(t.layer(Fill::Active))
         .text_color(color)
         .when(!active, |el| {
             el.group_hover("tab", move |s| s.text_color(hover_text))
@@ -507,20 +520,29 @@ fn badge(text: SharedString, active: bool, t: &Theme) -> impl IntoElement + use<
         .child(text)
 }
 
-/// The tab's dots side by side, half a dot apart.
-fn pane_dots(ix: usize, dots: &[Dot], t: &Theme) -> impl IntoElement + use<> {
+/// The tab's dots side by side, half a dot apart: on the active fill, or on the window colour
+/// and the hover fill under the pointer; a drag that would land on the Tab lays the drop
+/// target under them.
+fn pane_dots(ix: usize, dots: &[Dot], active: bool, t: &Theme) -> impl IntoElement + use<> {
+    let on = |fill| Surface::on(Ground::Window, fill);
+    let drop = on(Fill::DropTarget);
+    let t = *t;
     div()
         .flex_none()
         .flex()
         .items_center()
         .gap(px(status_dot::SIZE / 2.0))
-        .children(dots.iter().enumerate().map(|(n, dot)| {
-            status_dot::draw(
-                SharedString::from(format!("tab-dot-{ix}-{n}")),
-                *dot,
-                status_dot::SIZE,
-                t,
-            )
+        .children(dots.iter().enumerate().map(move |(n, &dot)| {
+            let color = if active {
+                dot.color(&t, on(Fill::Active))
+            } else {
+                dot.color_on_hover(&t, Surface::WINDOW, on(Fill::Hover))
+            };
+            let on_drop = dot.color(&t, drop);
+            let disc = status_dot::disc(dot, status_dot::SIZE, color)
+                .group_drag_over::<DraggedTab>("tab", move |s| status_dot::paint(s, dot, on_drop))
+                .group_drag_over::<DraggedRows>("tab", move |s| status_dot::paint(s, dot, on_drop));
+            status_dot::breathe(SharedString::from(format!("tab-dot-{ix}-{n}")), dot, disc)
         }))
 }
 

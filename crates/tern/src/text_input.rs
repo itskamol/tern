@@ -5,10 +5,10 @@ use std::ops::Range;
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, FocusHandle, Focusable, GlobalElementId, Hsla, KeyBinding, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div,
-    fill, point, prelude::*, px, relative, size,
+    EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine,
+    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill,
+    point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::*;
 
@@ -70,16 +70,9 @@ pub fn bindings() -> Vec<KeyBinding> {
     .collect()
 }
 
-/// Field colours, from tern's theme. The shell also installs the current ones as a global.
-#[derive(Debug, Clone, Copy)]
-pub struct InputColors {
-    pub text: Hsla,
-    pub placeholder: Hsla,
-    pub cursor: Hsla,
-    pub selection: Hsla,
-}
-
-impl gpui::Global for InputColors {}
+#[path = "text_input_colors.rs"]
+mod colors;
+pub use colors::{FieldTheme, InputColors};
 
 pub struct TextInput {
     focus_handle: FocusHandle,
@@ -580,12 +573,8 @@ impl Element for TextElement {
         let selected_range = input.shown_offset(input.selected_range.start)
             ..input.shown_offset(input.selected_range.end);
         let cursor = input.shown_offset(input.cursor_offset());
-        // The window's current colours win over those the field was built with, so open
-        // fields follow an appearance change.
-        let colors = cx
-            .try_global::<InputColors>()
-            .copied()
-            .unwrap_or(input.colors);
+        // The window's current palette, asked on the field's own surface.
+        let colors = colors::current(cx.try_global::<FieldTheme>(), input.colors);
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {

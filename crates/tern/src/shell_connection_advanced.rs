@@ -32,7 +32,9 @@ pub(super) fn in_use(c: &Connection) -> bool {
 impl Shell {
     /// A blank port-forward row, focused.
     pub(super) fn add_forward_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let colors = self.theme.input_colors();
+        let colors = self
+            .theme
+            .input_colors_on(crate::theme::Surface::POPUP_FIELD);
         let input = cx.new(|cx| TextInput::new(FORWARD_HINT.to_owned(), false, colors, cx));
         window.focus(&input.focus_handle(cx), cx);
         if let Some(form) = self.form.as_mut() {

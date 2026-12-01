@@ -17,7 +17,8 @@ use crate::text_input::TextInput;
 use crate::theme::surface::{Fill, Ground, Surface};
 use crate::transfers::Finished;
 
-/// A name field sits on a picked row, with no fill of its own.
+/// A name field sits on the active fill (a picked row, or the new-folder row), with no fill of
+/// its own.
 const EDIT_FIELD: Surface = Surface::on(Ground::Terminal, Fill::Active);
 
 impl FilesPanel {

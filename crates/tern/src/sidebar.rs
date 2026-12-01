@@ -5,7 +5,7 @@
 //! a footer with the Sync pill and settings. Every row action lives in the menu a right-click or
 //! a control-click opens.
 
-use crate::theme::surface::{Fill, Ground, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Mark, Surface, Text};
 
 use crate::hover::Accessible as _;
 use crate::hover::HoverFade as _;
@@ -226,8 +226,16 @@ fn empty_state(t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 .justify_center()
                 .rounded(px(8.))
                 .text_size(px(13.))
-                .hover_fade("import-ssh-config", t.row_hover, t.row_active)
-                .text_color(t.text_on(Text::Main, Surface::on(Ground::Window, Fill::Hover)))
+                .hover_fade(
+                    "import-ssh-config",
+                    t.layer(Fill::Hover),
+                    t.layer(Fill::Active),
+                )
+                .text_color(t.text_on_hover(
+                    Text::Main,
+                    Surface::on(Ground::Window, Fill::Hover),
+                    Surface::on(Ground::Window, Fill::Active),
+                ))
                 .on_click(cx.listener(|s, _, w, cx| s.open_import(w, cx)))
                 .child("Import from ~/.ssh/config…"),
         )
@@ -247,13 +255,13 @@ fn search_field(
             .items_center()
             .gap(px(8.))
             .rounded(px(8.))
-            .bg(t.ink(0.04))
+            .bg(t.layer(Fill::Field))
             .text_size(px(13.))
             .on_key_down(cx.listener(Shell::on_search_key))
             .child(
                 icon(icons::SEARCH)
                     .size(px(13.))
-                    .text_color(t.text_on(Text::Icon, Surface::SEARCH_FIELD)),
+                    .text_color(t.mark_on(Mark::Icon, Surface::SEARCH_FIELD)),
             )
             .child(div().flex_1().min_w_0().child(input.clone())),
     )
@@ -332,7 +340,12 @@ fn section_header(
 }
 
 /// The leading 13 pt slot: a 6 pt dot for the Host's state, none when it has no Session.
-fn status_slot(ix: usize, status: Option<Dot>, t: &Theme) -> impl IntoElement + use<> {
+fn status_slot(
+    ix: usize,
+    status: Option<Dot>,
+    filled: bool,
+    t: &Theme,
+) -> impl IntoElement + use<> {
     div()
         .flex_none()
         .size(px(DOT_SLOT))
@@ -344,7 +357,7 @@ fn status_slot(ix: usize, status: Option<Dot>, t: &Theme) -> impl IntoElement + 
                 SharedString::from(format!("host-dot-{ix}")),
                 dot,
                 crate::theme::fit(DOT_SLOT, status_dot::SIZE),
-                t,
+                colors::row_dot(t, dot, filled),
             ))
         })
 }
@@ -416,7 +429,7 @@ fn row(
                 }
             }),
         )
-        .child(status_slot(ix, status, t))
+        .child(status_slot(ix, status, filled, t))
         .child(
             div()
                 .flex_1()
@@ -452,7 +465,7 @@ fn row(
 
 /// zeron's footer: a pill on the left (here: sync) and the settings gear on the right.
 fn footer(pill: &SyncPill, t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    // The pill takes its hover fill under the pointer; its word and icon are asked there.
+    // The pill takes its hover fill under the pointer: its word and icon hold at rest and there.
     let sync_hover = Surface::on(Ground::Window, Fill::SyncHover);
     div()
         .px(px(8.))
@@ -475,25 +488,25 @@ fn footer(pill: &SyncPill, t: &Theme, cx: &mut Context<Shell>) -> impl IntoEleme
                 .rounded(px(8.))
                 .text_size(px(13.))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(t.text_on(Text::SyncWord, sync_hover))
+                .text_color(t.text_on_hover(Text::SyncWord, Surface::WINDOW, sync_hover))
                 .hover_fade(
                     "footer-sync",
                     gpui::transparent_black(),
                     t.layer(Fill::SyncHover),
                 )
                 .on_click(cx.listener(|s, _, w, cx| s.open_settings_at_sync(w, cx)))
-                .child(
-                    icon(icons::CLOUD)
-                        .size(px(16.))
-                        .text_color(t.text_on(Text::Icon, sync_hover)),
-                )
+                .child(icon(icons::CLOUD).size(px(16.)).text_color(t.mark_on_hover(
+                    Mark::Icon,
+                    Surface::WINDOW,
+                    sync_hover,
+                )))
                 .child("Sync")
                 .when_some(pill.dot, |el, dot| {
                     el.child(status_dot::draw(
                         "footer-sync-dot",
                         dot,
                         status_dot::SIZE,
-                        t,
+                        dot.color_on_hover(t, Surface::WINDOW, sync_hover),
                     ))
                 }),
         )
@@ -526,7 +539,7 @@ pub fn icon_button(
         .child(
             icon(path)
                 .size(px(crate::theme::fit(box_size, icon_size)))
-                .text_color(t.text_on(Text::Icon, Surface::on(Ground::Window, Fill::Control))),
+                .text_color(t.mark_on(Mark::Icon, Surface::on(Ground::Window, Fill::Control))),
         )
 }
 
