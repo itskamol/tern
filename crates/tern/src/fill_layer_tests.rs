@@ -34,6 +34,11 @@ fn stacked(t: &Theme, fill: Fill) -> Option<Vec<Hsla>> {
         Fill::DropBadge => vec![t.accent.opacity(0.25), t.row_active],
         Fill::ClipboardControl => vec![t.accent.opacity(0.08), t.row_hover],
         Fill::UploadPicked => vec![t.accent.opacity(0.08), t.row_active],
+        Fill::UploadHover => vec![t.accent.opacity(0.08), t.row_hover],
+        Fill::UploadClipboard => vec![t.accent.opacity(0.08), t.accent.opacity(0.08)],
+        Fill::UploadClipboardControl => {
+            vec![t.accent.opacity(0.08), t.accent.opacity(0.08), t.row_hover]
+        }
         Fill::DoubleHover => vec![t.row_hover, t.row_hover],
         Fill::HoverOnActive => vec![t.row_active, t.row_hover],
         Fill::ConflictControl => vec![t.warning.opacity(0.08), t.row_hover],

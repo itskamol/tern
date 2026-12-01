@@ -14,12 +14,7 @@ use crate::files_panel_model::Edit;
 use crate::files_panel_send::SendTo;
 use crate::files_tab_copy::local_entry;
 use crate::text_input::TextInput;
-use crate::theme::surface::{Fill, Ground, Surface};
 use crate::transfers::Finished;
-
-/// A name field sits on the active fill (a picked row, or the new-folder row), with no fill of
-/// its own.
-const EDIT_FIELD: Surface = Surface::on(Ground::Terminal, Fill::Active);
 
 impl FilesPanel {
     /// The New folder control: a folder row opens at the top with a field for its name.
@@ -27,7 +22,7 @@ impl FilesPanel {
         if self.load() != Load::Ready || !self.model.start_new_folder() {
             return;
         }
-        let colors = self.theme.input_colors_on(EDIT_FIELD);
+        let colors = crate::files_panel_view::colors::edit_field(&self.theme);
         let input = cx.new(|cx| TextInput::new("New folder", false, colors, cx));
         window.focus(&input.read(cx).focus_handle(cx), cx);
         self.edit_input = Some(input);
@@ -39,7 +34,7 @@ impl FilesPanel {
         let Some(path) = self.model.start_rename() else {
             return;
         };
-        let colors = self.theme.input_colors_on(EDIT_FIELD);
+        let colors = crate::files_panel_view::colors::edit_field(&self.theme);
         let input = cx.new(|cx| {
             let mut input = TextInput::new("Name", false, colors, cx);
             input.set_text(tern_ssh::file_name(&path).to_owned(), cx);

@@ -198,6 +198,10 @@ pub(super) fn listed(surface: Surface) -> Listed {
             texts(&[Main])
         }
         (Ground::Terminal, Fill::ClipboardRow) => both(&[Main, Secondary], &[Faint, Icon]),
+        // The shell-folder line's box under an upload.
+        (Ground::Terminal, Fill::UploadHover) => texts(&[Main]),
+        (Ground::Terminal, Fill::UploadClipboard) => both(&[Main, Secondary], &[Icon]),
+        (Ground::Terminal, Fill::UploadClipboardControl) => marks(&[Icon]),
         (Ground::Window, Fill::SettingsSearchHit | Fill::CardFieldSearchHit) => texts(&[Main]),
         (Ground::Popup, Fill::Filled)
         | (
@@ -220,11 +224,11 @@ pub(super) fn listed(surface: Surface) -> Listed {
             Ground::Popup | Ground::Terminal,
             Fill::SettingsNav | Fill::SettingsSearchHit | Fill::CardFieldSearchHit,
         )
+        | (Ground::Window, Fill::TransferConflict | Fill::ConflictControl | Fill::ClipboardRow)
         | (
-            Ground::Window,
-            Fill::TransferConflict | Fill::ConflictControl | Fill::ClipboardRow | Fill::Upload,
+            Ground::Window | Ground::Popup,
+            Fill::Upload | Fill::UploadHover | Fill::UploadClipboard | Fill::UploadClipboardControl,
         )
-        | (Ground::Popup, Fill::Upload)
         | (Ground::Window | Ground::Popup, Fill::UploadPicked)
         | (Ground::Popup, Fill::ClipboardRow)
         | (Ground::Window | Ground::Popup, Fill::ClipboardControl) => NOTHING,

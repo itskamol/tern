@@ -110,6 +110,14 @@ walked! {
         /// A picked Files row while files from Finder are dragged over the panel: the active
         /// fill over the upload tint.
         UploadPicked,
+        /// The shell-folder line's box while files from Finder are dragged over the panel: the
+        /// hover fill over the upload tint.
+        UploadHover,
+        /// The Files panel's clipboard row under the upload tint.
+        UploadClipboard,
+        /// A control under the pointer on the clipboard row under the upload tint: the hover
+        /// fill over it.
+        UploadClipboardControl,
         /// The Sync pill under the pointer.
         SyncHover,
         /// The Settings sidebar's picked page.
@@ -136,6 +144,7 @@ impl Fill {
             Fill::None => Some(Fill::Hover),
             Fill::TransferConflict => Some(Fill::ConflictControl),
             Fill::ClipboardRow => Some(Fill::ClipboardControl),
+            Fill::UploadClipboard => Some(Fill::UploadClipboardControl),
             Fill::Field
             | Fill::Hover
             | Fill::Filled
@@ -159,6 +168,8 @@ impl Fill {
             | Fill::DropTarget
             | Fill::Upload
             | Fill::UploadPicked
+            | Fill::UploadHover
+            | Fill::UploadClipboardControl
             | Fill::SyncHover
             | Fill::SettingsNav
             | Fill::ConflictControl
@@ -181,7 +192,8 @@ impl Fill {
             Fill::ClipboardControl => Some(Fill::ClipboardRow),
             Fill::HoverBadge => Some(Fill::Hover),
             Fill::DropBadge => Some(Fill::DropTarget),
-            Fill::UploadPicked => Some(Fill::Upload),
+            Fill::UploadPicked | Fill::UploadHover | Fill::UploadClipboard => Some(Fill::Upload),
+            Fill::UploadClipboardControl => Some(Fill::UploadClipboard),
             Fill::DoubleHover => Some(Fill::Hover),
             Fill::HoverOnActive => Some(Fill::Active),
             Fill::ConflictControl => Some(Fill::TransferConflict),
@@ -406,7 +418,9 @@ impl Theme {
             | Fill::ClipboardControl
             | Fill::DoubleHover
             | Fill::HoverOnActive
-            | Fill::ConflictControl => self.row_hover,
+            | Fill::ConflictControl
+            | Fill::UploadHover
+            | Fill::UploadClipboardControl => self.row_hover,
             Fill::Filled => self.ink(if self.light { 0.09 } else { 0.11 }),
             Fill::Danger => self.danger,
             Fill::Accent => self.accent,
@@ -427,7 +441,7 @@ impl Theme {
             Fill::SyncHover => self.ink(0.09),
             Fill::SettingsNav => self.ink(if self.light { 0.06 } else { 0.11 }),
             Fill::TransferConflict => self.warning.opacity(0.08),
-            Fill::ClipboardRow => self.accent.opacity(0.08),
+            Fill::ClipboardRow | Fill::UploadClipboard => self.accent.opacity(0.08),
             Fill::SettingsSearchHit | Fill::CardFieldSearchHit => self.accent.opacity(0.22),
         }
     }

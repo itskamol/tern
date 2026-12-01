@@ -4,7 +4,7 @@
 //! `files_panel_model.rs`.
 
 #[path = "files_panel_colors.rs"]
-mod colors;
+pub(crate) mod colors;
 
 use crate::theme::surface::{Fill, Ground, Mark, Status, Surface, Text};
 
@@ -114,10 +114,7 @@ impl FilesPanel {
                     .bg(t.layer(Fill::Hover))
                     .font_family(MONO_FONT)
                     .text_size(px(10.))
-                    .text_color(t.text_on(
-                        Text::Main,
-                        Surface::on(Ground::Terminal, Fill::Hover),
-                    ))
+                    .text_color(t.text_on_each(Text::Main, &colors::SNIPPET))
                     .child(SharedString::from(SNIPPET)),
             )
             .child(
@@ -319,7 +316,7 @@ impl FilesPanel {
 
     /// A name being typed. It is on the active fill (a picked row being renamed, or the
     /// new-folder row), so it takes no fill of its own: a field fill over the active fill is a
-    /// surface where muted placeholder text falls short.
+    /// surface where muted placeholder text falls short. Its colours: `colors::edit_field`.
     fn edit_field(&self, input: Entity<TextInput>) -> AnyElement {
         let t = self.theme;
         div()
@@ -355,10 +352,7 @@ impl FilesPanel {
                 icon(icons::FOLDER)
                     .size(px(ICON_WIDTH))
                     .flex_none()
-                    .text_color(t.mark_on(
-                        Mark::Status(Status::Accent),
-                        Surface::on(Ground::Terminal, Fill::Active),
-                    )),
+                    .text_color(colors::Row { picked: true }.icon(&t, true)),
             )
             .child(self.edit_field(input))
             .child(div().w(px(SIZE_WIDTH)).flex_none())

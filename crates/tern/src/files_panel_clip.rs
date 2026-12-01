@@ -4,7 +4,7 @@
 //! holds the entries and the connection they are read over, and forgets them when that pane
 //! closes or reconnects.
 
-use crate::theme::surface::{Fill, Ground, Mark, Surface, Text};
+use crate::theme::surface::{Fill, Mark, Text};
 
 use std::sync::Arc;
 
@@ -17,6 +17,7 @@ use tern_ssh::{FileEntry, FileSource};
 
 use crate::files_panel::FilesPanel;
 use crate::files_panel_send::{SendTo, already_in};
+use crate::files_panel_view::colors::{CLIP, CLIP_CONTROL};
 use crate::files_tab_parts::{action, drag_ghost};
 use crate::hover::Accessible as _;
 use crate::icons::{self, icon};
@@ -178,7 +179,7 @@ impl FilesPanel {
         let dir = self.folder_shown()?;
         let pasteable = !already_in(c.source.id(), &c.entries, to.id(), &dir);
         let t = self.theme;
-        let clip_row = Surface::on(Ground::Terminal, Fill::ClipboardRow);
+        let clip_row = CLIP[0];
         let route = if pasteable {
             format!("{}:{} \u{2192} {}:{dir}", c.host, c.dir, self.name())
         } else {
@@ -201,20 +202,21 @@ impl FilesPanel {
                     icon(icons::COPY)
                         .size(px(14.))
                         .flex_none()
-                        .text_color(t.mark_on(Mark::Icon, clip_row)),
+                        .text_color(t.mark_on_each(Mark::Icon, &CLIP)),
                 )
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .text_size(px(12.))
+                        .text_color(t.text_on_each(Text::Main, &CLIP))
                         .child(div().truncate().child(SharedString::from(what(&c.entries))))
                         .child(
                             div()
                                 .id("files-panel-clip-route")
                                 .truncate()
                                 .text_size(px(11.))
-                                .text_color(t.text_on(Text::Secondary, clip_row))
+                                .text_color(t.text_on_each(Text::Secondary, &CLIP))
                                 .hint(route.clone(), &t)
                                 .child(SharedString::from(route)),
                         ),
@@ -237,10 +239,11 @@ impl FilesPanel {
                         .cursor_pointer()
                         .hover(|s| s.bg(t.layer(Fill::ClipboardControl)))
                         .icon_button("Forget", &t)
-                        .child(icon(icons::CLOSE).size(px(12.)).text_color(t.mark_on(
-                            Mark::Icon,
-                            Surface::on(Ground::Terminal, Fill::ClipboardControl),
-                        )))
+                        .child(
+                            icon(icons::CLOSE)
+                                .size(px(12.))
+                                .text_color(t.mark_on_each(Mark::Icon, &CLIP_CONTROL)),
+                        )
                         .on_click(cx.listener(|this, _, _, cx| this.forget_clip(cx))),
                 )
                 .into_any_element(),
