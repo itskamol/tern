@@ -112,7 +112,7 @@ scoped by (spec #108).
 | --- | --- | --- |
 | ✓ C1 | A Host's row shows its own state | In a split Tab the row of the Host the Tab was opened on takes the other Host's dot and fill; the tabs menu, the port forwards popover and the disconnect Alert name that first Host |
 | ✓ C2 | A Tab's menu, a Pane's theme, the Files tab and the saved Tab follow the Pane's Host | They follow the Host the Tab was opened on; a click in the host picker opened for a split opens a new Tab |
-| C3 | `PROD` mark | Nothing in the window tells a prod Host from any other |
+| ✓ C3 | `PROD` mark | Nothing in the window tells a prod Host from any other |
 | ✓ C4 | One description of a Host | The address is written with two rules for the port, a long name is cut at three lengths, and the status dot is drawn by three pieces of code |
 | C5 | Small text at 4.5:1 | Placeholder text, the address on a filled row, LOG and BCAST on an active Tab and small danger text are below it; one derived colour is tested |
 | ✓ C6 | The sidebar's list decided once | A grouped row's address budget ignores its indent; folded groups are left out twice, for drawing and for ↑/↓ |
