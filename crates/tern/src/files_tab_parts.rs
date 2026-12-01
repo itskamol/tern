@@ -36,8 +36,8 @@ pub(crate) fn drag_ghost(text: String) -> gpui::Div {
         .child(SharedString::from(text))
 }
 
-/// A small text button on `on`, the surface it sits on; unavailable ones are dimmed and ignore
-/// clicks. A plain one lays the hover fill over `on` under the pointer, a stack the list names.
+/// A small text button on `on`, the surface it sits on: a primary one on the solid accent, a
+/// plain one laying the hover fill over `on` under the pointer, a stack the list names.
 pub(crate) fn action(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,

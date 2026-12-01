@@ -1,6 +1,8 @@
-//! The colours of a Files panel row, each asked of the theme on every surface the row is drawn
-//! on: the terminal background at rest, the hover fill under the pointer, the active fill when
-//! picked, and the upload tint while files from Finder are dragged over the panel.
+//! The colours of the Files panel, each asked of the theme on every surface it is drawn on: a
+//! row's (the terminal background at rest, the hover fill under the pointer, the active fill
+//! when picked, and the upload tint while files from Finder are dragged over the panel), and the
+//! surfaces of a breadcrumb, an accent action, the shell-folder line, the clipboard row and a
+//! control on it, and a name being typed.
 
 use gpui::Hsla;
 

@@ -8,9 +8,7 @@
 //! field's own: one word) and ⌃U (all of it). The matches are found when the query, the scope or
 //! the history changes, never while drawing.
 
-use crate::theme::surface::{Fill, Ground};
-
-use crate::theme::surface::{Surface, Text};
+use crate::theme::surface::{Fill, Ground, Surface, Text};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{

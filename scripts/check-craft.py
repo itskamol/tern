@@ -31,12 +31,16 @@ longer form such as `#[cfg(all(test, unix))] mod`) in any other file.
    whatever the receiver is called). A
    status colour given an opacity is a fill elsewhere (`.bg(t.accent.opacity(0.22))`) and is
    left alone there. A text asks `Theme::text_on` for its colour on a named surface, so the
-   theme's contrast test knows it. A colour put in a variable first is not seen. The opacity
-   half holds in every file; the Agents' files keep the palette they read and are left out of
-   the other half by name, and so is the Alert's file (`shell_toast.rs`), whose colours are its
-   own and not the palette's; the drag of files draws on white. An element's own opacity
-   (`div().opacity(..)`) is not a text colour and is left alone. `--self-test` runs the rule on the samples in scripts/craft-fixtures/
-   and says whether it finds each break they mark, and nothing else.
+   theme's contrast test knows it. The rule is a pattern check, not a proof: a colour put in a
+   variable first is not seen, nor a literal colour. It skips `theme.rs` and
+   `theme_surface.rs`, where the colours are made; the opacity half holds in every other file.
+   The Agents' files keep the palette they read and are left out of the other half by name.
+   Two places keep colours of their own: the Alert (`shell_toast.rs`, left out of the other
+   half by name), and the pill that follows a drag of files (`drag_ghost`), white on a dark
+   pill, which the rule does not see because its colours are literals. An element's own
+   opacity (`div().opacity(..)`) is not a text colour and is left alone. `--self-test` runs
+   the rule on the samples in scripts/craft-fixtures/ and says whether it finds each break
+   they mark, and nothing else.
 
 Run from the repository root. Prints one line per break and exits 1 when there is one.
 """

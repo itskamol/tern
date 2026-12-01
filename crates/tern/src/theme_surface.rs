@@ -404,7 +404,8 @@ impl Shades {
 
 impl Theme {
     /// `surface` as the opaque colour text is drawn on: its fill's layer laid on what is under
-    /// it. A draw site paints [`Theme::layer`], never this.
+    /// it. A draw site paints [`Theme::layer`]; the one that paints this is a Tab's drag ghost
+    /// (`tabs.rs`), which floats over anything and must be opaque.
     pub fn fill(&self, surface: Surface) -> Hsla {
         let ground = match surface.ground {
             Ground::Window => self.shell,
