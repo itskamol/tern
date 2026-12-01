@@ -52,6 +52,7 @@ impl Paned for StandIn {
 }
 
 /// A store that keeps nothing.
+#[derive(Debug)]
 struct Nowhere;
 
 impl TabStore for Nowhere {

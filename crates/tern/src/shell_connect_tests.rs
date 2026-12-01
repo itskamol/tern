@@ -247,6 +247,55 @@ fn a_session_that_is_not_live_is_not_dialled_at_an_address_its_saved_connection_
 }
 
 #[test]
+fn a_session_that_is_not_live_is_not_dialled_through_a_jump_host_its_saved_connection_no_longer_has()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = window(dir.path());
+    let (before, _) = session_of(&shell, 0, DB);
+    shell.update(|_, _, cx| {
+        let saved = SavedConnections::global(cx);
+        saved.update(cx, |saved, cx| {
+            let ix = saved.list().iter().position(|c| c.name == DB).unwrap();
+            let edited = Connection {
+                proxy_jump: "jump@127.0.0.1:1".into(),
+                ..saved.list()[ix].clone()
+            };
+            saved.save(Some(ix), edited, Origin::Local, cx).unwrap();
+        });
+    });
+    let db = entry(&shell, DB);
+
+    shell.update(|s, window, cx| s.connect_host(&db, window, cx));
+
+    let (after, port) = session_of(&shell, 0, DB);
+    assert_ne!(
+        after, before,
+        "a new Session, not the old one dialled again"
+    );
+    assert_eq!(port, 1, "the same host and port, reached another way");
+    let hops = shell.read(|s, cx| {
+        let pane = s
+            .tabs
+            .get(0)
+            .unwrap()
+            .panes()
+            .iter()
+            .find(|p| p.host() == DB);
+        let spec = pane.unwrap().session().unwrap().read(cx).spec().clone();
+        spec.proxy_jump
+            .iter()
+            .map(|h| h.host.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        hops,
+        ["127.0.0.1"],
+        "dialled through the jump host the row shows"
+    );
+    assert_went_to_its_pane(&shell, DB, WEB);
+}
+
+#[test]
 fn a_session_that_is_not_live_at_its_saved_connections_address_is_dialled_again() {
     let dir = tempfile::tempdir().unwrap();
     let mut shell = window(dir.path());

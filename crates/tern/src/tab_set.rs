@@ -457,8 +457,9 @@ impl<P: Paned> TabSet<P> {
     }
 
     /// Puts `pane` in the place of the Pane of Tab `tab` that has its id, and returns that Pane:
-    /// the layout, the focus and the saved list stay as they are. `None`, and nothing changed,
-    /// when the Tab has no such Pane.
+    /// the layout and the focus stay as they are. The saved list stays as it is when `pane` is
+    /// on the Host the old Pane was on, as its caller gives it; nothing here saves. `None`, and
+    /// nothing changed, when the Tab has no such Pane.
     pub fn replace_pane(&mut self, tab: TabId, pane: P) -> Option<P> {
         let tab = self.tabs.iter_mut().find(|t| t.id == tab)?;
         let at = tab

@@ -150,7 +150,13 @@ fn theme_of(shell: &TestShell, host: &str) -> gpui::Hsla {
 fn applying_themes_again_gives_each_pane_its_own_hosts_theme() {
     let dir = tempfile::tempdir().unwrap();
     let mut shell = split_across_two_hosts(dir.path());
-    let (first, second) = (theme_of(&shell, FIRST), theme_of(&shell, SECOND));
+    let (before, second) = (theme_of(&shell, FIRST), theme_of(&shell, SECOND));
+    let other = themes::all()[2].name.clone();
+    shell.update(|s, _, _| {
+        s.settings.host_themes.insert(FIRST.to_owned(), other);
+    });
+    let first = theme_of(&shell, FIRST);
+    assert_ne!(first, before, "web-01's theme was changed");
     assert_ne!(first, second, "the two Hosts have different themes");
 
     shell.update(|s, _, cx| s.restyle_tabs(cx));

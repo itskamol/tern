@@ -152,7 +152,7 @@ fn port_forwards_opens_for_the_active_tab() {
     dispatch(&mut shell, OpenPortForwards);
 
     assert_eq!(
-        shell.read(|s, _| s.forwards_panel_title()),
+        shell.read(|s, _| s.forwards_tab().map(super::Shell::forwards_title)),
         Some("Port forwards on beta".to_owned())
     );
 }

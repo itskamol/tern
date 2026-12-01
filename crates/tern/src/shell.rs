@@ -184,7 +184,8 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
 }
 
 /// Opens the main window on the configuration folder it is given (`None`: there is none) and
-/// the store that keeps the open tabs. A test passes a temporary folder.
+/// the store that keeps the open tabs. It reads the real outside inputs (`Outside::real`): the
+/// person's `~/.ssh/config`, log directory and `known_hosts`.
 pub(crate) fn open_main_window_in(
     cx: &mut App,
     config_dir: Option<PathBuf>,
@@ -199,10 +200,11 @@ pub(crate) fn open_main_window_in(
 pub(crate) struct Outside {
     /// How a name that is no Saved connection's is read as an address.
     pub(crate) read_address: fn(&str) -> tern_ssh::Result<ConnectSpec>,
-    /// Where a session log the person starts is written; `None` when there is no home directory.
+    /// Where a session log is written, one the person starts or one "log every session" starts;
+    /// `None` when there is no home directory.
     pub(crate) session_logs: Option<PathBuf>,
-    /// The `known_hosts` file every Session and Files panel the window dials looks a server up in,
-    /// ahead of any a Saved connection names; `None`: the person's own.
+    /// The `known_hosts` file every Session and Files tab panel the window dials looks a server up
+    /// in, ahead of any a Saved connection names; `None`: the person's own.
     pub(crate) known_hosts: Option<PathBuf>,
 }
 
@@ -457,7 +459,7 @@ pub(crate) fn with_dev_known_hosts(spec: ConnectSpec) -> ConnectSpec {
 
 impl Shell {
     /// `spec` as this window dials it: with the window's own `known_hosts` file when it has one,
-    /// ahead of any `spec` names. Every Session and Files panel is dialled through this.
+    /// ahead of any `spec` names. Every Session and Files tab panel is dialled through this.
     pub(crate) fn dialled(&self, spec: ConnectSpec) -> ConnectSpec {
         ConnectSpec {
             known_hosts: self.outside.known_hosts.clone().or(spec.known_hosts),

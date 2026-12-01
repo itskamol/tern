@@ -165,7 +165,10 @@ impl Shell {
             return None;
         }
         if self.outside.session_logs.is_none() {
-            tracing::warn!("session_log_start_failed: no home directory for the log");
+            tracing::warn!(
+                reason = "no home directory for the log",
+                "session_log_start_failed"
+            );
         }
         self.outside.session_logs.clone()
     }
@@ -215,7 +218,7 @@ impl Shell {
     }
 
     /// Reopens the last run's tabs: connections wait for Enter. A host that is gone from the
-    /// lists is skipped.
+    /// lists is reopened at its name read as an address, and skipped when it does not read as one.
     pub(crate) fn restore_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.settings.reopen_tabs {
             return;

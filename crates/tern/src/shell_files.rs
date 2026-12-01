@@ -103,17 +103,29 @@ impl Shell {
     }
 
     /// What a host panel needs to open a connection to `alias`: how to dial it and log in, and
-    /// the connection of the Host's live Session when there is one (found by name, see [`reach`]).
+    /// the connection of the Host's live Session when there is one (found by name, see
+    /// [`live_session_for`]). With none, the Saved connection of that name; else the address the
+    /// first Pane of that name with a Session dialled, live or not (its Saved connection renamed
+    /// or removed while it was open); else the name read as an address.
     pub(crate) fn host_access(&self, alias: &str, cx: &App) -> Option<HostAccess> {
         let live = live_session_for(&self.tabs, alias, |p| {
             let session = p.session()?.read(cx);
             Some((session.spec().clone(), session.ssh_handle()?))
         });
+        let not_live = || match self.host_named(alias, cx) {
+            Some((_, host)) => ConnectSpec::from_host_entry(&host),
+            None => match session_panes(&self.tabs, alias)
+                .find_map(|(_, p)| Some(p.session()?.read(cx).spec().clone()))
+            {
+                Some(dialled) => Ok(dialled),
+                None => (self.outside.read_address)(alias),
+            },
+        };
         let Reach {
             spec,
             label,
             session,
-        } = reach(live, || self.spec_for(alias, cx))?;
+        } = reach(live, not_live)?;
         Some(HostAccess {
             auth: self.auth_for(alias, cx),
             spec: self.dialled(spec),
@@ -334,7 +346,8 @@ impl Shell {
 #[allow(clippy::unwrap_used, clippy::panic, clippy::disallowed_methods)]
 mod tests {
     //! The Files tab follows the Pane's Host: it opens beside the Focused pane's Host, and it finds
-    //! a Host's live Session by the Host's name among all Panes through `HostLive`.
+    //! a Host's live Session by the Host's name among all Panes through
+    //! `host_live::session_panes`.
 
     use std::path::Path;
 
@@ -553,11 +566,14 @@ mod tests {
     }
 
     #[test]
-    fn opened_from_a_pane_with_no_saved_connection_the_files_tab_reads_its_name_as_an_address() {
+    fn opened_from_a_pane_with_no_saved_connection_the_files_tab_dials_what_its_session_dialled() {
         let dir = tempfile::tempdir().unwrap();
         seed(dir.path(), &[FIRST]);
-        let mut shell = TestShell::open(dir.path());
-        let address = "deploy@127.0.0.1:2222";
+        // Its name, read as an address, is port 2 here: nothing is looked up by name.
+        let mut shell = TestShell::open_reading(dir.path(), |_| {
+            ConnectSpec::parse_without_config("deploy@127.0.0.1:2")
+        });
+        let renamed = "web-01-old";
         let spec = spec_of(&shell, FIRST);
         shell.update(|s, window, cx| {
             let pane = s.focused_pane().unwrap();
@@ -565,7 +581,7 @@ mod tests {
                 pane,
                 Direction::Right,
                 Launch::SshIdle(spec),
-                address,
+                renamed,
                 window,
                 cx,
             );
@@ -573,11 +589,12 @@ mod tests {
 
         shell.update(|s, window, cx| s.open_files_tab(None, window, cx));
 
-        assert_eq!(right_target(&shell), Target::Host(address.into()));
+        assert_eq!(right_target(&shell), Target::Host(renamed.into()));
+        let login = right_login(&shell);
         assert_eq!(
-            right_login(&shell).port,
-            2222,
-            "dialled at the address its name reads as, not the Pane's Session's (port 1)"
+            (login.user.as_str(), login.host.as_str(), login.port),
+            ("deploy", "127.0.0.1", 1),
+            "the address the Pane's Session dialled, not its name read as one"
         );
     }
 }
