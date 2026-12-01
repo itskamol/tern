@@ -265,9 +265,11 @@ pub(crate) const GROUP_INDENT: f32 = 12.;
 pub(crate) const ROW_PAD_X: f32 = 8.;
 pub(crate) const DOT_SLOT: f32 = 13.;
 pub(crate) const ROW_GAP: f32 = 8.;
-/// What a character of Geist takes, as a share of its size: digits run about 0.6 em.
+/// What a character of a row takes, as a share of its size: in Geist (`assets/fonts/Geist.ttf`)
+/// lower case averages 0.53 em and a digit runs to 0.66, so a row's texts are counted at 0.6.
+/// A name whose glyphs run wider ends in an ellipsis.
 const CHAR_EM: f32 = 0.6;
-/// The most characters a row's name keeps.
+/// The most characters a row's name keeps: the sidebar row's 26 from before the chrome list.
 pub(crate) const NAME_MAX: usize = 26;
 
 /// Trailing address text size for the current display density.

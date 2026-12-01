@@ -16,9 +16,9 @@ const PAD_Y: f32 = 1.;
 const RADIUS: f32 = 4.;
 /// Between the name and the mark: the gap the Decision's details put between a label and its value.
 pub const GAP: f32 = 6.;
-/// Capitals of the semibold face run about 0.68 em, wider than the 0.6 the sidebar measures
-/// digits by.
-const CAP_WIDTH: f32 = 0.68;
+/// What a capital of the word takes, as a share of the text size: the mean advance of P, R, O
+/// and D in Geist SemiBold (`assets/fonts/Geist-SemiBold.ttf`) is 0.706 em.
+const CAP_WIDTH: f32 = 0.71;
 
 /// What the mark is drawn on: its own solid fill, whatever is under it.
 const BADGE: Surface = Surface::on(Ground::Window, Fill::Danger);

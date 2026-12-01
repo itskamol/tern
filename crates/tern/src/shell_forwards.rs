@@ -279,7 +279,7 @@ impl Shell {
             deferred(
                 anchored()
                     .position(panel.position)
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(px(super::tabs_ui::POPOVER_MARGIN))
                     .child(card),
             )
             .priority(2)

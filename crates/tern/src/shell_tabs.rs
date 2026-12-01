@@ -15,6 +15,9 @@ pub(super) struct Rename {
     pub input: Entity<TextInput>,
 }
 
+/// The margin a popover keeps from the window's edges.
+pub(super) const POPOVER_MARGIN: f32 = 8.0;
+
 impl Shell {
     pub(crate) fn is_renaming(&self, ix: usize) -> bool {
         self.tabs
@@ -117,14 +120,16 @@ impl Shell {
             .then(|| self.tabs.active())
     }
 
-    /// Anchor for a popover opened from the menu bar or a chord: top-left of the Main area.
+    /// Anchor for a popover opened from the menu bar or a chord: top-left of the Main area,
+    /// kept off its edges by the margin a popover keeps from the window's
+    /// (`snap_to_window_with_margin`).
     pub(super) fn main_area_popover_origin(&self) -> Point<Pixels> {
         let x = if self.settings.sidebar_collapsed {
-            12.0
+            POPOVER_MARGIN
         } else {
-            self.settings.sidebar_width + 12.0
+            self.settings.sidebar_width + POPOVER_MARGIN
         };
-        point(px(x), px(crate::theme::TITLEBAR_HEIGHT + 8.0))
+        point(px(x), px(crate::theme::TITLEBAR_HEIGHT + POPOVER_MARGIN))
     }
 
     pub(super) fn rename_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -18,8 +18,9 @@ use crate::start_page::{StartPage, size};
 use crate::theme::surface::{Fill, Ground};
 use crate::theme::{Surface, TITLEBAR_HEIGHT, Text};
 
-/// The width of the recent and command lists, when the Main area has room for it.
-const LIST_WIDTH: f32 = 400.;
+/// The width of the recent and command lists, when the Main area has room for it: the width of
+/// the sheets tern lays over the Main area (quitting while copies run, a name that is taken).
+const LIST_WIDTH: f32 = 420.;
 
 impl Shell {
     /// The Start page as it is drawn now; none while a Tab is open.

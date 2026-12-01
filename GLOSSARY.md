@@ -21,6 +21,16 @@ _Avoid_: connection, shell (for the whole thing)
 A Host whose tag or group is named `prod` or `production`.
 _Avoid_: live, critical
 
+**Host description**:
+What the window says of one Host wherever it names it: its name, its address, its group and
+tags, whether it is prod, and its state.
+_Avoid_: host info, host label
+
+**Host live state**:
+A Host's state taken from every Pane whose name is its Saved connection's, in any Tab: the most
+urgent of their Sessions' states, and the Pane it comes from.
+_Avoid_: host status, connection state
+
 ## Layout
 
 **Tab**:
@@ -50,6 +60,16 @@ _Avoid_: main pane
 **Start page**:
 What the Main area shows when no Tab is open.
 _Avoid_: empty state, home, dashboard
+
+**Status dot**:
+The small dot that shows a Session's or a Host's state, drawn alike on a sidebar row, a Tab and
+the status line.
+_Avoid_: indicator, light, badge
+
+**Sync pill**:
+The sidebar footer's Sync button, with a Status dot after its word while a sync runs, waits for a
+choice or has failed.
+_Avoid_: sync button, sync badge
 
 **Side panel**:
 A panel beside the main area.

@@ -132,8 +132,9 @@ pub(crate) mod size {
     pub const COMMAND_ROW: f32 = 29.;
     /// The gap the hints that came before these rows had.
     pub const COMMAND_GAP: f32 = 8.;
-    /// Kept clear above and below the column, so it never touches the Main area's edges.
-    pub const MARGIN: f32 = 16.;
+    /// Kept clear above and below the column, so it never touches the Main area's edges: the
+    /// column's own gap.
+    pub const MARGIN: f32 = GAP;
 }
 
 /// How many recent rows fit in a Main area `height` tall, below `heading` in the lines it is
