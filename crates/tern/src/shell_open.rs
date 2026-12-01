@@ -4,6 +4,7 @@
 //! Splits: a tab holds one or more panes laid out as a tree (see `split.rs`; the verbs that make
 //! them are in `shell_split.rs`). ⌘W closes a pane before it closes the tab.
 
+use crate::host_live::HostLive;
 use crate::split::{Direction, PaneId};
 use gpui::{Context, Window};
 use tern_ssh::{ConnectSpec, HostEntry};
@@ -11,23 +12,28 @@ use tern_ssh::{ConnectSpec, HostEntry};
 use super::*;
 
 impl Shell {
-    /// Switches to the host's tab if it has one, reconnecting it when closed; otherwise opens
-    /// a new tab.
+    /// Goes to the Pane the host's row takes its state from: its Tab is brought to the front, the
+    /// Pane is focused and a Session that is closed or idle is dialled again. A host with no Pane
+    /// opens a new tab.
     pub fn connect_host(&mut self, host: HostEntry, window: &mut Window, cx: &mut Context<Self>) {
         self.record_recent(&host.alias);
-        if let Some(ix) = self
-            .tabs
-            .iter()
-            .position(|tab| tab.is_session() && tab.alias == host.alias)
+        let live = HostLive::of(&self.tabs, |p| p.session().map(|s| s.read(cx).dot()));
+        if let Some(((tab, pane), _)) = live.host(&host.alias).source()
+            && let Some(ix) = self.tabs.iter().position(|t| t.id == tab)
         {
-            if let Some(session) = self.tabs[ix].session().cloned() {
+            let session = self
+                .tabs
+                .get(ix)
+                .and_then(|t| t.pane(pane)?.session().cloned());
+            if let Some(session) = session {
                 session.update(cx, |s, cx| {
                     if s.status().is_dormant() {
                         s.reconnect(cx);
                     }
                 });
             }
-            return self.show_tab(ix, window, cx);
+            self.show_tab(ix, window, cx);
+            return self.focus_pane(pane, window, cx);
         }
         match ConnectSpec::from_host_entry(&host) {
             Ok(spec) => self.open_tab(Launch::Ssh(spec), host.alias, window, cx),
@@ -37,6 +43,18 @@ impl Shell {
 
     /// `tern <target>`: a `~/.ssh/config` alias or `user@host:port`.
     pub fn connect_target(&mut self, target: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.connect_target_with(target, ConnectSpec::parse, window, cx)
+    }
+
+    /// [`Self::connect_target`] with the way a name that is no Saved connection's is read
+    /// (`~/.ssh/config` and the address in it) given, so a test reads no SSH config.
+    pub(super) fn connect_target_with(
+        &mut self,
+        target: &str,
+        parse: impl FnOnce(&str) -> tern_ssh::Result<ConnectSpec>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // A saved connection's name wins, so `tern web-01` and the picker's typed name open the
         // same host (with its password command, jump host and group) as clicking it does.
         if let Some(host) = Self::saved(cx)
@@ -47,7 +65,7 @@ impl Shell {
         {
             return self.connect_host(host, window, cx);
         }
-        match ConnectSpec::parse(target) {
+        match parse(target) {
             Ok(spec) => self.open_tab(Launch::Ssh(spec), target.to_string(), window, cx),
             Err(e) => self.fail(e.to_string(), cx),
         }
