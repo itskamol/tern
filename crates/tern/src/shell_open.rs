@@ -29,10 +29,11 @@ impl Shell {
     }
 
     /// Goes to the Pane the host's row takes its state from: its Tab is brought to the front, the
-    /// Pane is focused and a Session that is closed or idle is dialled again, at the address it
-    /// was opened with. When the Saved connection has another address now, the Host is opened at
-    /// that one in the Pane's place instead: a live Session is what it dialled, a new dial uses
-    /// what the Saved connection says now. A host with no Pane opens a new tab.
+    /// Pane is focused and a Session that is closed or idle is dialled again, as it was opened.
+    /// When the Saved connection now reaches its server another way (see [`dials_the_same`]),
+    /// the Host is opened that way in the Pane's place instead: a live Session is what it
+    /// dialled, a new dial uses what the Saved connection says now. A host with no Pane opens a
+    /// new tab.
     pub fn connect_host(&mut self, host: &HostEntry, window: &mut Window, cx: &mut Context<Self>) {
         self.record_recent(&host.alias);
         if let Some(((tab, pane), _)) = self.host_state(&host.alias, cx).source()
@@ -221,19 +222,19 @@ impl Shell {
     }
 }
 
-/// Both reach the same server the same way: the same user, host, port, jump hosts and proxy
-/// command. The rest of a spec (keys, agent forwarding, forwards, keep-alives, `known_hosts`)
-/// does not change which server is reached, and a Session's own spec gains some of it while
-/// it runs.
+/// Both reach the same server the same way: the same user, host, port, jump hosts (each by its
+/// user, host and port) and proxy command. The rest of a spec (keys, a hop's keys among them,
+/// agent forwarding, forwards, keep-alives, `known_hosts`) does not change which server is
+/// reached, and a Session's own spec gains some of it while it runs.
 fn dials_the_same(a: &ConnectSpec, b: &ConnectSpec) -> bool {
-    fn route(s: &ConnectSpec) -> (&str, &str, u16, &[tern_ssh::JumpHop], Option<&str>) {
-        (
-            &s.user,
-            &s.host,
-            s.port,
-            &s.proxy_jump,
-            s.proxy_command.as_deref(),
-        )
+    type Hop<'a> = (&'a str, u16, Option<&'a str>);
+    fn route(s: &ConnectSpec) -> (&str, &str, u16, Vec<Hop<'_>>, Option<&str>) {
+        let hops = s
+            .proxy_jump
+            .iter()
+            .map(|h| (h.host.as_str(), h.port, h.user.as_deref()))
+            .collect();
+        (&s.user, &s.host, s.port, hops, s.proxy_command.as_deref())
     }
     route(a) == route(b)
 }
