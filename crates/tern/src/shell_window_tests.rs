@@ -76,7 +76,7 @@ struct Shown {
 fn shown(shell: &TestShell) -> Shown {
     shell.read(|s, cx| Shown {
         hosts: s.hosts(cx).iter().map(|h| h.alias.clone()).collect(),
-        tabs: s.tabs.iter().map(|t| t.alias.clone()).collect(),
+        tabs: s.tabs.iter().map(|t| t.front().host.clone()).collect(),
         sidebar_width: s.settings.sidebar_width,
         snippets: s.snippets.items.iter().map(|i| i.name.clone()).collect(),
         recent: s.recent_aliases(),
@@ -477,12 +477,7 @@ fn open_split_tab(shell: &mut TestShell, first: &str, second: &str) {
     let spec_a = tern_ssh::ConnectSpec::parse("deploy@10.0.0.1").unwrap();
     let spec_b = tern_ssh::ConnectSpec::parse("deploy@10.0.0.2").unwrap();
     shell.update(|s, window, cx| {
-        s.open_tab(
-            crate::session::Launch::SshIdle(spec_a),
-            first.into(),
-            window,
-            cx,
-        );
+        s.open_tab(crate::session::Launch::SshIdle(spec_a), first, window, cx);
     });
     shell.draw();
     let first_pane = shell.read(|s, _| s.focused_pane().unwrap());
@@ -570,7 +565,7 @@ fn disconnect_alert_names_closed_panes_host_and_show_focuses_it() {
     shell.update(|s, window, cx| {
         s.open_tab(
             crate::session::Launch::SshIdle(other_spec),
-            "app-01".into(),
+            "app-01",
             window,
             cx,
         );
@@ -635,4 +630,60 @@ fn disconnect_alert_raised_while_settings_open_and_show_focuses_pane() {
     assert!(!shell.read(|s, _| s.in_settings()));
     assert_eq!(shell.read(|s, _| s.tabs.active()), 0);
     assert_eq!(shell.read(|s, _| s.focused_pane()), Some(second_pane));
+}
+
+#[test]
+fn saved_tabs_in_old_format_restore_and_keep_custom_title_everywhere() {
+    let dir = tempfile::tempdir().unwrap();
+    connections::save(dir.path(), &[host("web-01"), host("db-01")]).unwrap();
+    let old_json = r#"{
+  "tabs": [
+    {
+      "kind": "ssh",
+      "alias": "web-01",
+      "title": "primary"
+    },
+    {
+      "kind": "ssh",
+      "alias": "db-01"
+    }
+  ],
+  "active": 1
+}"#;
+    std::fs::write(dir.path().join("tabs.json"), old_json).unwrap();
+
+    let mut shell = TestShell::open(dir.path());
+
+    assert_eq!(
+        shell.read(|s, _| s.tabs.active()),
+        1,
+        "active slot restored"
+    );
+    let strip_labels: Vec<String> = shell.read(|s, cx| {
+        s.tab_infos(cx)
+            .into_iter()
+            .map(|info| info.label().to_owned())
+            .collect()
+    });
+    assert_eq!(strip_labels, names(&["primary", "db-01"]));
+
+    shell.update(|s, _, cx| s.open_tabs_menu(gpui::point(gpui::px(10.), gpui::px(10.)), cx));
+    assert_eq!(
+        shell.read(|s, _| s.menu_labels()),
+        names(&["primary", "db-01  ✓"])
+    );
+
+    shell.update(|s, window, cx| {
+        s.open_forwards_panel(0, gpui::point(gpui::px(10.), gpui::px(10.)), window, cx);
+    });
+    assert_eq!(
+        shell.read(|s, _| s.forwards_panel_title()),
+        Some("Port forwards on primary".to_owned())
+    );
+
+    let rewritten: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.path().join("tabs.json")).unwrap())
+            .unwrap();
+    let expected: serde_json::Value = serde_json::from_str(old_json).unwrap();
+    assert_eq!(rewritten, expected);
 }

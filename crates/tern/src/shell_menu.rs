@@ -280,7 +280,7 @@ impl Shell {
     /// A second session to the same host, even when one is already open.
     fn open_new_tab(&mut self, host: &HostEntry, window: &mut Window, cx: &mut Context<Self>) {
         match ConnectSpec::from_host_entry(host) {
-            Ok(spec) => self.open_tab(super::Launch::Ssh(spec), host.alias.clone(), window, cx),
+            Ok(spec) => self.open_tab(super::Launch::Ssh(spec), &host.alias, window, cx),
             Err(e) => self.alert_failed(e.to_string(), cx),
         }
     }
