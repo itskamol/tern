@@ -31,6 +31,8 @@ pub const COMMANDS: [ShortcutId; 4] = [
 pub struct Heading {
     pub title: &'static str,
     pub detail: Option<String>,
+    /// The lines `detail` is drawn in, and counted at.
+    lines: usize,
 }
 
 /// The title when an open failed with no Tab to report it in; the reason is the detail.
@@ -39,29 +41,29 @@ pub const COULD_NOT_OPEN: &str = "Could not open that";
 impl Heading {
     fn of(error: Option<&str>, nothing_saved: bool) -> Self {
         match error {
+            // A failure's reason may wrap: it is held to two lines, ending in an ellipsis, so
+            // the recent Hosts below stay whole rows.
             Some(e) => Self {
                 title: COULD_NOT_OPEN,
                 detail: Some(e.to_owned()),
+                lines: 2,
             },
             None if nothing_saved => Self {
                 title: "No hosts yet",
                 detail: Some("Add a connection, or copy your hosts over from ~/.ssh/config".into()),
+                lines: 1,
             },
             None => Self {
                 title: "No session open",
                 detail: None,
+                lines: 0,
             },
         }
     }
 
-    /// The lines the detail is drawn in, and counted at: a failure's reason may wrap and is
-    /// held to two, ending in an ellipsis, so the recent Hosts below stay whole rows.
+    /// The lines the detail is drawn in, and counted at.
     pub fn detail_lines(&self) -> usize {
-        match (&self.detail, self.title) {
-            (None, _) => 0,
-            (Some(_), COULD_NOT_OPEN) => 2,
-            (Some(_), _) => 1,
-        }
+        self.lines
     }
 }
 

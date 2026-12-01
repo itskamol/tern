@@ -99,6 +99,8 @@ impl TabInfo {
 
 /// The narrowest a tab gets: dots, a few characters of title and the close mark.
 const MIN_WIDTH: f32 = 72.;
+/// The widest a tab gets: room for the 18 characters a title keeps.
+const MAX_WIDTH: f32 = 200.;
 /// How many characters a title keeps before the middle is cut.
 const TITLE_CHARS: usize = 18;
 
@@ -275,7 +277,7 @@ fn pill_box(ix: usize) -> gpui::Stateful<gpui::Div> {
         .h(px(26.))
         .flex_shrink(1.)
         .min_w(px(MIN_WIDTH))
-        .max_w(px(200.))
+        .max_w(px(MAX_WIDTH))
         .pl(px(10.))
         .pr(px(4.))
         .flex()
@@ -314,8 +316,12 @@ fn tab_pill(
         .rounded(px(CONTROL_RADIUS))
         .cursor_pointer()
         .text_sm()
-        // The mark is never cut, so a prod tab keeps its room for it at the narrowest.
-        .when(tab.prod, |el| el.min_w(px(MIN_WIDTH + prod_mark::room())))
+        // The mark is never cut, so a prod tab has its room on top of a Tab's, at the
+        // narrowest and at the widest.
+        .when(tab.prod, |el| {
+            el.min_w(px(MIN_WIDTH + prod_mark::room()))
+                .max_w(px(MAX_WIDTH + prod_mark::room()))
+        })
         .when(active, |el| {
             el.bg(t.row_active)
                 .text_color(t.text_on(Text::Main, tab_surface))

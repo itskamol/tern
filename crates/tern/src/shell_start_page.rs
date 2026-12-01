@@ -147,7 +147,6 @@ impl Shell {
                             div()
                                 .text_sm()
                                 .line_height(px(size::DETAIL_LINE))
-                                .text_center()
                                 .line_clamp(detail_lines)
                                 .text_ellipsis()
                                 .text_color(t.text_on(Text::Muted, Surface::TERMINAL))
