@@ -12,7 +12,7 @@ use gpui::{
 
 use super::Shell;
 use crate::chrome_list::ChromeList;
-use crate::host_description::shorten;
+use crate::host_description::{said, shorten};
 use crate::prod_mark;
 use crate::session::Status;
 
@@ -87,7 +87,7 @@ impl BroadcastRow {
     /// What VoiceOver reads: the Tab's name, then "production" when marked, then "not connected"
     /// when the row cannot be picked.
     pub fn spoken(&self) -> String {
-        let name = prod_mark::said(&self.label, self.prod);
+        let name = said(&self.label, self.prod);
         if self.live {
             name
         } else {
@@ -103,6 +103,8 @@ pub(super) struct BroadcastPicker {
 }
 
 impl Shell {
+    /// Opens the receiver list for the Active tab, or ends the broadcast it is in, or closes the
+    /// list when it is open.
     pub(super) fn toggle_active_broadcast(&mut self, cx: &mut Context<Self>) {
         let Some(ix) = self.active_session_tab() else {
             return;

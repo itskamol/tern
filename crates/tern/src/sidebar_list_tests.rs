@@ -190,10 +190,12 @@ fn a_grouped_row_drops_an_address_that_fits_ungrouped_at_the_same_sidebar_width(
     // Default sidebar width (256 px), 1x (12 px meta):
     // ungrouped inner = 195 (55% = 107.25), grouped inner = 183 (55% = 100.65).
     // "103.50.205.106" is 14 chars = 100.8 px: fits ungrouped, dropped grouped so the long name keeps room.
+    // Two Saved connections never share a name, so the grouped one's ends in 02.
     let long = "production-database-replica-01";
+    let long_grouped = "production-database-replica-02";
     let wide = [
         conn(long, "103.50.205.106", 22, None),
-        conn(long, "103.50.205.106", 22, Some("ops")),
+        conn(long_grouped, "103.50.205.106", 22, Some("ops")),
     ];
     let list = chrome(&wide, &live, &input("", &[], None, 256., true));
     let plain = &list.sidebar.ungrouped[0];
@@ -210,11 +212,11 @@ fn a_grouped_row_drops_an_address_that_fits_ungrouped_at_the_same_sidebar_width(
     // When a short address still fits grouped, the grouped name shortens further for the 12 px indent.
     let short_addr = [
         conn(long, "10.0.0.5", 22, None),
-        conn(long, "10.0.0.5", 22, Some("ops")),
+        conn(long_grouped, "10.0.0.5", 22, Some("ops")),
     ];
     let list = chrome(&short_addr, &live, &input("", &[], None, 256., false));
     assert_eq!(list.sidebar.ungrouped[0].name, "produ…e-replica-01");
-    assert_eq!(list.sidebar.groups[0].rows[0].name, "produ…replica-01");
+    assert_eq!(list.sidebar.groups[0].rows[0].name, "produ…replica-02");
 }
 
 #[test]
@@ -262,4 +264,18 @@ fn a_search_match_for_a_grouped_host_is_unindented_and_gets_the_ungrouped_width(
         list.sidebar.ungrouped[0].address.as_deref(),
         Some("103.50.20.106")
     );
+}
+
+#[test]
+fn a_query_of_only_spaces_lists_the_hosts_as_if_nothing_was_typed() {
+    let live = empty_live();
+    let all = [
+        conn("web", "10.0.0.1", 22, Some("prod")),
+        conn("laptop", "10.0.0.2", 22, None),
+    ];
+    let blank = chrome(&all, &live, &input("  ", &[], None, 256., false));
+    let untouched = chrome(&all, &live, &input("", &[], None, 256., false));
+    assert!(!blank.sidebar.searching, "spaces are not a search");
+    assert_eq!(blank.sidebar, untouched.sidebar);
+    assert_eq!(blank.sidebar.groups.len(), 1, "the groups are still shown");
 }

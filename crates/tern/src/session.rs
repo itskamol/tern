@@ -339,7 +339,7 @@ impl Session {
     /// `user@host:port` for the status line.
     pub fn label(&self) -> String {
         let spec = self.link.driver.spec();
-        crate::statusline::host_label(&spec.user, &spec.host, spec.port)
+        crate::statusline::dialled_address(&spec.user, &spec.host, spec.port)
     }
 
     /// How long this connection has been up (frozen when it closed); `None` before it connects.

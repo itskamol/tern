@@ -9,6 +9,7 @@ mod alloc;
 mod chrome;
 mod chrome_list;
 mod clipboard;
+mod command_button;
 mod command_history;
 mod command_history_window;
 mod command_rows;

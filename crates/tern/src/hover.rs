@@ -218,21 +218,16 @@ pub trait Accessible: StatefulInteractiveElement + Sized {
     /// A button with no visible text: announced as `label`, and shown as a tooltip on hover.
     fn icon_button(self, label: impl Into<SharedString>, t: &Theme) -> Self {
         let label = label.into();
-        let theme = *t;
         let tip = label.clone();
-        self.role(Role::Button)
-            .aria_label(label)
-            .tooltip(move |_, cx: &mut App| -> AnyView {
-                let (text, theme) = (tip.clone(), theme);
-                cx.new(|_| Tip { text, theme }).into()
-            })
+        self.live_tip_button(label, move |_| tip.to_string(), t)
     }
 
     /// A button with no visible text: announced as `name`, with a tooltip made each time it is
-    /// shown, so it can follow something that changes (a command's chord).
+    /// shown, so it can follow something that changes (a command's chord). A tip that never
+    /// changes is [`Accessible::icon_button`].
     fn live_tip_button(
         self,
-        name: &'static str,
+        name: impl Into<SharedString>,
         tip: impl Fn(&App) -> String + 'static,
         t: &Theme,
     ) -> Self {

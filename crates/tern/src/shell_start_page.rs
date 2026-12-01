@@ -9,11 +9,12 @@ use gpui::{
 };
 
 use super::{Shell, connections_ui};
+use crate::chrome_list::StartInput;
 use crate::commands::{self, ShortcutId};
 use crate::host_description::HostDescription;
-use crate::hover::HoverFade as _;
+use crate::hover::{Accessible as _, HoverFade as _};
 use crate::keymap::Keymap;
-use crate::picker::{HostRowColors, host_row};
+use crate::picker::host_row;
 use crate::start_page::{StartPage, size};
 use crate::theme::surface::{Fill, Ground};
 use crate::theme::{Surface, TITLEBAR_HEIGHT, Text};
@@ -23,19 +24,23 @@ use crate::theme::{Surface, TITLEBAR_HEIGHT, Text};
 const LIST_WIDTH: f32 = 420.;
 
 impl Shell {
-    /// The Start page as it is drawn now; none while a Tab is open.
-    pub(super) fn start_page(&self, window: &Window, cx: &App) -> Option<StartPage> {
+    /// What the Start page is worked out from, besides the Host descriptions: none while a Tab
+    /// is open.
+    pub(super) fn start_input<'a>(
+        &'a self,
+        recent: &'a [&'a str],
+        window: &Window,
+        cx: &'a App,
+    ) -> Option<StartInput<'a>> {
         if self.tabs.active_tab().is_some() {
             return None;
         }
-        let recent: Vec<&str> = self.hostlist.recent.aliases().collect();
-        Some(StartPage::of(
-            Self::saved(cx).list(),
-            &recent,
-            cx.global::<Keymap>(),
-            f32::from(window.viewport_size().height) - TITLEBAR_HEIGHT,
-            self.error.as_deref(),
-        ))
+        Some(StartInput {
+            recent,
+            keymap: cx.global::<Keymap>(),
+            height: f32::from(window.viewport_size().height) - TITLEBAR_HEIGHT,
+            error: self.error.as_deref(),
+        })
     }
 
     /// A click on a command row: the command runs as its chord runs it.
@@ -45,7 +50,7 @@ impl Shell {
         }
     }
 
-    /// The Main area with no Tab open: the heading, the two buttons when nothing is saved, the
+    /// The Main area with no Tab open: the heading, the two buttons when the page says nothing is saved, the
     /// recent Hosts and the commands.
     pub(super) fn render_start_page(&self, page: &StartPage, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
@@ -134,16 +139,20 @@ impl Shell {
                     .when_some(heading.detail.as_deref(), |el, d| {
                         el.child(
                             div()
+                                .id("start-detail")
                                 .text_sm()
                                 .line_height(px(size::DETAIL_LINE))
                                 .line_clamp(detail_lines)
                                 .text_ellipsis()
                                 .text_color(t.text_on(Text::Muted, Surface::TERMINAL))
+                                // The reason is cut to the lines counted for it; the tip has it
+                                // whole.
+                                .when_some(heading.tip(), |el, tip| el.hint(tip.to_owned(), &t))
                                 .child(SharedString::from(d.to_owned())),
                         )
                     }),
             )
-            .when(Self::saved(cx).hosts().is_empty(), |el| {
+            .when(page.nothing_saved, |el| {
                 el.child(
                     div()
                         .h(px(size::BUTTON))
@@ -193,19 +202,13 @@ impl Shell {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let t = self.theme;
-        let under_pointer = Surface::on(Ground::Terminal, Fill::Active);
         let name = host.name.clone();
-        let colors = HostRowColors {
-            name: t.text_on(Text::Main, under_pointer),
-            address: t.text_on(Text::Muted, under_pointer),
-            fill: t.row_active,
-        };
         host_row(
             ("start-recent", ix),
             format!("start-recent-{ix}"),
             host,
             false,
-            colors,
+            Ground::Terminal,
             &t,
         )
         .flex_shrink_0()

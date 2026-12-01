@@ -5,6 +5,7 @@ use crate::connections::Connection;
 use crate::host_description::{HostDescription, shorten};
 use crate::host_live::HostLive;
 use crate::indicator::Dot;
+use crate::keymap::Keymap;
 use crate::prod_mark;
 use crate::sidebar;
 use crate::start_page::StartPage;
@@ -33,6 +34,18 @@ pub struct SidebarInput<'a> {
     pub cursor: Option<usize>,
     pub width: f32,
     pub low_dpi: bool,
+}
+
+/// What the Start page is worked out from, beside the Host descriptions the list holds.
+#[derive(Debug, Clone, Copy)]
+pub struct StartInput<'a> {
+    /// The recent Hosts' names, newest first.
+    pub recent: &'a [&'a str],
+    pub keymap: &'a Keymap,
+    /// The Main area's height, in points.
+    pub height: f32,
+    /// Why an open failed, which the heading gives.
+    pub error: Option<&'a str>,
 }
 
 /// What the sidebar lists, decided once outside drawing. Both drawing and ↑/↓ read this.
@@ -123,18 +136,22 @@ pub enum RowFill {
 }
 
 impl ChromeList {
+    /// The chrome list of `connections` over `live`; the Start page is worked out from the
+    /// descriptions it lists when `start` says it shows.
     pub(crate) fn of(
         connections: &[Connection],
         live: &HostLive,
         sidebar: &SidebarInput<'_>,
         sync_pill: SyncPill,
-        start_page: Option<StartPage>,
+        start: Option<StartInput<'_>>,
     ) -> Self {
         let hosts: Vec<HostDescription> = connections
             .iter()
             .map(|c| HostDescription::saved(c, live.host(&c.name).dot()))
             .collect();
         let sidebar = SidebarList::of(connections, &hosts, live, sidebar);
+        let start_page =
+            start.map(|s| StartPage::of(&hosts, s.recent, s.keymap, s.height, s.error));
         Self {
             hosts,
             sidebar,
@@ -142,9 +159,7 @@ impl ChromeList {
             start_page,
         }
     }
-}
 
-impl ChromeList {
     /// The Host a sidebar row lists.
     pub fn host(&self, row: &HostRow) -> &HostDescription {
         &self.hosts[row.ix]
@@ -306,6 +321,7 @@ fn fit_meta(host: &HostDescription, inner: f32, size: f32) -> Option<String> {
     (host.host != host.name && fits(&host.host)).then(|| host.host.clone())
 }
 
+/// The sidebar row name's text size, in points.
 pub(crate) const NAME_SIZE: f32 = 13.;
 
 /// A row's name, shortened once in the middle to what the row has left beside `meta`, and to
@@ -576,6 +592,21 @@ pub(crate) mod tests {
         });
     }
 
+    /// Automatic sync turned on with a remote while the vault is locked, and one poll of the
+    /// watcher: the module waits for the vault, as it does for a person.
+    pub(crate) fn wait_for_the_vault(shell: &mut TestShell) {
+        shell.update(|_, _, cx| {
+            SyncModule::global(cx).update(cx, |m, cx| {
+                m.configure(true, Some("git@example.test:tern.git".into()), cx);
+            });
+        });
+        shell.advance_clock(crate::sync_module::WATCH_POLL);
+        assert!(
+            shell.read(|_, cx| SyncModule::global(cx).read(cx).state().waiting_for_vault),
+            "set up: the module is waiting for the vault"
+        );
+    }
+
     #[test]
     fn the_sync_pill_breathes_only_while_a_sync_runs_and_stops_under_reduce_motion() {
         let dir = tempfile::tempdir().unwrap();
@@ -587,7 +618,6 @@ pub(crate) mod tests {
         for outcome in [
             last(SyncOutcome::UpToDate),
             last(SyncOutcome::WaitingForChoice),
-            waiting(SyncOutcome::None),
             last(SyncOutcome::Failed("unreachable".into())),
         ] {
             set_sync(&mut shell, false, outcome.clone());
@@ -598,6 +628,13 @@ pub(crate) mod tests {
                 "nothing ticks while idle ({outcome:?})"
             );
         }
+        wait_for_the_vault(&mut shell);
+        shell.frames_asked();
+        assert_eq!(
+            shell.frames_asked(),
+            0,
+            "nothing ticks while waiting for the vault"
+        );
 
         set_sync(&mut shell, true, SyncState::default());
         shell.frames_asked();

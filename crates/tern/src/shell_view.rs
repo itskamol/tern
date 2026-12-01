@@ -56,6 +56,7 @@ impl Shell {
         let query = self.search_query(cx);
         let sync = crate::sync_module::SyncModule::global(cx).read(cx);
         let sync_pill = SyncPill::of(sync.busy(), sync.state());
+        let recent: Vec<&str> = self.hostlist.recent.aliases().collect();
         ChromeList::of(
             Self::saved(cx).list(),
             &live,
@@ -67,7 +68,7 @@ impl Shell {
                 low_dpi: crate::theme::low_dpi(),
             },
             sync_pill,
-            self.start_page(window, cx),
+            self.start_input(&recent, window, cx),
         )
     }
 

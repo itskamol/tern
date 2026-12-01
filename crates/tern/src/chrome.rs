@@ -15,8 +15,8 @@ use gpui::{
 #[cfg(target_os = "macos")]
 use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 
+use crate::command_button::CommandButton as _;
 use crate::hover::{Accessible as _, HoverFade as _};
-use crate::keymap::CommandButton as _;
 use crate::settings::{SIDEBAR_MAX, SIDEBAR_MIN};
 use crate::theme::surface::Fill;
 use crate::theme::{
