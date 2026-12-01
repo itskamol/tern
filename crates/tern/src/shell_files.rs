@@ -55,7 +55,7 @@ fn reach<T>(
         Some((spec, handle)) => (spec, Some(handle)),
         None => (saved().ok()?, None),
     };
-    let label = statusline::host_label(&spec.user, &spec.host, spec.port);
+    let label = statusline::dialled_address(&spec.user, &spec.host, spec.port);
     Some(Reach {
         spec,
         label,

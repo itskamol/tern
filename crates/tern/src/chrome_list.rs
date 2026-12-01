@@ -5,6 +5,7 @@ use crate::connections::Connection;
 use crate::host_description::{HostDescription, shorten};
 use crate::host_live::HostLive;
 use crate::indicator::Dot;
+use crate::keymap::Keymap;
 use crate::prod_mark;
 use crate::sidebar;
 use crate::start_page::StartPage;
@@ -33,6 +34,18 @@ pub struct SidebarInput<'a> {
     pub cursor: Option<usize>,
     pub width: f32,
     pub low_dpi: bool,
+}
+
+/// What the Start page is worked out from, beside the Host descriptions the list holds.
+#[derive(Clone, Copy)]
+pub struct StartInput<'a> {
+    /// The recent Hosts' names, newest first.
+    pub recent: &'a [&'a str],
+    pub keymap: &'a Keymap,
+    /// The Main area's height, in points.
+    pub height: f32,
+    /// Why an open failed, which the heading gives.
+    pub error: Option<&'a str>,
 }
 
 /// What the sidebar lists, decided once outside drawing. Both drawing and ↑/↓ read this.
@@ -123,18 +136,22 @@ pub enum RowFill {
 }
 
 impl ChromeList {
+    /// The chrome list of `connections` over `live`; the Start page is worked out from the
+    /// descriptions it lists when `start` says it shows.
     pub(crate) fn of(
         connections: &[Connection],
         live: &HostLive,
         sidebar: &SidebarInput<'_>,
         sync_pill: SyncPill,
-        start_page: Option<StartPage>,
+        start: Option<StartInput<'_>>,
     ) -> Self {
         let hosts: Vec<HostDescription> = connections
             .iter()
             .map(|c| HostDescription::saved(c, live.host(&c.name).dot()))
             .collect();
         let sidebar = SidebarList::of(connections, &hosts, live, sidebar);
+        let start_page =
+            start.map(|s| StartPage::of(&hosts, s.recent, s.keymap, s.height, s.error));
         Self {
             hosts,
             sidebar,

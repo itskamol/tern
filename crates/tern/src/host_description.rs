@@ -1,8 +1,8 @@
 //! Host description: what the window shows of a Host (its name, address, short address,
 //! group, tags, prod and state), from a Saved connection, or from a name and an address when
-//! no Saved connection is behind it (the import sheet's rows). Each place that draws a Host keeps its own layout and
-//! width; the words come from here, so an address is written by one rule and a name is
-//! shortened by one. Reading `~/.ssh/config` is the caller's: this module is given values.
+//! no Saved connection is behind it (the import sheet's rows). Each place that draws a Host keeps
+//! its own layout and width; the words come from here, so an address is written by one rule and a
+//! name is shortened by one. Reading `~/.ssh/config` is the caller's: this module is given values.
 
 use crate::connections::Connection;
 use crate::indicator::Dot;
@@ -10,7 +10,8 @@ use crate::indicator::Dot;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostDescription {
     pub name: String,
-    /// `user@host`, with `:port` only when the port is not 22.
+    /// `user@host`, or the bare `host` when there is no user (no `@` then), with `:port` only when
+    /// the port is not 22.
     pub address: String,
     /// The host, with `:port` only when the port is not 22; empty when it is the name.
     pub short_address: String,
@@ -66,12 +67,22 @@ impl HostDescription {
     /// What VoiceOver reads for a row that lists the Host: its name, "production" when marked,
     /// then its address (left out when it repeats the name). The state is the caller's to add.
     pub fn label(&self) -> String {
-        let mut label = crate::prod_mark::said(&self.name, self.prod);
+        let mut label = said(&self.name, self.prod);
         if self.address != self.name {
             label.push_str(", ");
             label.push_str(&self.address);
         }
         label
+    }
+}
+
+/// What VoiceOver reads for a Host's name: the name, then "production" when the Host is marked.
+/// The one place the word is written, so a row, a Tab and a broadcast row say it alike.
+pub fn said(name: &str, prod: bool) -> String {
+    if prod {
+        format!("{name}, production")
+    } else {
+        name.to_owned()
     }
 }
 
@@ -238,8 +249,23 @@ mod tests {
     }
 
     #[test]
+    fn a_name_of_exactly_the_limit_is_left_whole_and_one_more_character_is_cut() {
+        let name = "db-replica-01-prod";
+        assert_eq!(name.chars().count(), 18);
+        assert_eq!(shorten(name, 18), name);
+        let longer = format!("{name}x");
+        assert_eq!(shorten(&longer, 18), "db-re…ica-01-prodx");
+    }
+
+    #[test]
     fn a_name_already_shortened_is_not_cut_again() {
         let once = shorten("production-database-replica-01", 18);
         assert_eq!(shorten(&once, 18), once);
+    }
+
+    #[test]
+    fn a_marked_host_is_read_as_production_after_its_name() {
+        assert_eq!(said("web", false), "web");
+        assert_eq!(said("web", true), "web, production");
     }
 }

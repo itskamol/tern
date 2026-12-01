@@ -20,8 +20,9 @@ pub const HEIGHT: f32 = 24.0;
 const SIDE_PAD: f32 = 10.0;
 pub const TEXT_SIZE: f32 = 11.0;
 
-/// The dialled SSH address shown for the Session.
-pub fn host_label(user: &str, host: &str, port: u16) -> String {
+/// The SSH address a Session dialled, as the status line shows it: `user@host`, `:port` only
+/// when the port is not 22.
+pub fn dialled_address(user: &str, host: &str, port: u16) -> String {
     crate::host_description::format_address(Some(user), host, port)
 }
 
@@ -193,7 +194,10 @@ mod tests {
 
     #[test]
     fn the_status_line_shows_the_port_only_when_it_is_not_22() {
-        assert_eq!(host_label("me", "example.org", 22), "me@example.org");
-        assert_eq!(host_label("root", "10.0.0.5", 2222), "root@10.0.0.5:2222");
+        assert_eq!(dialled_address("me", "example.org", 22), "me@example.org");
+        assert_eq!(
+            dialled_address("root", "10.0.0.5", 2222),
+            "root@10.0.0.5:2222"
+        );
     }
 }

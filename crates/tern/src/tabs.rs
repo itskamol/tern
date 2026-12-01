@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use crate::files_panel_clip::DraggedRows;
-use crate::host_description::shorten;
+use crate::host_description::{said, shorten};
 use crate::icons::{self, icon};
 use crate::indicator::Dot;
 use crate::prod_mark;
@@ -480,7 +480,7 @@ fn tab_label(tab: &TabInfo) -> String {
         1 => format!("1{also} pane disconnected"),
         n => format!("{n}{also} panes disconnected"),
     };
-    let mut label = prod_mark::said(tab.label(), tab.prod);
+    let mut label = said(tab.label(), tab.prod);
     let more = format!("{} more panes", tab.heading.others);
     for (on, words) in [
         (tab.heading.others > 0, more.as_str()),
