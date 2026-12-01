@@ -4,6 +4,8 @@
 //! own connections, then `~/.ssh/config`), one-line rows, and a footer with sync and settings.
 //! Every row action lives in the right-click menu; hover shows a "…" that opens the same menu.
 
+use crate::theme::surface::{Fill as SurfaceFill, Ground, Surface, Text};
+
 use crate::hover::Accessible as _;
 use crate::hover::HoverFade as _;
 use gpui::prelude::FluentBuilder;
@@ -500,8 +502,12 @@ fn footer(t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 .rounded(px(8.))
                 .text_size(px(13.))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(t.text.opacity(crate::theme::by_dpi(0.8, 0.9)))
-                .hover_fade("footer-sync", gpui::transparent_black(), t.ink(0.09))
+                .text_color(t.text_on(Text::SyncWord, Surface::WINDOW))
+                .hover_fade(
+                    "footer-sync",
+                    gpui::transparent_black(),
+                    t.fill(Surface::on(Ground::Window, SurfaceFill::SyncHover)),
+                )
                 .on_click(cx.listener(|s, _, w, cx| s.open_settings_at_sync(w, cx)))
                 .child(icon(icons::CLOUD).size(px(16.)).text_color(t.muted))
                 .child("Sync"),

@@ -3,6 +3,8 @@
 //! fuzzy picker and Enter types the chosen command into the active session. The text is
 //! written as typed: only a snippet that ends with a newline runs by itself.
 
+use crate::theme::surface::{Status, Surface, Text};
+
 use crate::hover::HoverFade as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -290,7 +292,9 @@ impl Shell {
                             .min_w_0()
                             .truncate()
                             .text_size(px(14.))
-                            .when(p.query.is_empty(), |el| el.text_color(t.faint))
+                            .when(p.query.is_empty(), |el| {
+                                el.text_color(t.text_on(Text::Placeholder, Surface::POPUP))
+                            })
                             .child(query),
                     )
                     .child(picker::kbd(
@@ -369,7 +373,12 @@ impl Shell {
                     .child(picker::hint("↑ ↓", "Navigate", t))
                     .child(picker::hint("↵", "Type it", t))
                     .child(picker::hint("Esc", "Close", t))
-                    .child(div().text_size(px(10.)).text_color(t.faint).child(HINT)),
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(t.text_on(Text::Secondary, Surface::WINDOW))
+                            .child(HINT),
+                    ),
             );
         Some(overlay(card.into_any_element(), viewport, t))
     }
@@ -395,7 +404,9 @@ impl Shell {
                         ("snippet-delete", ix),
                         if confirming { "Delete?" } else { "Remove" },
                     )
-                    .when(confirming, |el| el.text_color(t.danger))
+                    .when(confirming, |el| {
+                        el.text_color(t.text_on(Text::Plain(Status::Danger), Surface::WINDOW))
+                    })
                     .on_click(cx.listener(move |s, _, _, cx| s.delete_snippet(ix, cx))),
                 );
             list = list.child(w::row(
@@ -426,7 +437,10 @@ impl Shell {
                 format!("{combo} opens the picker in a session. {HINT}"),
             ))
             .when_some(self.snippets.store_error.clone(), |el, e| {
-                el.child(w::page_subtitle(&t, e).text_color(t.danger))
+                el.child(
+                    w::page_subtitle(&t, e)
+                        .text_color(t.text_on(Text::Plain(Status::Danger), Surface::WINDOW)),
+                )
             })
             .child(if empty {
                 div()
@@ -617,7 +631,7 @@ impl Shell {
             body = body.child(
                 div()
                     .text_xs()
-                    .text_color(t.danger)
+                    .text_color(t.text_on(Text::Plain(Status::Danger), Surface::POPUP))
                     .child(SharedString::from(e.clone())),
             );
         }

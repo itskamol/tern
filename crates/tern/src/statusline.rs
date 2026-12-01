@@ -3,6 +3,8 @@
 //! The strip under the terminal panel: which host the active tab is on, whether the
 //! connection is up, its round-trip latency, and how long it has been.
 
+use crate::theme::surface::{Status, Surface, Text};
+
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
@@ -117,8 +119,8 @@ pub fn render(
     if let Some(rtt) = latency {
         let colour = match lag(rtt) {
             Lag::Fine => t.muted,
-            Lag::Slow => t.warning,
-            Lag::Bad => t.danger,
+            Lag::Slow => t.text_on(Text::Plain(Status::Warning), Surface::TERMINAL),
+            Lag::Bad => t.text_on(Text::Plain(Status::Danger), Surface::TERMINAL),
         };
         row = row.child(part(format_latency(rtt)).text_color(colour));
     }

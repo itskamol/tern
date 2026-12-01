@@ -3,6 +3,8 @@
 //! copy of the checked ones into `hosts.json` through [`SavedConnections`]. There is no link
 //! back: later edits to `~/.ssh/config` do not reach tern, and tern never writes that file.
 
+use crate::theme::surface::{Surface, Text};
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
@@ -181,7 +183,9 @@ impl Render for ImportSheet {
                     .child(
                         div()
                             .text_sm()
-                            .when(off, |el| el.text_color(t.faint))
+                            .when(off, |el| {
+                                el.text_color(t.text_on(Text::Secondary, Surface::POPUP))
+                            })
                             .child(SharedString::from(r.host.alias.clone())),
                     )
                     .child(

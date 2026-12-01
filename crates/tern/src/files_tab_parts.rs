@@ -1,6 +1,8 @@
 //! Pieces of the Files tab's window that stand apart from the panels: the buttons, what follows
 //! the pointer in a drag, the transfer list and the dialogs.
 
+use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
@@ -98,7 +100,14 @@ pub(crate) fn dotfiles_toggle(
         .rounded(px(5.))
         .cursor_pointer()
         .text_size(px(11.))
-        .text_color(if shown { t.accent } else { t.muted })
+        .text_color(if shown {
+            t.text_on(
+                Text::Plain(Status::Accent),
+                Surface::on(Ground::Terminal, Fill::Active),
+            )
+        } else {
+            t.muted
+        })
         .when(shown, |el| el.bg(t.row_active))
         .hover(|s| s.bg(t.row_hover))
         .child("Dotfiles")

@@ -6,6 +6,8 @@
 //! zeron's `scroll_faded` edge fade (a 451-line `edge_fade.rs`) is not ported: the list scrolls
 //! plain when the window is too short.
 
+use crate::theme::surface::{Fill, Ground, Surface, Text};
+
 use std::time::Instant;
 
 use gpui::prelude::FluentBuilder;
@@ -54,12 +56,6 @@ pub(super) fn target(current: Section, key: &str) -> Option<Section> {
         _ => return None,
     };
     Some(all[next])
-}
-
-/// zeron `section_tab`'s selected fill: `glass_selected_bg` (theme.rs:1781), the 11% wash in
-/// dark and 6% in light.
-fn selected_bg(t: &Theme) -> gpui::Hsla {
-    t.ink(if t.light { 0.06 } else { 0.11 })
 }
 
 /// zeron `TAB_SLIDE` (motion.rs:446): 150 ms CSS ease-out (motion.rs:356).
@@ -117,9 +113,14 @@ fn selection_t(window: &mut Window, key: String, selected: bool, reduced: bool) 
 /// theme hover wash. A 2 px edge is held transparent for the focus ring so focusing never
 /// shifts the label.
 fn tab(th: &Theme, selected: bool, t: f32, id: &'static str, hover_key: String) -> Stateful<Div> {
-    let base_bg = hover::mix(th.ink(0.0), selected_bg(th), t);
-    let base_text = hover::mix(th.muted, th.text, t);
-    let hover_bg = if selected { base_bg } else { th.row_hover };
+    let surface = Surface::on(Ground::Window, Fill::SettingsNav);
+    let base_bg = hover::mix(gpui::transparent_black(), th.fill(surface), t);
+    let text = if selected { Text::Main } else { Text::Muted };
+    let hover_bg = if selected {
+        base_bg
+    } else {
+        th.fill(Surface::on(Ground::Window, Fill::Hover))
+    };
     div()
         .flex()
         .flex_row()
@@ -134,7 +135,7 @@ fn tab(th: &Theme, selected: bool, t: f32, id: &'static str, hover_key: String) 
         .flex_shrink_0()
         .text_size(theme::crisp(13.))
         .when(selected, |el| el.font_weight(FontWeight::MEDIUM))
-        .text_color(hover::blend(&hover_key, base_text, th.text))
+        .text_color(th.text_on(text, surface))
         .bg(hover::blend(&hover_key, base_bg, hover_bg))
         .id(id)
         .on_hover(hover::hover_listener(hover_key.into()))
@@ -157,7 +158,7 @@ pub(super) fn render(
         .read(cx)
         .clone();
     let reduced = cx.reduce_motion();
-    let faint = th.secondary();
+    let faint = th.text_on(Text::Secondary, Surface::WINDOW);
 
     let header = div()
         .flex_none()
@@ -216,7 +217,6 @@ pub(super) fn render(
                 selected,
                 reduced,
             );
-            let glyph = hover::blend(&hover_key, hover::mix(th.muted, th.text, t), th.text);
             let handles = handles.clone();
             list = list.child(
                 tab(&th, selected, t, item.id(), hover_key)
@@ -238,11 +238,7 @@ pub(super) fn render(
                         }),
                     )
                     .on_click(cx.listener(move |shell, _, _, cx| shell.select_section(item, cx)))
-                    .child(
-                        icon(item.icon())
-                            .size(px(theme::fit(32., 16.)))
-                            .text_color(glyph),
-                    )
+                    .child(icon(item.icon()).size(px(theme::fit(32., 16.))))
                     .child(item.label()),
             );
         }

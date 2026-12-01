@@ -3,6 +3,8 @@
 //! rows are the shell's (`Transfers`); a click goes straight to them, so the list needs no view
 //! of its own.
 
+use crate::theme::surface::{Fill, Ground, Surface, Text};
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -34,7 +36,7 @@ pub fn transfer_list(transfers: &Entity<Transfers>, t: Theme, cx: &App) -> Optio
         .items_center()
         .justify_between()
         .text_size(px(11.))
-        .text_color(t.faint)
+        .text_color(t.text_on(Text::Secondary, Surface::TERMINAL))
         .child("Transfers")
         .child(
             div()
@@ -119,7 +121,7 @@ fn row_view(
             div()
                 .truncate()
                 .text_size(px(11.))
-                .text_color(t.faint)
+                .text_color(t.text_on(Text::Secondary, Surface::TERMINAL))
                 .child(SharedString::from(detail)),
         )
         .child(
@@ -127,7 +129,7 @@ fn row_view(
                 .id(("transfer-route", batch as usize))
                 .truncate()
                 .text_size(px(11.))
-                .text_color(t.faint)
+                .text_color(t.text_on(Text::Secondary, Surface::TERMINAL))
                 .hint(row.route.clone(), &t)
                 .child(SharedString::from(row.route.clone())),
         );
@@ -144,7 +146,7 @@ fn row_view(
         .text_size(px(12.))
         .child(top)
         .when_some(question, |el, q| {
-            el.child(conflict_prompt(transfers, row, q, t))
+            el.child(conflict_prompt(transfers, row, q, t, Ground::Terminal))
         })
         .into_any_element()
 }
@@ -157,7 +159,9 @@ pub fn conflict_prompt(
     row: &Row,
     q: &Question,
     t: Theme,
+    ground: Ground,
 ) -> AnyElement {
+    let surface = Surface::on(ground, Fill::TransferConflict);
     let batch = row.batch;
     let choose = |id: &'static str, text: &'static str, choice: Conflict, primary: bool| {
         let transfers = transfers.clone();
@@ -191,7 +195,7 @@ pub fn conflict_prompt(
             .gap(px(6.))
             .cursor_pointer()
             .text_size(px(11.))
-            .text_color(t.muted)
+            .text_color(t.text_on(Text::Main, surface))
             .switch("For the rest", on)
             .on_click(move |_, _, cx| transfers.update(cx, |t, cx| t.toggle_rest(batch, cx)))
             .child(tick_box(on, 12., &t))
@@ -203,11 +207,15 @@ pub fn conflict_prompt(
         .flex_col()
         .gap(px(6.))
         .rounded(px(7.))
-        .bg(t.warning.opacity(0.08))
-        .child(div().text_color(t.text).child(SharedString::from(format!(
-            "A {what} named \u{201c}{}\u{201d} is already there",
-            q.name
-        ))))
+        .bg(t.fill(surface))
+        .child(
+            div()
+                .text_color(t.text_on(Text::Main, surface))
+                .child(SharedString::from(format!(
+                    "A {what} named \u{201c}{}\u{201d} is already there",
+                    q.name
+                ))),
+        )
         .child(buttons)
         .children(rest)
         .into_any_element()

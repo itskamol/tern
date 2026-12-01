@@ -4,6 +4,8 @@
 //! Moving the highlight previews the scheme on the affected tabs; Enter keeps it, Escape
 //! puts the saved one back. It sets the default scheme, or one host's.
 
+use crate::theme::surface::{Surface, Text};
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
@@ -296,7 +298,9 @@ impl Render for ThemePicker {
                     .border_b_1()
                     .border_color(t.hairline)
                     .text_size(px(14.))
-                    .when(self.query.is_empty(), |el| el.text_color(t.faint))
+                    .when(self.query.is_empty(), |el| {
+                        el.text_color(t.text_on(Text::Placeholder, Surface::POPUP))
+                    })
                     .child(query),
             )
             .child(

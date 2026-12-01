@@ -2,6 +2,8 @@
 //! "Port forwards…" on a tab: the forwards running on that session, each with Stop, and a line
 //! to add another (`-L 8080:db:5432`, `-R …`, `-D 1080`) while connected.
 
+use crate::theme::surface::{Status as TextStatus, Surface, Text};
+
 use gpui::actions;
 use gpui::{
     AnyElement, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement,
@@ -226,7 +228,7 @@ impl Shell {
                             .py(px(2.))
                             .rounded(px(6.))
                             .cursor_pointer()
-                            .text_color(t.danger)
+                            .text_color(t.text_on(Text::Plain(TextStatus::Danger), Surface::POPUP))
                             .hover(|s| s.bg(t.row_active))
                             .on_click(move |_, _, cx| {
                                 session.update(cx, |s, cx| s.stop_forward(id, cx))
@@ -266,7 +268,7 @@ impl Shell {
                 div()
                     .px(px(8.))
                     .text_size(px(11.))
-                    .text_color(t.danger)
+                    .text_color(t.text_on(Text::Plain(TextStatus::Danger), Surface::POPUP))
                     .child(SharedString::from(e.clone())),
             );
         }
