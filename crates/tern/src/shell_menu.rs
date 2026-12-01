@@ -13,7 +13,9 @@ use gpui::{
 use tern_ssh::{ConnectSpec, HostEntry};
 
 use super::{Shell, ThemeTarget};
+use crate::commands::ShortcutId;
 use crate::icons::{self, icon};
+use crate::keymap::{Keymap, badge};
 use crate::tab_set::Paned as _;
 
 type Run = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
@@ -23,9 +25,19 @@ enum Item {
         icon: &'static str,
         label: SharedString,
         destructive: bool,
+        command: Option<ShortcutId>,
         run: Run,
     },
     Separator,
+}
+
+impl Item {
+    fn with_command(mut self, id: ShortcutId) -> Self {
+        if let Self::Action { command, .. } = &mut self {
+            *command = Some(id);
+        }
+        self
+    }
 }
 
 fn action(
@@ -37,6 +49,7 @@ fn action(
         icon,
         label: label.into(),
         destructive: false,
+        command: None,
         run: Rc::new(run),
     }
 }
@@ -50,6 +63,7 @@ fn destructive(
         icon,
         label: label.into(),
         destructive: true,
+        command: None,
         run: Rc::new(run),
     }
 }
@@ -122,9 +136,12 @@ impl Shell {
         let host = tab.front().host().to_owned();
         let Some(session) = tab.session() else {
             // A Files tab has nothing of a session's to offer but closing.
-            let items = vec![destructive(icons::CLOSE, "Close tab", move |s, w, cx| {
-                s.close_tab_at(ix, w, cx)
-            })];
+            let items = vec![
+                destructive(icons::CLOSE, "Close tab", move |s, w, cx| {
+                    s.close_tab_at(ix, w, cx)
+                })
+                .with_command(ShortcutId::CloseTab),
+            ];
             self.open_context_menu(position, items, cx);
             return;
         };
@@ -149,42 +166,67 @@ impl Shell {
                 None => s.connect_target(&again, w, cx),
             },
         ));
-        items.push(action(icons::PEN, "Rename…", move |s, w, cx| {
-            s.start_rename(ix, w, cx)
-        }));
+        items.push(
+            action(icons::PEN, "Rename…", move |s, w, cx| {
+                s.start_rename(ix, w, cx)
+            })
+            .with_command(ShortcutId::RenameTab),
+        );
         if broadcasting {
-            items.push(action(icons::CLOSE, "Stop broadcasting", |s, _, cx| {
-                s.stop_broadcast(cx)
-            }));
+            items.push(
+                action(icons::CLOSE, "Stop broadcasting", |s, _, cx| {
+                    s.stop_broadcast(cx)
+                })
+                .with_command(ShortcutId::BroadcastInput),
+            );
         }
-        items.push(action(
-            icons::KEYBOARD,
-            "Broadcast input to…",
-            move |s, _, cx| s.open_broadcast_picker(ix, position, cx),
-        ));
+        items.push(
+            action(icons::KEYBOARD, "Broadcast input to…", move |s, _, cx| {
+                s.open_broadcast_picker(ix, position, cx)
+            })
+            .with_command(ShortcutId::BroadcastInput),
+        );
         if logging {
-            items.push(action(icons::INFO, "Stop logging", move |s, _, cx| {
-                s.stop_logging(ix, cx)
-            }));
+            items.push(
+                action(icons::INFO, "Stop logging", move |s, _, cx| {
+                    s.stop_logging(ix, cx)
+                })
+                .with_command(ShortcutId::SessionLogging),
+            );
         } else {
-            items.push(action(icons::INFO, "Start logging…", move |s, _, cx| {
-                s.start_logging(ix, cx)
-            }));
+            items.push(
+                action(icons::INFO, "Start logging…", move |s, _, cx| {
+                    s.start_logging(ix, cx)
+                })
+                .with_command(ShortcutId::SessionLogging),
+            );
         }
-        items.push(action(icons::FOLDER, "Open Files tab", move |s, w, cx| {
-            s.open_files_tab(Some(ix), w, cx)
-        }));
-        items.push(action(icons::GLOBE, "Port forwards…", move |s, w, cx| {
-            s.open_forwards_panel(ix, position, w, cx)
-        }));
+        items.push(
+            action(icons::FOLDER, "Open Files tab", move |s, w, cx| {
+                s.open_files_tab(Some(ix), w, cx)
+            })
+            .with_command(ShortcutId::BrowseFiles),
+        );
+        items.push(
+            action(icons::GLOBE, "Port forwards…", move |s, w, cx| {
+                s.open_forwards_panel(ix, position, w, cx)
+            })
+            .with_command(ShortcutId::PortForwards),
+        );
         let theme_alias = host;
-        items.push(action(icons::PALETTE, "Theme…", move |s, w, cx| {
-            s.open_theme_picker(ThemeTarget::Host(theme_alias.clone()), w, cx)
-        }));
+        items.push(
+            action(icons::PALETTE, "Theme…", move |s, w, cx| {
+                s.open_theme_picker(ThemeTarget::Host(theme_alias.clone()), w, cx)
+            })
+            .with_command(ShortcutId::Theme),
+        );
         items.push(Item::Separator);
-        items.push(destructive(icons::CLOSE, "Close tab", move |s, w, cx| {
-            s.close_tab_at(ix, w, cx)
-        }));
+        items.push(
+            destructive(icons::CLOSE, "Close tab", move |s, w, cx| {
+                s.close_tab_at(ix, w, cx)
+            })
+            .with_command(ShortcutId::CloseTab),
+        );
         if self.tabs.len() > 1 {
             items.push(destructive(
                 icons::CLOSE,
@@ -298,11 +340,21 @@ impl Shell {
     pub(super) fn render_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.context_menu.as_ref()?;
         let t = self.theme;
+        let has_commands = menu.items.iter().any(|item| {
+            matches!(
+                item,
+                Item::Action {
+                    command: Some(_),
+                    ..
+                }
+            )
+        });
         let mut card = div()
             .id("context-menu")
             .occlude()
             .min_w(px(216.))
             .max_w(px(360.))
+            .when(has_commands, |card| card.w(px(216.)))
             .max_h(px(480.))
             .overflow_y_scroll()
             .p(px(4.))
@@ -326,9 +378,14 @@ impl Shell {
                     icon: glyph,
                     label,
                     destructive,
+                    command,
                     run,
                 } => {
                     let run = run.clone();
+                    let keys = command
+                        .map(|id| cx.global::<Keymap>().combo(id))
+                        .filter(|combo| !combo.is_empty())
+                        .map(badge);
                     card.child(
                         div()
                             .id(("menu-item", ix))
@@ -347,12 +404,24 @@ impl Shell {
                                 t.row_active,
                             )
                             .on_click(cx.listener(move |s, _, w, cx| s.run_menu_item(&run, w, cx)))
-                            .child(icon(glyph).size(px(16.)).text_color(if *destructive {
-                                t.danger
-                            } else {
-                                t.muted
-                            }))
-                            .child(label.clone()),
+                            .child(
+                                icon(glyph)
+                                    .size(px(16.))
+                                    .flex_none()
+                                    .text_color(if *destructive { t.danger } else { t.muted }),
+                            )
+                            .child(
+                                div()
+                                    .when(has_commands, |name| {
+                                        name.flex_1().min_w(px(0.)).truncate()
+                                    })
+                                    .child(label.clone()),
+                            )
+                            .when_some(keys, |row, keys| {
+                                row.child(
+                                    div().flex_none().child(crate::picker::kbd(keys.into(), &t)),
+                                )
+                            }),
                     )
                 }
             };

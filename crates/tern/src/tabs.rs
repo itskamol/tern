@@ -385,7 +385,7 @@ fn tab_pill(
         .child(
             div()
                 .id(("close", ix))
-                .icon_button("Close tab", t)
+                .command_button(crate::commands::ShortcutId::CloseTab, t)
                 .size(px(20.))
                 .flex_none()
                 .flex()
