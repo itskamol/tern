@@ -93,7 +93,7 @@ fn fill_with_a_locked_vault_asks_the_pin_first_and_a_wrong_one_again() {
     s.wait_for("Wrong PIN, 4 tries left.");
     assert_eq!(s.typed.lines(), ["sudo true"], "nothing typed while locked");
     s.type_line("1234");
-    s.wait_for("ok");
+    s.wait_for_row("ok");
     assert_eq!(s.typed.lines(), ["sudo true", PASSWORD]);
 }
 
