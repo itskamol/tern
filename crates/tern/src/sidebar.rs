@@ -8,6 +8,7 @@ use crate::theme::surface::{Fill, Ground, Surface, Text};
 
 use crate::hover::Accessible as _;
 use crate::hover::HoverFade as _;
+use crate::keymap::{CommandButton as _, ShortcutId};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
@@ -277,7 +278,7 @@ fn header(t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
         )
         .child(
             icon_button("new-connection", icons::PLUS, 24., 16., t)
-                .command_button(crate::commands::ShortcutId::NewConnection, t)
+                .command_button(ShortcutId::NewConnection, t)
                 .on_click(cx.listener(|s, _, w, cx| s.open_form(None, None, w, cx))),
         )
 }
@@ -496,7 +497,7 @@ fn footer(pill: &SyncPill, t: &Theme, cx: &mut Context<Shell>) -> impl IntoEleme
         )
         .child(
             icon_button("footer-settings", icons::SETTINGS, 28., 15., t)
-                .command_button(crate::commands::ShortcutId::Settings, t)
+                .command_button(ShortcutId::Settings, t)
                 .on_click(cx.listener(|s, _, w, cx| s.toggle_settings(w, cx))),
         )
 }

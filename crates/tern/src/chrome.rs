@@ -16,6 +16,7 @@ use gpui::{
 use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 
 use crate::hover::{Accessible as _, HoverFade as _};
+use crate::keymap::CommandButton as _;
 use crate::settings::{SIDEBAR_MAX, SIDEBAR_MIN};
 use crate::theme::{
     SPACE_SM, Surface, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD, Text, Theme, titlebar_content_start,

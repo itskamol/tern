@@ -176,7 +176,7 @@ update check found, show as one too) and a Decision card.
 | Toggle sidebar | ⌘B | §1.4 |
 | Host picker / palette | ⌘T, fuzzy search over hosts | zeron `pickers.rs`, adapted |
 | Customisable | click-to-record combo, conflict detection, per-row Reset, Restore defaults | §1.4 |
-| Command button tips | Commands table name followed by the current chord, e.g. New tab (pick a host) ⌘T and New connection ⌘N | the Commands table's name and the keymap's chord, `command_button` and `command_tip` in `hover.rs` |
+| Command button tips | Commands table name followed by the current chord, e.g. New tab (pick a host) ⌘T and New connection ⌘N; the sidebar's gear is named Settings, not the table's Open settings: Settings ⌘, | the Commands table's name and the keymap's chord, `button_name`, `command_tip` and `command_button` in `keymap.rs`; the tip's look is `Tip` in `hover.rs` |
 | Tab context menu chords | 216 wide, with the host picker's key chip at the trailing edge for a bound command, 10 px after the truncating name | the context menu's 216 width, the host picker's key chip (`kbd` in `picker.rs`), `render_menu` in `shell_menu.rs` |
 | Fixed system chords | Quit, hide, minimise shows the three fixed chords from the Commands table | the Commands table's fixed rows, `system_command_chords` in `shell_settings.rs` |
 
