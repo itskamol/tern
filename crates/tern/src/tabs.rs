@@ -20,7 +20,8 @@ use crate::shell::Shell;
 use crate::status_dot;
 use crate::tab_set::Heading;
 use crate::text_input::TextInput;
-use crate::theme::{CONTROL_RADIUS, Theme};
+use crate::theme::surface::{Fill, Ground, Wash};
+use crate::theme::{CONTROL_RADIUS, Surface, Text, Theme};
 
 actions!(tern, [CloseTab, NextTab, PrevTab]);
 
@@ -192,7 +193,7 @@ pub fn strip(
             .child(
                 icon(icons::CHEVRON_RIGHT)
                     .size(px(16.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::WINDOW))
                     .with_transformation(gpui::Transformation::rotate(gpui::radians(
                         std::f32::consts::FRAC_PI_2,
                     ))),
@@ -274,14 +275,20 @@ fn tab_pill(
     t: &Theme,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
+    let tab_surface = Surface::on(
+        Ground::Window,
+        if active { Fill::Active } else { Fill::Hover },
+    );
+    let popup = Surface::on(Ground::Popup, Fill::None);
     let dragged = DraggedTab {
         ix,
         label: SharedString::from(middle_ellipsis(tab.label(), 18)),
-        background: t.popup,
-        color: t.text,
+        background: t.fill(popup),
+        color: t.text_on(Text::Main, popup),
     };
     let accent = t.accent;
     let renaming = tab.rename.clone();
+    let close_hover = t.text_on(Text::Main, tab_surface);
     pill_box(ix)
         .role(Role::Tab)
         .aria_label(tab_label(tab))
@@ -289,13 +296,13 @@ fn tab_pill(
         .rounded(px(CONTROL_RADIUS))
         .cursor_pointer()
         .text_sm()
-        .when(active, |el| el.bg(t.row_active).text_color(t.text))
+        .when(active, |el| {
+            el.bg(t.row_active)
+                .text_color(t.text_on(Text::Main, tab_surface))
+        })
         .when(!active, |el| {
-            el.text_color(t.muted).hover_fade(
-                format!("tab-{ix}"),
-                gpui::transparent_black(),
-                t.row_hover,
-            )
+            el.text_color(t.text_on(Text::Muted, tab_surface))
+                .hover_fade(format!("tab-{ix}"), gpui::transparent_black(), t.row_hover)
         })
         // A click on a tab must not also start a window drag from the titlebar.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -350,32 +357,40 @@ fn tab_pill(
                 .into_any_element(),
         })
         .when(tab.heading.others > 0, |el| {
-            el.child(badge(format!("+{}", tab.heading.others).into(), t))
+            el.child(badge(format!("+{}", tab.heading.others).into(), active, t))
         })
         // The tab's other panes are still there, out of sight.
-        .when(tab.zoomed, |el| el.child(badge("zoomed".into(), t)))
+        .when(tab.zoomed, |el| el.child(badge("zoomed".into(), active, t)))
         .when(tab.broadcast, |el| {
+            let wash = Surface {
+                wash: Some(Wash::Broadcast),
+                ..tab_surface
+            };
             el.child(
                 div()
                     .flex_none()
                     .px(px(5.))
                     .py(px(1.))
                     .rounded(px(3.))
-                    .bg(t.accent.opacity(0.22))
-                    .text_color(t.accent)
+                    .bg(t.wash(Wash::Broadcast))
+                    .text_color(t.text_on(Text::Main, wash))
                     .text_size(px(10.))
                     .child("BCAST"),
             )
         })
         .when(tab.logging, |el| {
+            let wash = Surface {
+                wash: Some(Wash::Log),
+                ..tab_surface
+            };
             el.child(
                 div()
                     .flex_none()
                     .px(px(5.))
                     .py(px(1.))
                     .rounded(px(3.))
-                    .bg(t.danger.opacity(0.18))
-                    .text_color(t.danger)
+                    .bg(t.wash(Wash::Log))
+                    .text_color(t.text_on(Text::Main, wash))
                     .text_size(px(10.))
                     .child("LOG"),
             )
@@ -391,7 +406,7 @@ fn tab_pill(
                 .items_center()
                 .justify_center()
                 .rounded(px(5.))
-                .text_color(t.faint)
+                .text_color(t.text_on(Text::Mark, tab_surface))
                 .invisible()
                 .group_hover("tab", |s| s.visible())
                 .when(active, |el| el.visible())
@@ -400,7 +415,7 @@ fn tab_pill(
                     gpui::transparent_black(),
                     t.row_hover,
                 )
-                .hover(|s| s.text_color(t.text))
+                .hover(move |s| s.text_color(close_hover))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     cx.stop_propagation();
@@ -452,14 +467,23 @@ fn tab_label(tab: &TabInfo) -> String {
 }
 
 /// A small note on a tab's pill: how many more panes it holds, or that one is zoomed.
-fn badge(text: SharedString, t: &Theme) -> impl IntoElement + use<> {
+fn badge(text: SharedString, active: bool, t: &Theme) -> impl IntoElement + use<> {
+    let hover_text = t.text_on(Text::Main, Surface::on(Ground::Window, Fill::HoverBadge));
+    let color = if active {
+        t.text_on(Text::Main, Surface::on(Ground::Window, Fill::Badge))
+    } else {
+        t.text_on(Text::Muted, Surface::on(Ground::Window, Fill::Active))
+    };
     div()
         .flex_none()
         .px(px(5.))
         .py(px(1.))
         .rounded(px(3.))
         .bg(t.row_active)
-        .text_color(t.muted)
+        .text_color(color)
+        .when(!active, |el| {
+            el.group_hover("tab", move |s| s.text_color(hover_text))
+        })
         .text_size(px(10.))
         .child(text)
 }
