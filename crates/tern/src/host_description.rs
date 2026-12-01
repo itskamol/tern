@@ -27,7 +27,7 @@ pub struct HostDescription {
 impl HostDescription {
     pub fn saved(c: &Connection, state: Option<Dot>) -> Self {
         Self {
-            prod: c.tags.iter().chain(&c.group).any(|word| is_prod(word)),
+            prod: marks_prod(c.group.as_deref(), &c.tags),
             group: c.group.clone(),
             tags: c.tags.clone(),
             ..Self::unsaved(&c.name, Some(&c.user), &c.host, c.port, state)
@@ -76,8 +76,16 @@ pub fn format_address(user: Option<&str>, host: &str, port: u16) -> String {
     address
 }
 
-fn is_prod(word: &str) -> bool {
-    word.eq_ignore_ascii_case("prod") || word.eq_ignore_ascii_case("production")
+/// Whether a group and tags make a Host prod: one of them, whole and whatever its case, is
+/// `prod` or `production`. The one place the rule is written; the connection form asks it of
+/// what is typed before anything is saved.
+pub fn marks_prod(group: Option<&str>, tags: &[String]) -> bool {
+    let is_prod =
+        |word: &str| word.eq_ignore_ascii_case("prod") || word.eq_ignore_ascii_case("production");
+    group
+        .into_iter()
+        .chain(tags.iter().map(String::as_str))
+        .any(is_prod)
 }
 
 /// A name longer than `max_chars` loses its middle, not its end: Hosts named alike

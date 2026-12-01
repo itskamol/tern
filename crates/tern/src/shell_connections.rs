@@ -9,12 +9,16 @@ use tern_vault::{Key, Vault};
 use super::vault_ui::VaultUnlockFields;
 use super::{Alert, Shell};
 use crate::connections::{self, Connection, DEFAULT_KEEP_ALIVE, Draft};
+use crate::host_description::marks_prod;
 use crate::keeper::{Answer, Keeper, Typed};
 use crate::session::Session;
 use crate::text_input::TextInput;
 
 #[path = "shell_connection_advanced.rs"]
 mod advanced;
+#[cfg(test)]
+#[path = "prod_form_tests.rs"]
+mod prod_form_tests;
 #[path = "shell_connection_view.rs"]
 mod view;
 
@@ -75,6 +79,17 @@ enum VaultStep {
 impl ConnectionForm {
     pub(super) fn first_focus(&self, cx: &gpui::App) -> FocusHandle {
         self.name.focus_handle(cx)
+    }
+
+    /// Whether what is typed in the Group and Tags fields makes the Host prod, as the sidebar
+    /// will say it once saved.
+    fn is_prod(&self, cx: &gpui::App) -> bool {
+        let group = read(&self.group, cx);
+        let group = group.trim();
+        marks_prod(
+            (!group.is_empty()).then_some(group),
+            &connections::parse_tags(&read(&self.tags, cx)),
+        )
     }
 
     fn fields(&self) -> Vec<&Entity<TextInput>> {

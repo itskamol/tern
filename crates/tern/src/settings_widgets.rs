@@ -169,6 +169,16 @@ pub fn card(t: &Theme) -> Div {
         .flex_col()
 }
 
+/// The description under a row's title: 12 pt, muted. Where else a line explains a field, it
+/// is drawn the same.
+pub fn description_text(t: &Theme, text: impl IntoElement) -> Div {
+    div()
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .text_color(t.muted)
+        .child(text)
+}
+
 /// One row: text on the left, control on the right, a hairline above all but the first.
 pub fn row(
     t: &Theme,
@@ -219,14 +229,7 @@ pub fn row(
                         .child(title),
                 )
                 .when_some(description, |el, d| {
-                    el.child(
-                        div()
-                            .mt(px(1.))
-                            .text_size(px(12.))
-                            .line_height(px(16.))
-                            .text_color(t.muted)
-                            .child(d),
-                    )
+                    el.child(description_text(t, d).mt(px(1.)))
                 }),
         )
         .child(div().flex_none().child(control))
