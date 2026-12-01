@@ -17,6 +17,10 @@ _Avoid_: connection (alone), profile, bookmark
 One live login to one host, with its terminal.
 _Avoid_: connection, shell (for the whole thing)
 
+**Prod**:
+A Host whose tag or group is named `prod` or `production`.
+_Avoid_: live, critical
+
 ## Layout
 
 **Tab**:

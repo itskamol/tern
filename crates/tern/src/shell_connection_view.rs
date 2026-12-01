@@ -13,9 +13,14 @@ use gpui::{
 
 use super::{ConnectionForm, FORM_MARGIN, Shell, VaultStep};
 use crate::keeper::{Ask, Keeper};
+use crate::prod_mark;
+use crate::settings_widgets::description_text;
 use crate::sidebar;
 use crate::text_input::TextInput;
 use crate::theme::Theme;
+
+/// Under the Tags field: what makes a Host prod.
+const PROD_LINE: &str = "A tag or a group named prod or production marks the Host as prod.";
 
 impl Shell {
     pub(in super::super) fn render_form(
@@ -75,7 +80,14 @@ impl Shell {
             .child(row("Key file", &form.key, t))
             .child(row("Group", &form.group, t))
             .child(groups)
-            .child(row("Tags", &form.tags, t))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(row("Tags", &form.tags, t))
+                    .child(description_text(t, PROD_LINE)),
+            )
             .child(row("Password", &form.password, t))
             .child(self.advanced_section(form, cx));
         match step {
@@ -118,7 +130,11 @@ impl Shell {
                         .border_b_1()
                         .border_color(t.hairline)
                         .text_size(px(14.))
-                        .child(title),
+                        .flex()
+                        .items_center()
+                        .gap(px(prod_mark::GAP))
+                        .child(title)
+                        .when(form.is_prod(cx), |el| el.child(prod_mark::mark(t))),
                 )
                 .child(
                     div()

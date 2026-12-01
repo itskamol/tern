@@ -196,7 +196,7 @@ fn a_grouped_row_drops_an_address_that_fits_ungrouped_at_the_same_sidebar_width(
     // "103.50.20.106" is 13 chars = 85.8 px: fits ungrouped, does not fit grouped.
     let narrow = [
         conn("plain", "103.50.20.106", 22, None),
-        conn("nested", "103.50.20.106", 22, Some("prod")),
+        conn("nested", "103.50.20.106", 22, Some("ops")),
     ];
     let list = chrome(&narrow, &live, &input("", &[], None, 224., false));
     let plain = &list.sidebar.ungrouped[0];
@@ -214,7 +214,7 @@ fn a_grouped_row_drops_an_address_that_fits_ungrouped_at_the_same_sidebar_width(
     let long = "production-database-replica-01";
     let wide = [
         conn(long, "103.50.205.106", 22, None),
-        conn(long, "103.50.205.106", 22, Some("prod")),
+        conn(long, "103.50.205.106", 22, Some("ops")),
     ];
     let list = chrome(&wide, &live, &input("", &[], None, 256., true));
     let plain = &list.sidebar.ungrouped[0];
@@ -231,7 +231,7 @@ fn a_grouped_row_drops_an_address_that_fits_ungrouped_at_the_same_sidebar_width(
     // When a short address still fits grouped, the grouped name shortens further for the 12 px indent.
     let short_addr = [
         conn(long, "10.0.0.5", 22, None),
-        conn(long, "10.0.0.5", 22, Some("prod")),
+        conn(long, "10.0.0.5", 22, Some("ops")),
     ];
     let list = chrome(&short_addr, &live, &input("", &[], None, 256., false));
     assert_eq!(list.sidebar.ungrouped[0].name, "produ…-replica-01");
@@ -243,7 +243,7 @@ fn a_grouped_row_drops_its_port_before_its_host_and_never_cuts_an_address() {
     let live = empty_live();
     let hosts = [
         conn("plain", "10.0.0.100", 22222, None),
-        conn("nested", "10.0.0.100", 22222, Some("prod")),
+        conn("nested", "10.0.0.100", 22222, Some("ops")),
     ];
 
     // At 256 px (2x): "10.0.0.100:22222" (16 chars = 105.6 px) fits ungrouped (107.25)
@@ -276,7 +276,7 @@ fn a_grouped_row_drops_its_port_before_its_host_and_never_cuts_an_address() {
 #[test]
 fn a_search_match_for_a_grouped_host_is_unindented_and_gets_the_ungrouped_width() {
     let live = empty_live();
-    let hosts = [conn("nested", "103.50.20.106", 22, Some("prod"))];
+    let hosts = [conn("nested", "103.50.20.106", 22, Some("ops"))];
     let list = chrome(&hosts, &live, &input("nested", &[], None, 224., false));
     assert!(list.sidebar.searching);
     assert_eq!(list.sidebar.ungrouped[0].width, 163.);

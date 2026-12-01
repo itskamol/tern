@@ -62,6 +62,7 @@ mod panel_login;
 mod password_command;
 mod picker;
 mod platform;
+mod prod_mark;
 mod saved_connections;
 #[cfg(test)]
 mod seal_cost_tests;
