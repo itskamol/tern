@@ -10,20 +10,32 @@ use tern_ssh::ConnectSpec;
 
 use super::{Alert, Content, Pane, Shell};
 use crate::files_tab::{FilesView, HostAccess};
+use crate::host_live::HostLive;
+use crate::indicator::Dot;
 use crate::messages::Work;
 use crate::shell::connections_ui::button;
 use crate::statusline;
+use crate::tab_set::{Paned, TabSet};
 use crate::transfers::{self, Finished};
 
-/// The first live connection among `sessions` (label, connection) whose label is `label`: a
-/// second tab to the host still serves the panel when the first one is closed.
-fn connected_to<T>(
-    label: &str,
-    sessions: impl IntoIterator<Item = (String, Option<T>)>,
+/// The first live Session handle for `host` among all Panes of all Tabs, found by the Host's name
+/// through [`HostLive`].
+fn live_session_for<P: Paned, T>(
+    tabs: &TabSet<P>,
+    host: &str,
+    state: impl Fn(&P) -> Option<Dot>,
+    handle: impl Fn(&P) -> Option<T>,
 ) -> Option<T> {
-    sessions
-        .into_iter()
-        .find_map(|(l, handle)| handle.filter(|_| l == label))
+    let live = HostLive::of(tabs, state);
+    live.host(host)
+        .sessions()
+        .iter()
+        .find_map(|((tab_id, pane_id), _)| {
+            tabs.iter()
+                .find(|t| t.id == *tab_id)
+                .and_then(|t| t.pane(*pane_id))
+                .and_then(&handle)
+        })
 }
 
 /// The Files tab's name in the strip.
@@ -47,7 +59,7 @@ impl Shell {
             .tabs
             .get(from)
             .filter(|t| t.is_session())
-            .map(|t| t.alias.clone())
+            .map(|t| t.front().host().to_owned())
             .and_then(|alias| {
                 let access = self.host_access(&alias, cx)?;
                 Some((alias, access))
@@ -79,12 +91,11 @@ impl Shell {
         }
         .ok()?;
         let label = statusline::host_label(&spec.user, &spec.host, spec.port);
-        let session = connected_to(
-            &label,
-            self.tabs
-                .iter()
-                .filter_map(|t| t.session())
-                .map(|s| (s.read(cx).label(), s.read(cx).ssh_handle())),
+        let session = live_session_for(
+            &self.tabs,
+            alias,
+            |p| p.session().map(|s| s.read(cx).dot()),
+            |p| p.session().and_then(|s| s.read(cx).ssh_handle()),
         );
         Some(HostAccess {
             auth: self.auth_for(alias, cx),
@@ -302,17 +313,5 @@ impl Shell {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::connected_to;
-
-    #[test]
-    fn a_panel_uses_the_connection_of_any_open_session_to_its_host() {
-        let tabs = [
-            ("me@web:22".to_owned(), None),
-            ("me@db:22".to_owned(), Some(1)),
-            ("me@web:22".to_owned(), Some(2)),
-        ];
-        assert_eq!(connected_to("me@web:22", tabs.clone()), Some(2));
-        assert_eq!(connected_to("me@cache:22", tabs), None);
-    }
-}
+#[path = "shell_files_tests.rs"]
+mod tests;
