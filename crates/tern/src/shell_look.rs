@@ -50,6 +50,7 @@ impl Shell {
             light: self.settings.appearance.is_light(self.system_light),
             increase_contrast: self.theme.increase_contrast,
             reduce_transparency: self.theme.reduce_transparency,
+            standard_density: self.theme.standard_density,
         }
     }
 
@@ -80,10 +81,18 @@ impl Shell {
         self.retheme_with(look, cx);
     }
 
-    /// Standard-density mode for this frame, from the monitor the window is on right now.
-    pub(super) fn sync_density(&self, window: &Window) {
-        crate::theme::set_low_dpi(
-            self.settings.sharp_text && window.scale_factor() < crate::theme::LOW_DPI_BELOW,
+    /// Standard-density mode for this frame, from the monitor the window is on right now. The
+    /// palette takes density as an input, so a move to the other kind of display rebuilds it.
+    pub(super) fn sync_density(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let standard =
+            self.settings.sharp_text && window.scale_factor() < crate::theme::LOW_DPI_BELOW;
+        crate::theme::set_low_dpi(standard);
+        self.retheme_with(
+            Look {
+                standard_density: standard,
+                ..self.look()
+            },
+            cx,
         );
     }
 
