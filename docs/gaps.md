@@ -116,7 +116,7 @@ scoped by (spec #108).
 | ✓ C4 | One description of a Host | The address is written with two rules for the port, a long name is cut at three lengths, and the status dot is drawn by three pieces of code |
 | C5 | Small text at 4.5:1 | Placeholder text, the address on a filled row, LOG and BCAST on an active Tab and small danger text are below it; one derived colour is tested |
 | ✓ C6 | The sidebar's list decided once | A grouped row's address budget ignores its indent; folded groups are left out twice, for drawing and for ↑/↓ |
-| C7 | Start page | An empty window says "No session open" and lists three shortcuts |
+| ✓ C7 | Start page | An empty window says "No session open" and lists three shortcuts |
 | ✓ C8 | Commands within reach | Port forwards, Broadcast input, Session logging, Rename tab and Theme have no menu bar item and no row in Settings → Shortcuts; no tip names a chord |
 | ✓ C9 | Sync pill state | A sync that runs, waits for a choice or failed shows nothing on the pill |
 | C10 | The documents and the chords | The UI spec, the README, the site and the smoke script say ⌘K and ⌘S; the keyboard document is written by hand and no test reads it |
