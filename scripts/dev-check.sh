@@ -8,6 +8,9 @@
 #   scripts/dev-check.sh keys "<script>" D  the same against the config directory D (made by hand,
 #                                           for a state the seed does not have, such as a vault)
 #   scripts/dev-check.sh shot <out.png>     capture the on-screen TernDev window bounds to <out.png>
+#   scripts/dev-check.sh can-shot           say whether the screen can be captured from here at all
+#                                           (exit 3 when it cannot); `shot` and `agent-shot` ask
+#                                           this first, before anything is built or launched
 #   scripts/dev-check.sh agent-shot <out.png> [host] [command]
 #                                           boot with Agent broker enabled (`demo-prod` tagged
 #                                           `prod`, plus `demo`), trigger a Decision card, capture
@@ -55,7 +58,28 @@ stop_servers() {
   rm -f "$pids"
 }
 
+# Whether the screen can be captured from here. Without the Screen Recording permission for the
+# app this runs under (the terminal, or an agent's host app), screencapture makes no image, and
+# nothing can be checked by eye from this session: a person has to look, or grant it.
+can_shot() {
+  local probe="${TMPDIR:-/tmp}/dev-check-probe-$$.png"
+  local ok=0
+  screencapture -x -R 0,0,60,60 "$probe" >/dev/null 2>&1 && [ -s "$probe" ] || ok=3
+  rm -f "$probe"
+  if [ "$ok" != 0 ]; then
+    echo "dev-check: the screen cannot be captured from here: the app running this has no" >&2
+    echo "  Screen Recording permission (System Settings > Privacy & Security). Nothing was" >&2
+    echo "  launched. Save the keys script for a person to run, or have the permission granted." >&2
+  fi
+  return "$ok"
+}
+
 case "${1:-}" in
+  can-shot)
+    can_shot || exit 3
+    echo "dev-check: the screen can be captured"
+    exit 0
+    ;;
   stop)
     pkill -f "$app/Contents/MacOS/tern" || true
     stop_servers
@@ -64,6 +88,7 @@ case "${1:-}" in
     ;;
   shot)
     out=${2:?usage: scripts/dev-check.sh shot <output.png>}
+    can_shot || exit 3
     mkdir -p "$(dirname "$out")"
     bounds=$(swift scripts/onscreen-windows.swift TernDev \
       | awk '/TernDev at [0-9-]+,[0-9-]+ size [0-9]+x[0-9]+, in view/ {
@@ -80,6 +105,7 @@ case "${1:-}" in
     ;;
   agent-shot)
     out=${2:?usage: scripts/dev-check.sh agent-shot <output.png> [host] [command]}
+    can_shot || exit 3
     host=${3:-demo-prod}
     cmd=${4:-"pm2 status && df -h /var/log"}
     agent_cfg="$PWD/$root/agent-config"
