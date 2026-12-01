@@ -158,6 +158,24 @@ pub fn rank_labels<S: AsRef<str>>(query: &str, labels: &[S]) -> Vec<usize> {
 }
 
 impl Shell {
+    /// A listed host picked, with ↩ or a click: it opens in the new Pane when the picker was
+    /// opened for a split, else in its Tab.
+    pub(crate) fn pick_host(
+        &mut self,
+        host: HostEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let split = self.picker_mut().and_then(|p| p.split);
+        self.close_picker(window, cx);
+        let Some(side) = split else {
+            return self.connect_host(host, window, cx);
+        };
+        if let Some(pane) = self.focused_pane() {
+            self.split_with_host(pane, side, &host, window, cx);
+        }
+    }
+
     pub fn on_picker_key(
         &mut self,
         event: &KeyDownEvent,
@@ -194,28 +212,22 @@ impl Shell {
                 let chosen = matches
                     .get(picker.active)
                     .map(|&ix| self.hosts(cx)[ix].clone());
+                if let Some(host) = chosen {
+                    return self.pick_host(host, window, cx);
+                }
                 self.close_picker(window, cx);
-                if let Some(side) = split {
-                    let target = self.focused_pane();
-                    match (chosen, target) {
-                        (Some(host), Some(pane)) => {
-                            self.split_with_host(pane, side, &host, window, cx)
-                        }
-                        (None, Some(pane)) if !query.trim().is_empty() => {
-                            self.split_with_target(pane, side, query.trim(), window, cx)
-                        }
-                        _ => {}
-                    }
+                let text = query.trim();
+                if text.is_empty() {
                     return;
                 }
-                match chosen {
-                    Some(host) => self.connect_host(host, window, cx),
-                    // Nothing listed matches: treat the text as a target, so `user@host:port`
-                    // and `~/.ssh/config` aliases that were never imported still connect.
-                    None if !query.trim().is_empty() => {
-                        self.connect_target(query.trim(), window, cx)
+                // Nothing listed matches: treat the text as a target, so `user@host:port` and
+                // `~/.ssh/config` aliases that were never imported still connect.
+                match (split, self.focused_pane()) {
+                    (Some(side), Some(pane)) => {
+                        self.split_with_target(pane, side, text, window, cx)
                     }
-                    None => {}
+                    (Some(_), None) => {}
+                    (None, _) => self.connect_target(text, window, cx),
                 }
                 return;
             }
@@ -241,50 +253,50 @@ pub fn render(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let active = picker.active.min(matches.len().saturating_sub(1));
-    let rows = matches.iter().enumerate().map(|(row, &ix)| {
-        let host = &hosts[ix];
-        let target = host.clone();
-        div()
-            .id(("pick", row))
-            .mx(px(4.))
-            .px(px(12.))
-            .py(px(4.))
-            .min_h(px(30.))
-            .rounded(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .cursor_pointer()
-            .hover_fade(
-                format!("pick-{row}"),
-                gpui::transparent_black(),
-                t.row_active,
-            )
-            .when(row == active, |el| el.bg(t.row_active))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.close_picker(window, cx);
-                shell.connect_host(target.clone(), window, cx);
-            }))
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(SharedString::from(host.alias.clone())),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(t.muted)
-                    .child(SharedString::from(sidebar::address(host))),
-            )
-            .when(
-                picker.query.is_empty() && recent.contains(&host.alias),
-                |el| el.child(div().text_xs().text_color(t.faint).child("Recent")),
-            )
-    });
+    let rows =
+        matches.iter().enumerate().map(|(row, &ix)| {
+            let host = &hosts[ix];
+            let target = host.clone();
+            div()
+                .id(("pick", row))
+                .mx(px(4.))
+                .px(px(12.))
+                .py(px(4.))
+                .min_h(px(30.))
+                .rounded(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .cursor_pointer()
+                .hover_fade(
+                    format!("pick-{row}"),
+                    gpui::transparent_black(),
+                    t.row_active,
+                )
+                .when(row == active, |el| el.bg(t.row_active))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.pick_host(target.clone(), window, cx)
+                }))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(SharedString::from(host.alias.clone())),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(t.muted)
+                        .child(SharedString::from(sidebar::address(host))),
+                )
+                .when(
+                    picker.query.is_empty() && recent.contains(&host.alias),
+                    |el| el.child(div().text_xs().text_color(t.faint).child("Recent")),
+                )
+        });
     let query: SharedString = if picker.query.is_empty() {
         "Connect to a host…".into()
     } else {

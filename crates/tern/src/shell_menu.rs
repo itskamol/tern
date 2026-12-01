@@ -14,6 +14,7 @@ use tern_ssh::{ConnectSpec, HostEntry};
 
 use super::{Shell, ThemeTarget};
 use crate::icons::{self, icon};
+use crate::tab_set::Paned as _;
 
 type Run = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 
@@ -117,7 +118,8 @@ impl Shell {
         let Some(tab) = self.tabs.get(ix) else {
             return;
         };
-        let alias = tab.alias.clone();
+        // The Focused pane's Host: what "New tab to this host" and "Theme…" act on.
+        let host = tab.front().host().to_owned();
         let Some(session) = tab.session() else {
             // A Files tab has nothing of a session's to offer but closing.
             let items = vec![destructive(icons::CLOSE, "Close tab", move |s, w, cx| {
@@ -138,7 +140,7 @@ impl Shell {
                 s.show_tab(ix, w, cx);
             }));
         }
-        let again = alias.clone();
+        let again = host.clone();
         items.push(action(
             icons::PLUS,
             "New tab to this host",
@@ -175,7 +177,7 @@ impl Shell {
         items.push(action(icons::GLOBE, "Port forwards…", move |s, w, cx| {
             s.open_forwards_panel(ix, position, w, cx)
         }));
-        let theme_alias = alias.clone();
+        let theme_alias = host;
         items.push(action(icons::PALETTE, "Theme…", move |s, w, cx| {
             s.open_theme_picker(ThemeTarget::Host(theme_alias.clone()), w, cx)
         }));
@@ -201,7 +203,8 @@ impl Shell {
             .iter()
             .enumerate()
             .map(|(ix, tab)| {
-                let name = crate::tabs::middle_ellipsis(tab.title().unwrap_or(&tab.alias), 40);
+                let heading = tab.heading();
+                let name = crate::tabs::middle_ellipsis(&heading.text, 40);
                 let label = if ix == self.tabs.active() {
                     format!("{name}  ✓")
                 } else {
@@ -263,6 +266,52 @@ impl Shell {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn menu_labels(&self) -> Vec<String> {
+        self.context_menu
+            .as_ref()
+            .map(|menu| {
+                menu.items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Action { label, .. } => Some(label.to_string()),
+                        Item::Separator => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Closes the menu, then does what the chosen row does.
+    fn run_menu_item(&mut self, run: &Run, window: &mut Window, cx: &mut Context<Self>) {
+        self.context_menu = None;
+        self.close_overlay(crate::main_area::Overlay::ContextMenu);
+        run(self, window, cx);
+        cx.notify();
+    }
+
+    /// Chooses the open menu's row labelled `label`, as a click on it does; false when the menu
+    /// has no such row.
+    #[cfg(test)]
+    pub(super) fn choose_menu_item(
+        &mut self,
+        label: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let run = self.context_menu.as_ref().and_then(|menu| {
+            menu.items.iter().find_map(|item| match item {
+                Item::Action { label: l, run, .. } if l.as_ref() == label => Some(run.clone()),
+                _ => None,
+            })
+        });
+        let found = run.is_some();
+        if let Some(run) = run {
+            self.run_menu_item(&run, window, cx);
+        }
+        found
+    }
+
     pub(super) fn render_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.context_menu.as_ref()?;
         let t = self.theme;
@@ -314,12 +363,7 @@ impl Shell {
                                 gpui::transparent_black(),
                                 t.row_active,
                             )
-                            .on_click(cx.listener(move |s, _, w, cx| {
-                                s.context_menu = None;
-                                s.close_overlay(crate::main_area::Overlay::ContextMenu);
-                                run(s, w, cx);
-                                cx.notify();
-                            }))
+                            .on_click(cx.listener(move |s, _, w, cx| s.run_menu_item(&run, w, cx)))
                             .child(icon(glyph).size(px(16.)).text_color(if *destructive {
                                 t.danger
                             } else {

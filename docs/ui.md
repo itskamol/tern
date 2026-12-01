@@ -39,9 +39,9 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Width | drag-resize 224–400px, default 256, persisted (inventory §1.3 says 208; native code wins) | `settings.rs` `SIDEBAR_MIN`/`MAX`/`DEFAULT` |
 | Collapse | width → 0 over 200ms ease-out; main area goes full-bleed (radius/border melt) | inventory §1.3 |
 | Separator | double-click resets width; arrow keys nudge ±16px | inventory §1.3 |
-| Rows | host alias, `user@host`, live status dot (connected / connecting / error) | §1.6, adapted |
+| Rows | name, host at the end, status dot | §1.6, adapted |
 | Grouping | flat or grouped (ssh config file / tag), persisted | §1.6 |
-| Row menu | Connect, Connect in new tab, Edit, Duplicate, Delete | §1.6 Rename/Archive/Delete, adapted |
+| Row menu | Connect, Open in new tab, Edit…, Theme…, Remove | §1.6 Rename/Archive/Delete, adapted |
 | Re-sort | rows glide to new position, 260ms cubic-bezier(0.22,1,0.36,1) | §1.6, `motion.rs` |
 | Edges | fade masks, no visible scrollbar | §1.6 |
 | Row dot | the Host's own state, from every Pane whose name is the Saved connection's (never its address), in any Tab: waiting for input, then connecting, connected, closed, idle; no dot with no Session; the Files tab's Panes never count | `host_live.rs` `HostLive`, read through `chrome_list.rs` `ChromeList` |
@@ -53,11 +53,15 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Feature | Value | Source |
 | --- | --- | --- |
 | Tabs | in the titlebar strip; drag-reorder with 150ms sliding transforms (`TAB_SLIDE`) | §1.10, `motion.rs` |
-| Tab actions | middle-click close, `+` new connection, Cmd+1…9, Cmd+Shift+[ / ] | §1.10, adapted |
+| Tab actions | middle-click close, titlebar `+` opens the host picker, Cmd+1…9, Cmd+Shift+[ / ] | §1.10, adapted |
 | Tab state | title from OSC title, status dot, "[disconnected: reason]" banner + Reconnect | §1.10 "[process exited N]", adapted |
 | Input coalescing | 12ms | §1.10 |
 | Resize debounce | 80ms | §1.10 |
 | Terminal bg | #090909 + full ANSI palette from the theme | §1.10 |
+| Pane theme | each Pane draws its own Host's terminal theme, whichever Host the Tab was opened on; applying themes again keeps that | spec #108, `restyle_tabs` in `shell_look.rs` |
+| Main area bg | the Focused pane's Host's terminal theme, so the background changes with the focus; the default behind a Files tab and with no Tab, so a Saved connection named Files lends nothing | spec #108, `panel_background` in `shell_look.rs` |
+| Tab menu, host | "New tab to this host" and "Theme…" act on the Focused pane's Host | spec #108, `open_tab_menu` in `shell_menu.rs` |
+| Host picker for a split | a pick opens in the new Pane whether made with ↩ or a click; a click does not open a Tab | spec #108, `pick_host` in `picker.rs` |
 | Reconnect | backoff, keeps scrollback | §1.10 |
 
 ## Overlays and motion
@@ -65,6 +69,8 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Feature | Value | Source |
 | --- | --- | --- |
 | Menus / popovers | `menu-in` 0.14s, scale 0.96 + translateY −2, origin tracks anchor | §1.12 |
+| Tabs menu | each Tab named by its strip heading (person's title, else Focused pane's Host), middle-ellipsised at 40 chars, active Tab marked with `✓` | `tab_set.rs` (`Tab::heading`), `shell_menu.rs` |
+| Port forwards popover | 340 wide, 6 inset, 12 radius, 11 pt muted title `Port forwards on <Tab heading>` (person's title, else Focused pane's Host) | zeron `popover_card`, `tab_set.rs` (`Tab::heading`) |
 | Dialogs (password, host key) | `dialog-in` 0.18s, scale 0.96→1 | §1.12 |
 | Entrances | `fade-in` 0.5s cubic-bezier(0.16,1,0.3,1), translateY 4→0 | §1.12 |
 | Quick fades | 0.15s | §1.12 |
@@ -122,8 +128,8 @@ update check found, show as one too) and a Decision card.
 
 | Feature | Value | Source |
 | --- | --- | --- |
-| Toggle sidebar | Cmd+S | §1.4 |
-| Host picker / palette | Cmd+K, fuzzy search over hosts | zeron `pickers.rs`, adapted |
+| Toggle sidebar | ⌘B | §1.4 |
+| Host picker / palette | ⌘T, fuzzy search over hosts | zeron `pickers.rs`, adapted |
 | Customisable | click-to-record combo, conflict detection, per-row Reset, Restore defaults | §1.4 |
 
 ## Later (not in the first version)

@@ -246,7 +246,19 @@ impl Session {
     pub fn start_logging(&mut self) -> std::io::Result<std::path::PathBuf> {
         let dir = session_log::directory()
             .ok_or_else(|| std::io::Error::other("no home directory for the log"))?;
-        let log = SessionLog::create(&dir, &self.name, std::time::SystemTime::now())?;
+        self.start_logging_in(&dir)
+    }
+
+    /// Starts writing this session's output to a new file in `dir`.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be created.
+    pub fn start_logging_in(
+        &mut self,
+        dir: &std::path::Path,
+    ) -> std::io::Result<std::path::PathBuf> {
+        let log = SessionLog::create(dir, &self.name, std::time::SystemTime::now())?;
         let path = log.path().to_owned();
         tracing::info!(path = %path.display(), "session_log_started");
         self.log = Some(log);
@@ -541,6 +553,18 @@ impl Session {
 
     pub fn terminal(&self) -> Entity<Terminal> {
         self.terminal.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn close_for_test(&mut self, cx: &mut Context<Self>) {
+        self.on_session_event(
+            SessionEvent::Closed {
+                exit_status: Some(0),
+                error: None,
+                reason: tern_ssh::Disconnect::Exited(0),
+            },
+            cx,
+        );
     }
 
     /// Types `text` into the remote as the keyboard would: a newline is Enter (CR), so a
