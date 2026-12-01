@@ -14,6 +14,7 @@ use gpui::{
 };
 
 use crate::files_panel_clip::DraggedRows;
+use crate::host_description::shorten;
 use crate::icons::{self, icon};
 use crate::indicator::Dot;
 use crate::shell::Shell;
@@ -282,7 +283,7 @@ fn tab_pill(
     let popup = Surface::on(Ground::Popup, Fill::None);
     let dragged = DraggedTab {
         ix,
-        label: SharedString::from(middle_ellipsis(tab.label(), 18)),
+        label: SharedString::from(shorten(tab.label(), 18)),
         background: t.fill(popup),
         color: t.text_on(Text::Main, popup),
     };
@@ -353,7 +354,7 @@ fn tab_pill(
                 .min_w_0()
                 .truncate()
                 .when(active, |el| el.font_weight(FontWeight::MEDIUM))
-                .child(SharedString::from(middle_ellipsis(tab.label(), 18)))
+                .child(SharedString::from(shorten(tab.label(), 18)))
                 .into_any_element(),
         })
         .when(tab.heading.others > 0, |el| {
@@ -503,22 +504,6 @@ fn pane_dots(ix: usize, dots: &[Dot], t: &Theme) -> impl IntoElement + use<> {
                 t,
             )
         }))
-}
-
-/// Long names lose their middle, not their end: hosts named alike ("db-replica-01",
-/// "db-replica-02") usually differ at the end, which plain truncation would cut.
-pub fn middle_ellipsis(name: &str, max_chars: usize) -> String {
-    let count = name.chars().count();
-    if count <= max_chars || max_chars < 5 {
-        return name.to_owned();
-    }
-    // A third for the head, the rest for the tail, where names like these differ.
-    let keep = max_chars - 1;
-    let head = keep / 3;
-    let tail = keep - head;
-    let start: String = name.chars().take(head).collect();
-    let end: String = name.chars().skip(count - tail).collect();
-    format!("{start}…{end}")
 }
 
 /// Moves the tab at `from` so it ends up at `to`, and returns where the active tab is now, so

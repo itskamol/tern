@@ -47,6 +47,10 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Collapse | width → 0 over 200ms ease-out; main area goes full-bleed (radius/border melt) | inventory §1.3 |
 | Separator | double-click resets width; arrow keys nudge ±16px | inventory §1.3 |
 | Rows | name, host at the end, status dot | §1.6, adapted |
+| Row address | the short address at the end: the host, `:port` only when not 22, none when it is the name; whole, else the host without its port, else nothing, never cut | `host_description.rs` `HostDescription`, `sidebar.rs` `fit_meta` |
+| Row tip | the full address, `user@host` with `:port` only when not 22, whenever the row does not show its short address whole | `host_description.rs`, `sidebar.rs` `tip` |
+| Row name | shortened once, in the middle, to what the row has beside its address and to 26 at most; never also cut at its end | `host_description.rs` `shorten`, `sidebar.rs` `fit_name` |
+| Unsaved Host | a Pane under a name no Saved connection has is described from its own name and the address its Session dialled: no group, never prod, no row lit | `host_description.rs` `HostDescription::unsaved` |
 | Grouping | flat or grouped (ssh config file / tag), persisted | §1.6 |
 | Row menu | Connect, Open in new tab, Edit…, Theme…, Remove | §1.6 Rename/Archive/Delete, adapted |
 | Re-sort | rows glide to new position, 260ms cubic-bezier(0.22,1,0.36,1) | §1.6, `motion.rs` |

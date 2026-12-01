@@ -3,6 +3,7 @@
 
 use crate::chrome_list::{Fill, HostRow};
 use crate::connections::{self, Connection};
+use crate::host_description::HostDescription;
 use crate::indicator::Dot;
 use crate::shell::testing::TestShell;
 use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
@@ -26,8 +27,7 @@ fn tab(name: &str) -> SavedTab {
 
 fn row(name: &str, dot: Option<Dot>, fill: Fill) -> HostRow {
     HostRow {
-        name: name.into(),
-        dot,
+        host: HostDescription::saved(&saved(name), dot),
         fill,
     }
 }
