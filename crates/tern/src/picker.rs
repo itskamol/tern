@@ -258,6 +258,7 @@ pub(crate) mod row {
 
 /// The colours a Host row is asked for on the ground it sits on, and the fill it takes under the
 /// pointer, which the picker also lays on the row its arrows reached.
+#[derive(Clone, Copy)]
 pub(crate) struct HostRowColors {
     pub name: Hsla,
     pub address: Hsla,
