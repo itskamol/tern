@@ -3,11 +3,11 @@
 #![allow(clippy::unwrap_used)]
 
 use super::a11y::host_label;
+use crate::chrome_list::tests::chrome_list;
 use crate::chrome_list::{HostRow, SidebarInput};
 use crate::connections::Connection;
 use crate::host_description::HostDescription;
 use crate::indicator::Dot;
-use crate::tab_set::stand_in::{chrome_list, live_of, tabs_of};
 
 fn conn(name: &str, host: &str, tags: &[&str]) -> Connection {
     Connection {
@@ -22,7 +22,7 @@ fn conn(name: &str, host: &str, tags: &[&str]) -> Connection {
 
 /// The one row of a sidebar `width` wide listing `c`.
 fn row(c: &Connection, width: f32) -> HostRow {
-    let live = live_of(&tabs_of([]));
+    let live = crate::host_live::HostLive::default();
     let input = SidebarInput {
         query: "",
         folded: &[],

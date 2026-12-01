@@ -335,10 +335,10 @@ mod tests {
     }
 
     fn visible_order(query: &str, connections: &[Connection], folded: &[String]) -> Vec<usize> {
-        use crate::tab_set::stand_in::{chrome_list, live_of, tabs_of};
+        use crate::chrome_list::tests::chrome_list;
         chrome_list(
             connections,
-            &live_of(&tabs_of([])),
+            &crate::host_live::HostLive::default(),
             &crate::chrome_list::SidebarInput {
                 query,
                 folded,

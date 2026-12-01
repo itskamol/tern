@@ -319,14 +319,31 @@ fn tip<'a>(host: &'a HostDescription, meta: Option<&str>) -> Option<&'a str> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use crate::host_live::tests::live_of;
     use crate::indicator::Dot;
     use crate::shell::testing::TestShell;
     use crate::sync_module::SyncModule;
-    use crate::tab_set::stand_in::{StandIn, chrome_list, live_of, stand_in, tabs_of};
+    use crate::tab_set::stand_in::{StandIn, stand_in, tabs_of};
+
+    /// The chrome list of `connections` over `live`, its sidebar as `input` says, no sync run
+    /// and no Start page.
+    pub(crate) fn chrome_list(
+        connections: &[Connection],
+        live: &HostLive,
+        input: &SidebarInput<'_>,
+    ) -> ChromeList {
+        ChromeList::of(
+            connections,
+            live,
+            input,
+            SyncPill::of(false, &crate::sync_module::SyncState::default()),
+            None,
+        )
+    }
 
     fn entry(name: &str, host: &str, port: u16) -> HostDescription {
         HostDescription::unsaved(name, Some("deploy"), host, port, None)

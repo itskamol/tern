@@ -20,45 +20,47 @@ use crate::statusline;
 use crate::tab_set::{Paned, TabSet};
 use crate::transfers::{self, Finished};
 
-/// Where a Session dials, compared as values so a label's spelling never decides.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Address {
-    pub(super) user: String,
-    pub(super) host: String,
-    pub(super) port: u16,
-}
-
-impl Address {
-    fn of(spec: &ConnectSpec) -> Self {
-        Self {
-            user: spec.user.clone(),
-            host: spec.host.clone(),
-            port: spec.port,
-        }
-    }
-}
-
 /// The first live Session handle for `host` among all Panes of all Tabs, found by the Host's name
-/// through [`HostLive`], and only from a Session that dialled `at`: a Saved connection edited
-/// while connected keeps its name, and its old dial is not the server it names now.
+/// through [`HostLive`], with the spec that Session dialled.
 fn live_session_for<P: Paned, T>(
     tabs: &TabSet<P>,
     host: &str,
-    at: &Address,
     state: impl Fn(&P) -> Option<Dot>,
-    handle: impl Fn(&P) -> Option<(Address, T)>,
-) -> Option<T> {
-    let live = HostLive::of(tabs, state);
-    live.host(host)
+    handle: impl Fn(&P) -> Option<(ConnectSpec, T)>,
+) -> Option<(ConnectSpec, T)> {
+    HostLive::of(tabs, state)
+        .host(host)
         .sessions()
         .iter()
-        .find_map(|((tab_id, pane_id), _)| {
-            tabs.iter()
-                .find(|t| t.id == *tab_id)
-                .and_then(|t| t.pane(*pane_id))
-                .and_then(&handle)
-                .and_then(|(dialled, h)| (dialled == *at).then_some(h))
-        })
+        .find_map(|((tab, pane), _)| tabs.pane_at(*tab, *pane).and_then(&handle))
+}
+
+/// How the Files tab reaches a Host: the spec, the label that names it in the queue, and the
+/// Session's connection when there is one.
+struct Reach<T> {
+    spec: ConnectSpec,
+    label: String,
+    session: Option<T>,
+}
+
+/// The Host's live Session when it has one, with the address that Session dialled: identity is
+/// the name, so a Saved connection edited while connected still reaches the Session it names,
+/// and nothing is labelled with an address it did not dial. With no live Session, the address
+/// `saved` reads now. `None` when there is neither.
+fn reach<T>(
+    live: Option<(ConnectSpec, T)>,
+    saved: impl FnOnce() -> tern_ssh::Result<ConnectSpec>,
+) -> Option<Reach<T>> {
+    let (spec, session) = match live {
+        Some((spec, handle)) => (spec, Some(handle)),
+        None => (saved().ok()?, None),
+    };
+    let label = statusline::host_label(&spec.user, &spec.host, spec.port);
+    Some(Reach {
+        spec,
+        label,
+        session,
+    })
 }
 
 /// The Files tab's name in the strip.
@@ -106,27 +108,30 @@ impl Shell {
     }
 
     /// What a host panel needs to open a connection to `alias`: how to dial it and log in, and
-    /// the connection of an open session to the same host when there is one.
+    /// the connection of the Host's live Session when there is one (found by name, see [`reach`]).
     pub(crate) fn host_access(&self, alias: &str, cx: &App) -> Option<HostAccess> {
-        let spec = match Self::saved(cx).hosts().iter().find(|h| h.alias == alias) {
-            Some(host) => ConnectSpec::from_host_entry(host),
-            None => (self.read_address)(alias),
-        }
-        .ok()?;
-        let label = statusline::host_label(&spec.user, &spec.host, spec.port);
-        let session = live_session_for(
+        let live = live_session_for(
             &self.tabs,
             alias,
-            &Address::of(&spec),
             |p| p.session().map(|s| s.read(cx).dot()),
             |p| {
                 let session = p.session()?.read(cx);
-                Some((Address::of(session.spec()), session.ssh_handle()?))
+                Some((session.spec().clone(), session.ssh_handle()?))
             },
         );
+        let Reach {
+            spec,
+            label,
+            session,
+        } = reach(live, || {
+            match Self::saved(cx).hosts().iter().find(|h| h.alias == alias) {
+                Some(host) => ConnectSpec::from_host_entry(host),
+                None => (self.read_address)(alias),
+            }
+        })?;
         Some(HostAccess {
             auth: self.auth_for(alias, cx),
-            spec,
+            spec: self.dialled(spec),
             session,
             label,
         })
@@ -352,11 +357,13 @@ mod tests {
 
     use super::super::testing::TestShell;
     use super::super::{Content, Launch};
-    use super::{Address, live_session_for};
+    use super::{live_session_for, reach};
     use crate::connections::{self, Connection};
     use crate::files_tab::Target;
     use crate::indicator::Dot;
+    use crate::shell::testing::spec;
     use crate::split::{Direction, Floor, PaneId};
+    use crate::tab_set::stand_in::{StandIn, stand_in, tab_set};
     use crate::tab_set::{Paned, TabSet};
     use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
 
@@ -439,111 +446,61 @@ mod tests {
         assert_eq!(right_target(&shell), Target::Host(SECOND.into()));
     }
 
-    /// Stand-in Pane with a Host name, a Session state, a handle id, the address it dialled, and
-    /// whether it is a Session.
-    #[derive(Debug)]
-    struct StandIn {
-        id: PaneId,
-        host: &'static str,
-        state: Dot,
-        session: bool,
-        handle: Option<u32>,
-        dialled: Address,
+    /// The spec every stand-in dials.
+    fn here() -> ConnectSpec {
+        spec("deploy@127.0.0.1")
     }
 
-    fn address(user: &str, host: &str, port: u16) -> Address {
-        Address {
-            user: user.into(),
-            host: host.into(),
-            port,
-        }
-    }
-
-    /// The address every stand-in dials unless a test says otherwise.
-    fn here() -> Address {
-        address("deploy", "127.0.0.1", 22)
-    }
-
-    impl StandIn {
-        fn session(id: PaneId, host: &'static str, state: Dot, handle: Option<u32>) -> Self {
-            Self {
-                id,
-                host,
-                state,
-                session: true,
-                handle,
-                dialled: here(),
-            }
-        }
-
-        fn files(id: PaneId, handle: Option<u32>) -> Self {
-            Self {
-                id,
-                host: "Files",
-                state: Dot::Connected,
-                session: false,
-                handle,
-                dialled: here(),
-            }
-        }
-    }
-
-    impl Paned for StandIn {
-        fn pane_id(&self) -> PaneId {
-            self.id
-        }
-
-        fn is_session(&self) -> bool {
-            self.session
-        }
-
-        fn host(&self) -> &str {
-            self.host
-        }
-    }
-
-    fn tab_set() -> TabSet<StandIn> {
-        crate::tab_set::stand_in::tab_set()
-    }
-
-    fn find_live(tabs: &TabSet<StandIn>, host: &str) -> Option<u32> {
-        find_live_at(tabs, host, &here())
-    }
-
-    fn find_live_at(tabs: &TabSet<StandIn>, host: &str, at: &Address) -> Option<u32> {
+    /// The live Session `host` has among `tabs`' stand-ins: a connected one has a handle, which
+    /// is its Pane's id.
+    fn find_live(tabs: &TabSet<StandIn>, host: &str) -> Option<PaneId> {
         live_session_for(
             tabs,
             host,
-            at,
             |p| Some(p.state),
-            |p| Some((p.dialled.clone(), p.handle?)),
+            |p| (p.state == Dot::Connected).then(|| (here(), p.pane_id())),
         )
+        .map(|(_, handle)| handle)
     }
 
     #[test]
-    fn a_live_session_that_dialled_another_address_than_the_saved_connection_has_now_is_not_used() {
-        let mut tabs = tab_set();
-        tabs.open(StandIn::session(1, FIRST, Dot::Connected, Some(1)));
+    fn a_saved_connection_edited_while_connected_still_reaches_its_live_session_by_its_name() {
+        let edited = || Ok(spec("root@10.0.0.9:2222"));
 
-        // The Saved connection's user, host or port was edited and its name kept.
-        for edited in [
-            address("root", "127.0.0.1", 22),
-            address("deploy", "10.0.0.9", 22),
-            address("deploy", "127.0.0.1", 2222),
-        ] {
-            assert_eq!(find_live_at(&tabs, FIRST, &edited), None, "{edited:?}");
-        }
-        assert_eq!(find_live_at(&tabs, FIRST, &here()), Some(1));
+        let reached = reach(Some((here(), 7)), edited).unwrap();
+
+        assert_eq!(reached.session, Some(7), "the Session's own connection");
+        assert_eq!(
+            reached.label, "deploy@127.0.0.1",
+            "named by the address the Session dialled"
+        );
+        assert_eq!(reached.spec, here());
+    }
+
+    #[test]
+    fn a_host_with_no_live_session_is_dialled_at_the_address_its_saved_connection_has_now() {
+        let reached = reach::<u32>(None, || Ok(spec("root@10.0.0.9:2222"))).unwrap();
+
+        assert_eq!(reached.session, None);
+        assert_eq!(reached.label, "root@10.0.0.9:2222");
+        assert_eq!(reached.spec, spec("root@10.0.0.9:2222"));
+    }
+
+    #[test]
+    fn a_host_with_no_live_session_and_no_readable_address_is_not_reached() {
+        let unreadable = || Err(tern_ssh::Error::EmptyTarget);
+
+        assert!(reach::<u32>(None, unreadable).is_none());
     }
 
     #[test]
     fn a_host_whose_live_session_is_in_an_unfocused_pane_is_found() {
         let mut tabs = tab_set();
-        tabs.open(StandIn::session(1, FIRST, Dot::Connected, Some(1)));
+        tabs.open(stand_in(1, FIRST).at(Dot::Connected));
         tabs.split(
             1,
             Direction::Right,
-            StandIn::session(2, SECOND, Dot::Connected, Some(2)),
+            stand_in(2, SECOND).at(Dot::Connected),
             Floor::cells(100.0, 20.0),
         )
         .unwrap();
@@ -558,8 +515,8 @@ mod tests {
     fn two_saved_connections_on_one_address_never_share_a_session() {
         let mut tabs = tab_set();
         // Both "prod-a" and "prod-b" point to the same address; only "prod-a" has a live Session.
-        tabs.open(StandIn::session(1, "prod-a", Dot::Connected, Some(1)));
-        tabs.open(StandIn::session(2, "prod-b", Dot::Idle, None));
+        tabs.open(stand_in(1, "prod-a").at(Dot::Connected));
+        tabs.open(stand_in(2, "prod-b").at(Dot::Idle));
 
         assert_eq!(find_live(&tabs, "prod-a"), Some(1));
         assert_eq!(find_live(&tabs, "prod-b"), None);
@@ -568,22 +525,22 @@ mod tests {
     #[test]
     fn the_files_tabs_own_pane_is_never_taken_for_a_session() {
         let mut tabs = tab_set();
-        tabs.open(StandIn::files(1000, Some(99)));
+        tabs.open(stand_in(1000, "Files").at(Dot::Connected));
         assert_eq!(find_live(&tabs, "Files"), None);
 
         // Even alongside a real Session on a Saved connection named "Files", only the Session counts.
-        tabs.open(StandIn::session(1, "Files", Dot::Connected, Some(2)));
-        assert_eq!(find_live(&tabs, "Files"), Some(2));
+        tabs.open(stand_in(1, "Files").at(Dot::Connected));
+        assert_eq!(find_live(&tabs, "Files"), Some(1));
     }
 
     #[test]
     fn a_closed_session_in_an_earlier_tab_does_not_hide_a_live_session_in_a_later_tab() {
         let mut tabs = tab_set();
-        tabs.open(StandIn::session(1, FIRST, Dot::Closed, None));
-        tabs.open(StandIn::session(2, SECOND, Dot::Connected, Some(1)));
-        tabs.open(StandIn::session(3, FIRST, Dot::Connected, Some(2)));
+        tabs.open(stand_in(1, FIRST).at(Dot::Closed));
+        tabs.open(stand_in(2, SECOND).at(Dot::Connected));
+        tabs.open(stand_in(3, FIRST).at(Dot::Connected));
 
-        assert_eq!(find_live(&tabs, FIRST), Some(2));
+        assert_eq!(find_live(&tabs, FIRST), Some(3));
         assert_eq!(find_live(&tabs, "cache-01"), None);
     }
 

@@ -190,6 +190,41 @@ pub(crate) fn open_main_window_in(
     config_dir: Option<PathBuf>,
     tab_store: Box<dyn TabStore>,
 ) -> anyhow::Result<WindowHandle<Shell>> {
+    open_main_window_with(cx, config_dir, tab_store, Outside::real())
+}
+
+/// What the window reads from outside its configuration folder. The opener takes it, so it
+/// holds from the first Tab the last run left, and a test hands in its own.
+#[derive(Debug, Clone)]
+pub(crate) struct Outside {
+    /// How a name that is no Saved connection's is read as an address.
+    pub(crate) read_address: fn(&str) -> tern_ssh::Result<ConnectSpec>,
+    /// Where a session log the person starts is written; `None` when there is no home directory.
+    pub(crate) session_logs: Option<PathBuf>,
+    /// The `known_hosts` file every Session and Files panel the window dials looks a server up in;
+    /// `None`: the person's own.
+    pub(crate) known_hosts: Option<PathBuf>,
+}
+
+impl Outside {
+    /// The person's `~/.ssh/config` and `known_hosts`, and the log directory.
+    pub(crate) fn real() -> Self {
+        Self {
+            read_address: ConnectSpec::parse,
+            session_logs: crate::session_log::directory(),
+            known_hosts: None,
+        }
+    }
+}
+
+/// [`open_main_window_in`] over `outside`, for a test whose window must read nothing of the
+/// person's.
+pub(crate) fn open_main_window_with(
+    cx: &mut App,
+    config_dir: Option<PathBuf>,
+    tab_store: Box<dyn TabStore>,
+    outside: Outside,
+) -> anyhow::Result<WindowHandle<Shell>> {
     let bounds = open::start_bounds(cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -261,8 +296,9 @@ pub(crate) fn open_main_window_in(
                 update_subs: Vec::new(),
                 _clock: None,
                 config_dir,
-                session_logs: crate::session_log::directory(),
-                read_address: tern_ssh::ConnectSpec::parse,
+                session_logs: outside.session_logs,
+                read_address: outside.read_address,
+                known_hosts: outside.known_hosts,
             };
             shell._subs = vec![
                 cx.subscribe(
@@ -352,6 +388,8 @@ pub struct Shell {
     /// How a name that is no Saved connection's is read as an address: `~/.ssh/config` and
     /// `user@host:port`, or under `TestShell` the address alone, so no test reads the config.
     read_address: fn(&str) -> tern_ssh::Result<tern_ssh::ConnectSpec>,
+    /// The `known_hosts` file this window dials with, when it is not the person's own.
+    known_hosts: Option<PathBuf>,
     settings: Settings,
     theme: Theme,
     form: Option<connections_ui::ConnectionForm>,
@@ -415,6 +453,17 @@ pub(crate) fn with_dev_known_hosts(spec: ConnectSpec) -> ConnectSpec {
 }
 
 impl Shell {
+    /// `spec` as this window dials it: with its own `known_hosts` file when it has one, and in a
+    /// debug build the one `TERN_KNOWN_HOSTS` names otherwise.
+    pub(crate) fn dialled(&self, spec: ConnectSpec) -> ConnectSpec {
+        #[cfg(debug_assertions)]
+        let spec = with_dev_known_hosts(spec);
+        ConnectSpec {
+            known_hosts: self.known_hosts.clone().or(spec.known_hosts),
+            ..spec
+        }
+    }
+
     pub fn toggle_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.is_overlay_open(Overlay::Picker);
         tracing::debug!(open, "picker_toggle");
