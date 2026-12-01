@@ -20,6 +20,8 @@ use super::{
     ToggleBroadcast, ToggleFilesPanel, ToggleSessionLogging, ToggleSidebar,
 };
 use crate::chrome::{self, SidebarResize};
+use crate::chrome_list::ChromeList;
+use crate::host_live::HostLive;
 use crate::picker::{self, ToggleHostPicker};
 use crate::settings;
 use crate::sidebar;
@@ -35,7 +37,6 @@ impl Shell {
                 (tab, panes)
             })
             .map(|(tab, panes)| TabInfo {
-                alias: tab.alias.clone(),
                 heading: tab.heading(),
                 logging: tab.session().is_some_and(|s| s.read(cx).is_logging()),
                 broadcast: self.is_broadcasting(tab.id),
@@ -49,6 +50,16 @@ impl Shell {
                     .map(|r| r.input.clone()),
             })
             .collect()
+    }
+
+    /// What the chrome lists, as it is drawn now.
+    pub(super) fn chrome_list(&self, window: &Window, cx: &App) -> ChromeList {
+        let live = HostLive::of(&self.tabs, |p| p.session().map(|s| s.read(cx).dot()));
+        ChromeList::of(
+            Self::saved(cx).hosts(),
+            &live,
+            self.sidebar_selection(window, cx),
+        )
     }
 
     /// Heading and detail shown when no tab is open.
@@ -159,7 +170,6 @@ impl Render for Shell {
         self.sync_frame(window);
         let t = self.theme;
         let infos = self.tab_infos(cx);
-        let active_alias = infos.get(self.tabs.active()).map(|i| i.alias.clone());
         let strip = tabs::strip(&infos, self.tabs.active(), &self.tab_scroll, &t, cx);
         let query = self.search_query(cx);
         let hosts = Rc::clone(Self::saved(cx).hosts());
@@ -168,13 +178,11 @@ impl Render for Shell {
             &sidebar::SidebarState {
                 hosts: &hosts,
                 connections: &connections,
-                open: &infos,
-                active_alias: active_alias.as_deref(),
+                list: &self.chrome_list(window, cx),
                 width: self.settings.sidebar_width,
                 collapsed_groups: &self.hostlist.collapsed_groups,
                 query: &query,
                 search: &self.hostlist.search,
-                selected: self.sidebar_selection(window, cx),
             },
             &t,
             cx,
@@ -362,3 +370,7 @@ impl Render for Shell {
         root
     }
 }
+
+#[cfg(test)]
+#[path = "shell_view_tests.rs"]
+mod chrome_tests;

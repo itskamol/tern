@@ -533,4 +533,4 @@ impl<'a, P> IntoIterator for &'a TabSet<P> {
 
 #[cfg(test)]
 #[path = "tab_set_tests.rs"]
-mod tests;
+pub(crate) mod tests;

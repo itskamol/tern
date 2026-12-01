@@ -59,7 +59,6 @@ pub fn bindings() -> Vec<KeyBinding> {
 
 /// What the strip needs to know about one tab.
 pub struct TabInfo {
-    pub alias: String,
     /// What the tab is called and how many other panes it holds.
     pub heading: Heading,
     /// The session's output is being written to a file.
@@ -82,7 +81,7 @@ impl TabInfo {
         &self.heading.text
     }
 
-    /// The focused pane's dot: what the sidebar shows for the host.
+    /// The focused pane's dot.
     pub fn dot(&self) -> Dot {
         self.dots.get(self.front).copied().unwrap_or(Dot::Idle)
     }

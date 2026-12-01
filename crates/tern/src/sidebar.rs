@@ -14,11 +14,12 @@ use gpui::{
 };
 use tern_ssh::HostEntry;
 
+use crate::chrome_list::{ChromeList, Fill};
 use crate::connections::{Connection, Spot};
 use crate::icons::{self, icon};
 use crate::indicator::Dot;
 use crate::shell::Shell;
-use crate::tabs::{self, TabInfo};
+use crate::tabs;
 use crate::text_input::TextInput;
 use crate::theme::Theme;
 pub(crate) use drag::DraggedHost;
@@ -28,15 +29,13 @@ use drag::{drop_line, spring_load};
 pub struct SidebarState<'a> {
     pub hosts: &'a [HostEntry],
     pub connections: &'a [Connection],
-    pub open: &'a [TabInfo],
-    pub active_alias: Option<&'a str>,
+    /// `list.rows[i]` is the row of `hosts[i]`.
+    pub list: &'a ChromeList,
     pub width: f32,
     pub collapsed_groups: &'a [String],
     /// Indices into `hosts`, newest first, already limited to what the section shows.
     pub query: &'a str,
     pub search: &'a Entity<TextInput>,
-    /// The connection ↑/↓ reached from the search box, drawn selected.
-    pub selected: Option<usize>,
 }
 
 /// How the Saved section is laid out: ungrouped hosts first, then one folder per group.
@@ -107,15 +106,24 @@ pub fn render(
     let inner = s.width - 61.;
     let one = |scope: &'static str, ix: usize, cx: &mut Context<Shell>| {
         let host = &s.hosts[ix];
-        let status = s
-            .open
-            .iter()
-            .rev()
-            .find(|tab| tab.alias == host.alias)
-            .map(TabInfo::dot);
-        let active = s.active_alias == Some(host.alias.as_str());
-        let selected = s.selected == Some(ix);
-        row(scope, ix, host, status, active, selected, inner, t, cx)
+        let lit = s.list.rows.get(ix);
+        let name = lit.map_or(host.alias.as_str(), |r| r.name.as_str());
+        let status = lit.and_then(|r| r.dot);
+        let fill = lit.map_or(Fill::None, |r| r.fill);
+        row(
+            scope,
+            ix,
+            host,
+            Lit {
+                name,
+                status,
+                active: fill == Fill::Keyboard,
+                top: fill == Fill::Selected,
+            },
+            inner,
+            t,
+            cx,
+        )
     };
     if !s.query.trim().is_empty() {
         let found = search(s.query, s.connections);
@@ -333,7 +341,7 @@ fn section_header(
         .child(div().text_size(px(12.)).text_color(faint).child(label))
 }
 
-/// The leading 13 pt slot: a 6 pt dot coloured by the host's newest tab.
+/// The leading 13 pt slot: a 6 pt dot coloured by the Host's state.
 fn status_dot(status: Option<Dot>, t: &Theme) -> impl IntoElement + use<> {
     let color: Option<(Hsla, bool)> = status.map(|d| {
         let alpha = match d {
@@ -361,21 +369,35 @@ fn status_dot(status: Option<Dot>, t: &Theme) -> impl IntoElement + use<> {
         })
 }
 
+/// How a row is drawn, from its entry in [`ChromeList`].
+#[derive(Clone, Copy)]
+struct Lit<'a> {
+    name: &'a str,
+    status: Option<Dot>,
+    /// The Host has the keyboard.
+    active: bool,
+    /// ↑/↓ reached it.
+    top: bool,
+}
+
 /// One host on one line: dot, name, the address faint at the end. As in Finder's and Mail's
 /// sidebars (HIG: Sidebars) pointing at a row changes nothing; only the active or keyboard-
 /// selected host is filled, and its actions are in the menu a secondary click opens.
-#[allow(clippy::too_many_arguments)]
 fn row(
     scope: &'static str,
     ix: usize,
     host: &HostEntry,
-    status: Option<Dot>,
-    active: bool,
-    top: bool,
+    lit: Lit<'_>,
     inner: f32,
     t: &Theme,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
+    let Lit {
+        name,
+        status,
+        active,
+        top,
+    } = lit;
     let target = host.clone();
     let menu_host = host.clone();
     let click_host = host.clone();
@@ -383,7 +405,7 @@ fn row(
     let meta = fit_meta(host, inner, meta_size);
     let dragged = DraggedHost {
         ix,
-        label: SharedString::from(tabs::middle_ellipsis(&host.alias, 26)),
+        label: SharedString::from(tabs::middle_ellipsis(name, 26)),
         background: t.popup,
         color: t.text,
     };
@@ -436,7 +458,7 @@ fn row(
                 } else {
                     t.text.opacity(crate::theme::by_dpi(0.8, 0.9))
                 })
-                .child(SharedString::from(tabs::middle_ellipsis(&host.alias, 26))),
+                .child(SharedString::from(tabs::middle_ellipsis(name, 26))),
         )
         // The meta is only drawn whole: `fit_meta` already dropped what would not fit, so the
         // name is what truncates, never an address cut mid-octet.
