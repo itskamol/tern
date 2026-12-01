@@ -470,3 +470,54 @@ fn overlay_open_state_comes_from_the_overlay_slot() {
     assert!(!shell.read(|s, _| s.has_overlay()));
     assert!(!shell.read(|s, _| s.is_overlay_open(Overlay::ContextMenu)));
 }
+
+/// Opens a split tab with `first` on the left and `second` on the right (focus in `second`),
+/// using idle sessions so no network dial runs.
+fn open_split_tab(shell: &mut TestShell, first: &str, second: &str) {
+    let spec_a = tern_ssh::ConnectSpec::parse("deploy@10.0.0.1").unwrap();
+    let spec_b = tern_ssh::ConnectSpec::parse("deploy@10.0.0.2").unwrap();
+    shell.update(|s, window, cx| {
+        s.open_tab(
+            crate::session::Launch::SshIdle(spec_a),
+            first.into(),
+            window,
+            cx,
+        );
+    });
+    shell.draw();
+    let first_pane = shell.read(|s, _| s.focused_pane().unwrap());
+    shell.update(|s, window, cx| {
+        s.split_with(
+            first_pane,
+            crate::split::Direction::Right,
+            crate::session::Launch::SshIdle(spec_b),
+            second,
+            window,
+            cx,
+        );
+    });
+    assert_eq!(shell.read(|s, _| s.tabs[0].panes().len()), 2);
+}
+
+#[test]
+fn tabs_menu_names_split_tab_by_focused_pane_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    open_split_tab(&mut shell, "web-01", "db-01");
+
+    shell.update(|s, _, cx| s.open_tabs_menu(gpui::point(gpui::px(10.), gpui::px(10.)), cx));
+
+    assert_eq!(shell.read(|s, _| s.menu_labels()), names(&["db-01  ✓"]));
+}
+
+#[test]
+fn tabs_menu_names_split_tab_by_custom_title() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    open_split_tab(&mut shell, "web-01", "db-01");
+    shell.update(|s, _, _| s.tabs.set_title(0, Some("deploy".into())));
+
+    shell.update(|s, _, cx| s.open_tabs_menu(gpui::point(gpui::px(10.), gpui::px(10.)), cx));
+
+    assert_eq!(shell.read(|s, _| s.menu_labels()), names(&["deploy  ✓"]));
+}
