@@ -221,9 +221,21 @@ impl Shell {
     }
 }
 
-/// Both dial the same user, host and port: the same Host, whatever else differs.
+/// Both reach the same server the same way: the same user, host, port, jump hosts and proxy
+/// command. The rest of a spec (keys, agent forwarding, forwards, keep-alives, `known_hosts`)
+/// does not change which server is reached, and a Session's own spec gains some of it while
+/// it runs.
 fn dials_the_same(a: &ConnectSpec, b: &ConnectSpec) -> bool {
-    (&a.user, &a.host, a.port) == (&b.user, &b.host, b.port)
+    fn route(s: &ConnectSpec) -> (&str, &str, u16, &[tern_ssh::JumpHop], Option<&str>) {
+        (
+            &s.user,
+            &s.host,
+            s.port,
+            &s.proxy_jump,
+            s.proxy_command.as_deref(),
+        )
+    }
+    route(a) == route(b)
 }
 
 /// 1320×880; debug builds take `TERN_DEV_WINDOW=900x600` so a scripted check can open the
