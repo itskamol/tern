@@ -62,6 +62,9 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Tabs | in the titlebar strip; drag-reorder with 150ms sliding transforms (`TAB_SLIDE`) | §1.10, `motion.rs` |
 | Tab actions | middle-click close, titlebar `+` opens the host picker, Cmd+1…9, Cmd+Shift+[ / ] | §1.10, adapted |
 | Tab state | title from OSC title, status dot, "[disconnected: reason]" banner + Reconnect | §1.10 "[process exited N]", adapted |
+| Status dot | one drawing for a sidebar row (13 pt slot, 6 pt dot), a Tab and the status line (6 pt): the state's tone at full strength, a ring while waiting for input, and no per-place opacity | `status_dot.rs` `Look`, `draw` |
+| Connecting dot | breathes 2.4 s, opacity 0.08→1, in the sidebar, on the Tab and in the status line together; still under Reduce motion; nothing ticks while no dot is connecting | `status_dot.rs` `draw`, §1.12 |
+| Idle dot | the faint colour at full strength; holds 3:1 on the shell and on a filled row, in both palettes and under Increase contrast | `status_dot.rs`, `theme.rs` `faint` |
 | Input coalescing | 12ms | §1.10 |
 | Resize debounce | 80ms | §1.10 |
 | Terminal bg | #090909 + full ANSI palette from the theme | §1.10 |

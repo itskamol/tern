@@ -122,6 +122,26 @@ impl TestShell {
         self.app.run_until_parked();
     }
 
+    /// Draws a frame and says how many animation frames the window asks for next: how many
+    /// things on the screen are in motion. Nothing is asked for while the screen is still.
+    pub fn frames_asked(&mut self) -> usize {
+        let handle: gpui::AnyWindowHandle = self.window.into();
+        let asked = self.app.update(|cx| {
+            cx.update_window(handle, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx)
+            })
+            .unwrap()
+        });
+        self.app.run_until_parked();
+        asked
+    }
+
+    /// The Session of the Active tab's Focused pane.
+    pub fn active_session(&self) -> gpui::Entity<crate::session::Session> {
+        self.read(|s, _| s.tabs.active_tab().unwrap().session().unwrap().clone())
+    }
+
     pub fn update<R>(
         &mut self,
         f: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) -> R,

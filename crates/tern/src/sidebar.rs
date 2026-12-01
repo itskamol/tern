@@ -10,9 +10,9 @@ use crate::hover::Accessible as _;
 use crate::hover::HoverFade as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AppContext as _, Context, Entity, Hsla, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, Role, SharedString, StatefulInteractiveElement, Styled,
-    Transformation, div, percentage, px,
+    AppContext as _, Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Transformation, div,
+    percentage, px,
 };
 use tern_ssh::HostEntry;
 
@@ -21,6 +21,7 @@ use crate::connections::{Connection, Spot};
 use crate::icons::{self, icon};
 use crate::indicator::Dot;
 use crate::shell::Shell;
+use crate::status_dot;
 use crate::tabs;
 use crate::text_input::TextInput;
 use crate::theme::Theme;
@@ -343,31 +344,21 @@ fn section_header(
         .child(div().text_size(px(12.)).text_color(faint).child(label))
 }
 
-/// The leading 13 pt slot: a 6 pt dot coloured by the Host's state.
-fn status_dot(status: Option<Dot>, t: &Theme) -> impl IntoElement + use<> {
-    let color: Option<(Hsla, bool)> = status.map(|d| {
-        let alpha = match d {
-            Dot::Idle => 0.8,
-            Dot::Connected => 0.9,
-            Dot::Connecting => 0.6,
-            Dot::WaitingForInput => 0.9,
-            Dot::Closed => 0.65,
-        };
-        (d.color(t).opacity(alpha), d.hollow())
-    });
+/// The leading 13 pt slot: a 6 pt dot for the Host's state, none when it has no Session.
+fn status_slot(ix: usize, status: Option<Dot>, t: &Theme) -> impl IntoElement + use<> {
     div()
         .flex_none()
         .size(px(13.))
         .flex()
         .items_center()
         .justify_center()
-        .when_some(color, |el, (c, hollow)| {
-            let disc = div().size(px(crate::theme::fit(13., 6.))).rounded_full();
-            el.child(if hollow {
-                disc.border_1().border_color(c)
-            } else {
-                disc.bg(c)
-            })
+        .when_some(status, |el, dot| {
+            el.child(status_dot::draw(
+                SharedString::from(format!("host-dot-{ix}")),
+                dot,
+                crate::theme::fit(13., status_dot::SIZE),
+                t,
+            ))
         })
 }
 
@@ -447,7 +438,7 @@ fn row(
                 shell.open_host_menu(&menu_host, ix, e.position, cx);
             }),
         )
-        .child(status_dot(status, t))
+        .child(status_slot(ix, status, t))
         .child(
             div()
                 .flex_1()

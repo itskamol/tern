@@ -5,20 +5,19 @@ use crate::hover::Accessible as _;
 use crate::hover::HoverFade as _;
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Action, Animation, AnimationExt, AnyElement, AppContext, Context, ElementId, Entity,
-    FontWeight, Hsla, InteractiveElement, IntoElement, KeyBinding, MouseButton, ParentElement,
-    Pixels, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
-    actions, div, pulsating_between, px,
+    Action, AnyElement, AppContext, Context, Entity, FontWeight, Hsla, InteractiveElement,
+    IntoElement, KeyBinding, MouseButton, ParentElement, Pixels, Render, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Window, actions, div, px,
 };
 
 use crate::files_panel_clip::DraggedRows;
 use crate::icons::{self, icon};
 use crate::indicator::Dot;
 use crate::shell::Shell;
+use crate::status_dot;
 use crate::tab_set::Heading;
 use crate::text_input::TextInput;
 use crate::theme::{CONTROL_RADIUS, Theme};
@@ -452,9 +451,6 @@ fn tab_label(tab: &TabInfo) -> String {
     label
 }
 
-/// zeron's `zeron-pulse` loader: 2.4 s, opacity 0.08 → 1.
-const PULSE: Duration = Duration::from_millis(2400);
-
 /// A small note on a tab's pill: how many more panes it holds, or that one is zoomed.
 fn badge(text: SharedString, t: &Theme) -> impl IntoElement + use<> {
     div()
@@ -468,45 +464,21 @@ fn badge(text: SharedString, t: &Theme) -> impl IntoElement + use<> {
         .child(text)
 }
 
-/// zeron's status dot.
-const DOT: f32 = 6.0;
-
 /// The tab's dots side by side, half a dot apart.
 fn pane_dots(ix: usize, dots: &[Dot], t: &Theme) -> impl IntoElement + use<> {
     div()
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(DOT / 2.0))
-        .children(
-            dots.iter().enumerate().map(|(n, dot)| {
-                status_dot(SharedString::from(format!("tab-dot-{ix}-{n}")), *dot, t)
-            }),
-        )
-}
-
-/// A connecting dot breathes; gpui holds it still when `App::reduce_motion` is set. Synced, so
-/// a host's tab dot and sidebar dot pulse together. A dot waiting for an answer is a still ring.
-pub fn status_dot(id: impl Into<ElementId>, dot: Dot, t: &Theme) -> AnyElement {
-    let color = dot.color(t);
-    let disc = div().flex_none().size(px(DOT)).rounded_full();
-    let disc = if dot.hollow() {
-        disc.border_1().border_color(color)
-    } else {
-        disc.bg(color)
-    };
-    if dot.pulses() {
-        disc.with_animation(
-            id,
-            Animation::new(PULSE)
-                .repeat_synced()
-                .with_easing(pulsating_between(0.08, 1.0)),
-            |disc, alpha| disc.opacity(alpha),
-        )
-        .into_any_element()
-    } else {
-        disc.into_any_element()
-    }
+        .gap(px(status_dot::SIZE / 2.0))
+        .children(dots.iter().enumerate().map(|(n, dot)| {
+            status_dot::draw(
+                SharedString::from(format!("tab-dot-{ix}-{n}")),
+                *dot,
+                status_dot::SIZE,
+                t,
+            )
+        }))
 }
 
 /// Long names lose their middle, not their end: hosts named alike ("db-replica-01",
