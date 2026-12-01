@@ -55,7 +55,11 @@ impl Shell {
                             Surface::on(Ground::Popup, Fill::Hover),
                             Surface::on(Ground::Popup, Fill::Active),
                         ))
-                        .hover_fade(format!("group-chip-{n}"), t.row_hover, t.row_active)
+                        .hover_fade(
+                            format!("group-chip-{n}"),
+                            t.layer(Fill::Hover),
+                            t.layer(Fill::Active),
+                        )
                         .cursor_pointer()
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             if let Some(form) = shell.form.as_ref() {
@@ -262,7 +266,7 @@ pub(in super::super) fn row(
                 .rounded(px(8.))
                 .border_1()
                 .border_color(t.border)
-                .bg(t.row_hover)
+                .bg(t.layer(Fill::Hover))
                 .overflow_hidden()
                 .text_sm()
                 .child(input.clone()),
@@ -329,7 +333,7 @@ fn drawn_on(
                 .text_color(t.text_on(Text::OnAccent, Surface::on(ground, Fill::Accent)))
         })
         .when(!primary, |el| {
-            el.hover_fade(hover_key, t.row_hover, t.row_active)
+            el.hover_fade(hover_key, t.layer(Fill::Hover), t.layer(Fill::Active))
                 .text_color(t.text_on_hover(
                     Text::Main,
                     Surface::on(ground, Fill::Hover),

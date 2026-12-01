@@ -190,7 +190,7 @@ impl FilesView {
                     .rounded(px(7.))
                     .border_1()
                     .border_color(t.border)
-                    .bg(t.row_hover)
+                    .bg(t.layer(Fill::Hover))
                     .text_size(px(12.))
                     .child(input)
             }))

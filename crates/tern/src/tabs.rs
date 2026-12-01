@@ -308,7 +308,16 @@ fn tab_pill(
     let drop_fill = t.layer(Fill::DropTarget);
     let on_drop = t.text_on(Text::Main, Surface::on(Ground::Window, Fill::DropTarget));
     let renaming = tab.rename.clone();
-    let close_hover = t.text_on(Text::Main, tab_surface);
+    // The close button lays the hover fill over the Tab's under its own pointer.
+    let close_under = Surface::on(
+        Ground::Window,
+        if active {
+            Fill::HoverOnActive
+        } else {
+            Fill::DoubleHover
+        },
+    );
+    let close_hover = t.text_on(Text::Main, close_under);
     pill_box(ix)
         .role(Role::Tab)
         .aria_label(tab_label(tab))
@@ -323,12 +332,16 @@ fn tab_pill(
                 .max_w(px(MAX_WIDTH + prod_mark::room()))
         })
         .when(active, |el| {
-            el.bg(t.row_active)
+            el.bg(t.layer(Fill::Active))
                 .text_color(t.text_on(Text::Main, tab_surface))
         })
         .when(!active, |el| {
             el.text_color(t.text_on_hover(Text::Muted, Surface::WINDOW, tab_surface))
-                .hover_fade(format!("tab-{ix}"), gpui::transparent_black(), t.row_hover)
+                .hover_fade(
+                    format!("tab-{ix}"),
+                    gpui::transparent_black(),
+                    t.layer(Fill::Hover),
+                )
         })
         // A click on a tab must not also start a window drag from the titlebar.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -413,7 +426,7 @@ fn tab_pill(
                 .hover_fade(
                     format!("tab-close-{ix}"),
                     gpui::transparent_black(),
-                    t.row_hover,
+                    t.layer(close_under.fill),
                 )
                 .hover(move |s| s.text_color(close_hover))
                 .group_drag_over::<DraggedTab>("tab", move |s| s.text_color(on_drop))
@@ -498,7 +511,7 @@ fn badge(text: SharedString, active: bool, t: &Theme) -> impl IntoElement + use<
         .px(px(5.))
         .py(px(1.))
         .rounded(px(3.))
-        .bg(t.row_active)
+        .bg(t.layer(Fill::Active))
         .text_color(color)
         .when(!active, |el| {
             el.group_hover("tab", move |s| s.text_color(hover_text))

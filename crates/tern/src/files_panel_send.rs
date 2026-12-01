@@ -266,7 +266,7 @@ impl FilesPanel {
                     .hover_fade(
                         format!("{}-{}", id.0, id.1),
                         gpui::transparent_black(),
-                        t.row_active,
+                        t.layer(Fill::Active),
                     )
                     .child(
                         icon(glyph)

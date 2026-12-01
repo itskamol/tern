@@ -465,7 +465,7 @@ fn field(input: &Entity<TextInput>, t: &crate::theme::Theme) -> impl IntoElement
         .rounded(px(8.))
         .border_1()
         .border_color(t.border)
-        .bg(t.row_hover)
+        .bg(t.layer(Fill::CardField))
         .overflow_hidden()
         .text_sm()
         .child(input.clone())

@@ -209,9 +209,9 @@ impl Render for CommandHistoryWindow {
                 .hover_fade(
                     format!("history-{row}"),
                     gpui::transparent_black(),
-                    t.row_active,
+                    t.layer(Fill::Active),
                 )
-                .when(row == active, |el| el.bg(t.row_active))
+                .when(row == active, |el| el.bg(t.layer(Fill::Active)))
                 .on_click(cx.listener(move |this, _, _, cx| this.put_line(row, false, cx)))
                 .child(
                     div()

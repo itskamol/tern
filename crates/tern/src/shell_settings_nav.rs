@@ -286,7 +286,7 @@ fn search_field(shell: &Shell, th: &Theme) -> impl IntoElement + use<> {
             .items_center()
             .gap(px(8.))
             .rounded(px(8.))
-            .bg(th.ink(0.04))
+            .bg(th.layer(Fill::Field))
             .text_size(px(13.))
             .child(
                 crate::icons::icon(crate::icons::SEARCH)

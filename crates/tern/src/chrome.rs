@@ -17,6 +17,7 @@ use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 
 use crate::hover::{Accessible as _, HoverFade as _};
 use crate::settings::{SIDEBAR_MAX, SIDEBAR_MIN};
+use crate::theme::surface::Fill;
 use crate::theme::{
     Mark, SPACE_SM, Surface, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD, Text, Theme, titlebar_content_start,
 };
@@ -186,7 +187,7 @@ pub fn render_titlebar(
             control("activity", t)
                 .icon_button("Activity", t)
                 // Held at the control's own hover tint while its list is open.
-                .when(activity.open, |el| el.bg(t.ink(0.11)))
+                .when(activity.open, |el| el.bg(t.layer(Fill::Control)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|s, e: &gpui::MouseDownEvent, _, _| s.activity_button_down(e)),
@@ -212,7 +213,7 @@ pub(crate) fn control(id: &'static str, t: &Theme) -> gpui::Stateful<gpui::Div> 
         .hover_fade(
             format!("titlebar-{id}"),
             gpui::transparent_black(),
-            t.ink(0.11),
+            t.layer(Fill::Control),
         )
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

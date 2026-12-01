@@ -234,9 +234,9 @@ impl Shell {
                 .hover_fade(
                     format!("snippet-{n}"),
                     gpui::transparent_black(),
-                    t.row_active,
+                    t.layer(Fill::Active),
                 )
-                .when(n == active, |el| el.bg(t.row_active))
+                .when(n == active, |el| el.bg(t.layer(Fill::Active)))
                 .on_click(
                     cx.listener(move |shell, _, window, cx| shell.insert_snippet(ix, window, cx)),
                 )

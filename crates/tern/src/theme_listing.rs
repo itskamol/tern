@@ -130,7 +130,11 @@ pub(super) fn listed(surface: Surface) -> Listed {
         ),
         (Ground::Window, Fill::CardField) => both(&[Main, Muted, Placeholder], &[DANGER_MARK]),
         (Ground::Terminal, Fill::ClipboardControl) => marks(&[Icon]),
-        (Ground::Window, Fill::Badge | Fill::HoverBadge) => texts(&[Main]),
+        // A Tab's badge; its close mark under the pointer is main.
+        (
+            Ground::Window,
+            Fill::Badge | Fill::HoverBadge | Fill::DoubleHover | Fill::HoverOnActive,
+        ) => texts(&[Main]),
         // The Send to… button on a Files row: its icon.
         (Ground::Terminal, Fill::Badge | Fill::HoverBadge | Fill::DoubleHover) => marks(&[Icon]),
         (Ground::Window, Fill::Control) => marks(&[Faint, Icon]),
@@ -172,7 +176,7 @@ pub(super) fn listed(surface: Surface) -> Listed {
             | Fill::SyncHover,
         )
         | (Ground::Popup, Fill::Badge | Fill::HoverBadge | Fill::DoubleHover)
-        | (Ground::Window, Fill::DoubleHover)
+        | (Ground::Popup | Ground::Terminal, Fill::HoverOnActive)
         | (
             Ground::Popup | Ground::Terminal,
             Fill::SettingsNav | Fill::SettingsSearchHit | Fill::CardFieldSearchHit,

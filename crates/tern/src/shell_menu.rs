@@ -425,7 +425,7 @@ impl Shell {
                             .hover_fade(
                                 format!("menu-item-{ix}"),
                                 gpui::transparent_black(),
-                                t.row_active,
+                                t.layer(Fill::Active),
                             )
                             .on_click(cx.listener(move |s, _, w, cx| s.run_menu_item(&run, w, cx)))
                             .child(icon(glyph).size(px(16.)).flex_none().text_color(

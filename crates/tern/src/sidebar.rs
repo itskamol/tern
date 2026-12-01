@@ -225,7 +225,11 @@ fn empty_state(t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 .justify_center()
                 .rounded(px(8.))
                 .text_size(px(13.))
-                .hover_fade("import-ssh-config", t.row_hover, t.row_active)
+                .hover_fade(
+                    "import-ssh-config",
+                    t.layer(Fill::Hover),
+                    t.layer(Fill::Active),
+                )
                 .text_color(t.text_on_hover(
                     Text::Main,
                     Surface::on(Ground::Window, Fill::Hover),
@@ -250,7 +254,7 @@ fn search_field(
             .items_center()
             .gap(px(8.))
             .rounded(px(8.))
-            .bg(t.ink(0.04))
+            .bg(t.layer(Fill::Field))
             .text_size(px(13.))
             .on_key_down(cx.listener(Shell::on_search_key))
             .child(

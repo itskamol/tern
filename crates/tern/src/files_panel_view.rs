@@ -111,7 +111,7 @@ impl FilesPanel {
                     .px(px(8.))
                     .py(px(6.))
                     .rounded(px(7.))
-                    .bg(t.row_hover)
+                    .bg(t.layer(Fill::Hover))
                     .font_family(MONO_FONT)
                     .text_size(px(10.))
                     .text_color(t.text_on(
@@ -348,7 +348,7 @@ impl FilesPanel {
             .flex()
             .items_center()
             .gap(px(6.))
-            .bg(t.row_active)
+            .bg(t.layer(Fill::Active))
             .text_size(px(12.))
             .child(
                 icon(icons::FOLDER)
@@ -475,8 +475,8 @@ impl FilesPanel {
                     .gap(px(6.))
                     .cursor_pointer()
                     .text_size(px(12.))
-                    .when(selected, |el| el.bg(t.row_active))
-                    .when(!selected, |el| el.hover(|s| s.bg(t.row_hover)))
+                    .when(selected, |el| el.bg(t.layer(Fill::Active)))
+                    .when(!selected, |el| el.hover(|s| s.bg(t.layer(Fill::Hover))))
                     // A row being renamed keeps its clicks for the field.
                     .when(renaming.is_none(), |el| {
                         el.on_click(cx.listener(move |this, ev: &ClickEvent, w, cx| {
