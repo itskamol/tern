@@ -18,7 +18,7 @@ use tern_sync::bundle::{self, Remote};
 use tern_vault::Vault;
 
 use crate::activity_log::ActivityLog;
-use crate::keeper::{Keeper, LockRule};
+use crate::keeper::{Began, Keeper, LockRule};
 use crate::saved_connections::SavedConnections;
 use crate::settings::Settings;
 
@@ -265,7 +265,7 @@ impl SyncModule {
         // A copy: the open vault stays in the keeper, so tabs keep reading it while the network
         // is slow, and writes made meanwhile are not lost (see `Keeper::sync_done`).
         let open = Keeper::snapshot(cx);
-        let (opening, since) = (open.is_none(), Keeper::writes(cx));
+        let (opening, began) = (open.is_none(), Keeper::began(cx));
         if open.is_none() && passphrase.is_none() {
             if who.is_person() {
                 Self::alert(
@@ -292,7 +292,7 @@ impl SyncModule {
         cx.spawn(async move |this, cx| {
             let (vault, result) = work.await;
             let _ = this.update(cx, |m, cx| {
-                m.ended(&who, vault, &result, (opening, since), cx);
+                m.ended(&who, vault, &result, (opening, began), cx);
             });
         })
         .detach();
@@ -305,12 +305,12 @@ impl SyncModule {
         who: &Who,
         vault: Option<Vault>,
         result: &Result<Outcome, String>,
-        (opening, since): (bool, u64),
+        (opening, began): (bool, Began),
         cx: &mut Context<Self>,
     ) {
         let reload = matches!(result, Ok(Outcome::Pulled | Outcome::Merged));
         if let Some(v) = vault {
-            Keeper::sync_done(v, opening, reload, since, cx);
+            Keeper::sync_done(v, opening, reload, began, cx);
         }
         self.busy = false;
         self.ask = None;

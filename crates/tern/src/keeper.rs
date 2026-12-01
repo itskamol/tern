@@ -73,6 +73,15 @@ pub struct Keeper {
 
 impl Global for Keeper {}
 
+/// What a sync notes of the keeper when it begins: see [`Keeper::began`].
+#[derive(Debug, Clone, Copy)]
+pub struct Began {
+    /// How many writes were asked for: a different count later means the open vault was edited.
+    writes: u64,
+    /// How many locks were asked for: a different count later means one came in meanwhile.
+    locks: u64,
+}
+
 /// Runs `write` only if no newer write (higher `ticket`) has already run; `None` when skipped.
 fn ordered<T>(written: &Mutex<u64>, ticket: u64, write: impl FnOnce() -> T) -> Option<T> {
     let mut last = written.lock().unwrap_or_else(|e| e.into_inner());
@@ -434,20 +443,26 @@ impl Keeper {
         cx.global::<Self>().open.as_ref().map(Vault::snapshot)
     }
 
-    /// How many writes were asked for so far: compare before and after to tell whether the
-    /// open vault changed meanwhile.
-    pub fn writes(cx: &App) -> u64 {
-        cx.global::<Self>().ticket
+    /// The keeper as a sync finds it when it begins: handed back to [`Keeper::sync_done`] to tell
+    /// what happened to the vault while the sync ran.
+    pub fn began(cx: &App) -> Began {
+        let k = cx.global::<Self>();
+        Began {
+            writes: k.ticket,
+            locks: k.locks,
+        }
     }
 
     /// Takes back the vault a sync ends with. `opened` is true when the sync unlocked the vault
     /// itself (it was locked when the sync began), `downloaded` when the vault is the remote's
-    /// and has replaced the file, and `since` is [`Keeper::writes`] when the sync began.
-    pub fn sync_done(vault: Vault, opened: bool, downloaded: bool, since: u64, cx: &mut App) {
+    /// and has replaced the file, and `began` is [`Keeper::began`] from when the sync began. A
+    /// vault the sync opened is kept unless a lock came in since: it stays shut then.
+    pub fn sync_done(vault: Vault, opened: bool, downloaded: bool, began: Began, cx: &mut App) {
         let k = cx.global::<Self>();
         if k.open.is_none() {
-            // Locked meanwhile (idle lock, Lock now): the sync's own copy does not reopen it.
-            if opened {
+            // Locked meanwhile (idle lock, Lock now): the sync's own copy does not reopen it,
+            // not even one it opened itself when a lock came in after it began.
+            if opened && k.locks == began.locks {
                 Self::put(vault, cx);
             }
             return;
@@ -455,7 +470,7 @@ impl Keeper {
         if !downloaded {
             return;
         }
-        if k.ticket == since {
+        if k.ticket == began.writes {
             Self::put(vault, cx);
             return;
         }
@@ -643,11 +658,11 @@ mod tests {
     #[test]
     fn a_sync_s_download_replaces_the_vault_only_if_nothing_was_written_meanwhile() {
         let (mut app, _dir) = keeper(Some(vault_with("local")));
-        let since = app.update(|cx| Keeper::writes(cx));
+        let since = app.update(|cx| Keeper::began(cx));
         app.update(|cx| Keeper::sync_done(vault_with("remote"), false, true, since, cx));
         assert!(has(&mut app, "remote") && !has(&mut app, "local"));
 
-        let since = app.update(|cx| Keeper::writes(cx));
+        let since = app.update(|cx| Keeper::began(cx));
         app.update(|cx| {
             Keeper::store(login("typed"), SecretString::from("pw".to_owned()), cx);
             Keeper::sync_done(vault_with("newer"), false, true, since, cx);
@@ -657,16 +672,35 @@ mod tests {
     }
 
     #[test]
-    fn a_sync_never_reopens_a_vault_locked_while_it_ran_unless_it_opened_it() {
+    fn a_sync_never_reopens_a_vault_locked_while_it_ran() {
         let (mut app, _dir) = keeper(Some(vault_with("a")));
         app.update(|cx| {
-            let since = Keeper::writes(cx);
+            let began = Keeper::began(cx);
             Keeper::lock(cx);
-            Keeper::sync_done(vault_with("a"), false, false, since, cx);
+            Keeper::sync_done(vault_with("a"), false, false, began, cx);
             assert!(Keeper::lookup(&login("a"), cx).is_none());
-            Keeper::sync_done(vault_with("a"), true, false, since, cx);
+        });
+    }
+
+    #[test]
+    fn a_sync_that_opened_the_vault_keeps_it_unless_a_lock_came_in_since() {
+        let (mut app, _dir) = keeper(Some(vault_with("a")));
+        app.update(|cx| {
+            // Began on a locked vault, which the sync opened with the passphrase it was given.
+            Keeper::lock(cx);
+            let began = Keeper::began(cx);
+            Keeper::sync_done(vault_with("a"), true, false, began, cx);
         });
         assert!(has(&mut app, "a"));
+
+        app.update(|cx| {
+            Keeper::lock(cx);
+            let began = Keeper::began(cx);
+            Keeper::lock(cx);
+            Keeper::sync_done(vault_with("b"), true, false, began, cx);
+            assert!(Keeper::lookup(&login("b"), cx).is_none());
+        });
+        assert!(!has(&mut app, "b"));
     }
 
     #[test]
