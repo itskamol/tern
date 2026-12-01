@@ -56,8 +56,8 @@ impl Shell {
     }
 
     /// [`Self::connect_target`] with the way a name that is no Saved connection's is read
-    /// given. It stays for tests: a closure that reads no SSH config and gives the address a
-    /// test wants is the only way to that parse.
+    /// given. It stays for tests: a reader that captures (the spec of another Host, say) can be
+    /// handed in here, where `Shell::read_address`, a plain `fn`, cannot hold one.
     pub(super) fn connect_target_with(
         &mut self,
         target: &str,

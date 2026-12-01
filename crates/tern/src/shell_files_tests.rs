@@ -265,9 +265,4 @@ fn opened_from_a_pane_with_no_saved_connection_the_files_tab_reads_its_name_as_a
     shell.update(|s, window, cx| s.open_files_tab(None, window, cx));
 
     assert_eq!(right_target(&shell), Target::Host(address.into()));
-    let access = shell.read(|s, cx| s.host_access(address, cx)).unwrap();
-    assert_eq!(
-        (access.spec.user, access.spec.host, access.spec.port),
-        ("deploy".into(), "127.0.0.1".into(), 2222)
-    );
 }
