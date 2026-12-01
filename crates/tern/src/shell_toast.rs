@@ -187,6 +187,7 @@ impl Snackbars {
         self.showing.as_ref().map(|(a, _)| a.text())
     }
 
+    /// The action of the snackbar on show, when it has one.
     #[cfg(test)]
     pub(super) fn showing_action(&self) -> Option<Action> {
         self.showing

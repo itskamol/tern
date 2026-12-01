@@ -237,14 +237,6 @@ fn open_in_new_tab_opens_a_new_session_in_a_new_tab_also_for_a_host_that_has_a_p
     assert_eq!(panes(&shell), [2, 1, 1]);
 }
 
-/// What a typed address becomes with no SSH config to read: the Host of `WEB`'s address.
-fn same_address_as_web(
-    shell: &TestShell,
-) -> impl FnOnce(&str) -> tern_ssh::Result<ConnectSpec> + use<> {
-    let web = entry(shell, WEB);
-    move |_| ConnectSpec::from_host_entry(&web)
-}
-
 #[test]
 fn an_address_that_is_no_saved_connections_name_opens_a_new_tab_every_time() {
     let dir = tempfile::tempdir().unwrap();
@@ -252,8 +244,7 @@ fn an_address_that_is_no_saved_connections_name_opens_a_new_tab_every_time() {
     let typed = "deploy@127.0.0.1:1";
 
     for _ in 0..2 {
-        let parse = same_address_as_web(&shell);
-        shell.update(|s, window, cx| s.connect_target_with(typed, parse, window, cx));
+        shell.update(|s, window, cx| s.connect_target(typed, window, cx));
     }
 
     assert_eq!(
@@ -308,4 +299,70 @@ fn a_return_on_typed_text_that_matches_no_row_opens_the_address_in_a_new_tab() {
         "a third Tab, named as typed"
     );
     assert_eq!(dialled(&shell), ("root".into(), "127.0.0.2".into(), 1));
+}
+
+/// The `known_hosts` file the Session of Tab `tab`'s Focused pane would look a server up in.
+fn known_hosts(shell: &TestShell, tab: usize) -> Option<std::path::PathBuf> {
+    shell.read(|s, cx| {
+        let session = s.tabs.get(tab).unwrap().front().session().unwrap();
+        session.read(cx).spec().known_hosts.clone()
+    })
+}
+
+#[test]
+fn a_session_the_window_restores_or_dials_looks_servers_up_in_the_windows_own_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = window(dir.path());
+    let cache = entry(&shell, CACHE);
+
+    shell.update(|s, window, cx| s.connect_host(&cache, window, cx));
+    shell.update(|s, window, cx| s.connect_target(TYPED, window, cx));
+
+    let own = Some(dir.path().join("known_hosts"));
+    assert_eq!(known_hosts(&shell, 0), own, "a Tab restored at start");
+    assert_eq!(known_hosts(&shell, 2), own, "a Saved connection connected");
+    assert_eq!(known_hosts(&shell, 3), own, "an address typed");
+}
+
+/// A reader no real one agrees with: every name is the same address.
+fn marker_address(_: &str) -> tern_ssh::Result<ConnectSpec> {
+    ConnectSpec::parse_without_config("marker@192.0.2.1:2200")
+}
+
+#[test]
+fn a_tab_restored_at_start_under_a_name_that_is_no_saved_connection_is_read_as_the_window_reads_names()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    connections::save(dir.path(), &[host(WEB)]).unwrap();
+    SavedTabs {
+        tabs: vec![SavedTab {
+            kind: SavedKind::Ssh {
+                alias: "gone-01".into(),
+            },
+            title: None,
+        }],
+        active: 0,
+    }
+    .save(dir.path())
+    .unwrap();
+
+    let shell = TestShell::open_reading(dir.path(), marker_address);
+
+    assert_eq!(
+        shell.read(|s, _| s.tabs.active_tab().unwrap().front().host().to_owned()),
+        "gone-01"
+    );
+    assert_eq!(
+        shell.read(|s, cx| s
+            .tabs
+            .active_tab()
+            .unwrap()
+            .session()
+            .unwrap()
+            .read(cx)
+            .host()
+            .to_owned()),
+        "192.0.2.1",
+        "read by the window's own reader"
+    );
 }

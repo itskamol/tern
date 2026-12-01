@@ -137,7 +137,9 @@ does not. See `docs/ui.md` and the project memory on verifying by eye.
   nothing to run.
 - **The main window in a test.** Open it with `TestShell::open` (`shell_testing.rs`). It is the
   one place that installs every app global the window needs; a test that installs them by hand
-  breaks when the next one is added.
+  breaks when the next one is added. It also hands the window its own `known_hosts`, address
+  reader and session-log folder before the last run's Tabs are restored, so a window test that
+  dials or reads a typed name never reads `~/.ssh`.
 - **gpui's test API** is not documented beyond its source, which cargo has already fetched:
   `ls -d ~/.cargo/registry/src/*/gpui-pre-*/src`, then `app/test_app.rs` and
   `app/test_context.rs`.

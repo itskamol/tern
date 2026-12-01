@@ -120,20 +120,25 @@ fn rank(dot: Dot) -> u8 {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     //! Host live state over stand-in panes: which Host a Pane counts for, and what a Host with
     //! several Sessions shows.
 
     use super::*;
     use crate::split::{Direction, Floor};
-    use crate::tab_set::stand_in::{StandIn, live_of as live, stand_in, tab_set as tabs};
+    use crate::tab_set::stand_in::{StandIn, stand_in, tab_set as tabs};
+
+    /// The Host live state of `tabs`, each Pane in the state it was given.
+    pub(crate) fn live_of(tabs: &TabSet<StandIn>) -> HostLive {
+        HostLive::of(tabs, |p| Some(p.state))
+    }
 
     #[test]
     fn an_open_files_tab_does_not_light_a_saved_connection_named_files() {
         let mut tabs = tabs();
         tabs.open(stand_in(1, "web").at(Dot::Connected));
         tabs.open(stand_in(1000, "Files"));
-        let files = live(&tabs);
+        let files = live_of(&tabs);
         assert_eq!(
             (
                 files.host("Files").dot(),
@@ -149,7 +154,7 @@ mod tests {
         let mut tabs = tabs();
         tabs.open(stand_in(1, "Files").at(Dot::Connected));
         tabs.open(stand_in(1000, "Files").at(Dot::Connected));
-        let files = live(&tabs);
+        let files = live_of(&tabs);
         assert_eq!(
             files.host("Files").sessions(),
             [((1, 1), Dot::Connected)],
@@ -170,7 +175,7 @@ mod tests {
         )
         .unwrap();
         tabs.focus_pane(1);
-        let db = live(&tabs);
+        let db = live_of(&tabs);
         assert_eq!(db.host("db").source(), Some(((1, 2), Dot::Connected)));
         assert!(!db.host("db").has_keyboard());
         assert!(db.host("web").has_keyboard());
@@ -180,7 +185,7 @@ mod tests {
     fn a_host_with_no_session_shows_no_dot() {
         let mut tabs = tabs();
         tabs.open(stand_in(1, "web").at(Dot::Connected));
-        let none = live(&tabs);
+        let none = live_of(&tabs);
         assert_eq!(none.host("db").dot(), None);
         assert!(!none.host("db").has_keyboard());
     }
@@ -191,7 +196,7 @@ mod tests {
         for (n, dot) in states.iter().enumerate() {
             tabs.open(stand_in(n as PaneId + 1, "web").at(*dot));
         }
-        live(&tabs).host("web").dot()
+        live_of(&tabs).host("web").dot()
     }
 
     #[test]
@@ -229,7 +234,7 @@ mod tests {
         tabs.open(stand_in(1, "web").at(Dot::Connected));
         tabs.open(stand_in(2, "db").at(Dot::Connected));
         tabs.activate(0);
-        let front = live(&tabs);
+        let front = live_of(&tabs);
         assert_eq!(
             [
                 front.host("web").has_keyboard(),
@@ -262,7 +267,7 @@ mod tests {
         tabs.open(stand_in(2, "db").at(Dot::Connected));
         tabs.open(stand_in(3, "web").at(Dot::Connected));
         tabs.activate(1);
-        let web = live(&tabs);
+        let web = live_of(&tabs);
         assert_eq!(
             web.host("web").source(),
             Some(((3, 3), Dot::Connected)),
@@ -274,7 +279,7 @@ mod tests {
     fn connecting_to_a_host_with_no_pane_finds_none() {
         let mut tabs = tabs();
         tabs.open(stand_in(1, "web").at(Dot::Connected));
-        assert_eq!(live(&tabs).host("db").source(), None);
+        assert_eq!(live_of(&tabs).host("db").source(), None);
     }
 
     #[test]
@@ -286,7 +291,7 @@ mod tests {
             &[(2, "web", Dot::Connected), (3, "web", Dot::Connected)],
         );
         // Tab 2 holds panes 2 and 3; the keyboard is in pane 3, tab 1 comes first in the strip.
-        let web = live(&tabs);
+        let web = live_of(&tabs);
         assert_eq!(web.host("web").source(), Some(((2, 3), Dot::Connected)));
     }
 
@@ -303,14 +308,32 @@ mod tests {
         );
         tabs.focus_pane(3);
         assert_eq!(
-            live(&tabs).host("web").source(),
+            live_of(&tabs).host("web").source(),
             Some(((1, 1), Dot::Connected)),
             "the focused pane is closed: the first in reading order in the Active tab"
         );
     }
 
     #[test]
-    fn when_the_focused_pane_is_not_in_the_top_state_the_first_in_the_active_tab_is_picked() {
+    fn a_pane_in_the_active_tab_is_picked_over_one_in_a_later_tab_when_neither_has_the_keyboard() {
+        let mut tabs = tabs();
+        open_split(
+            &mut tabs,
+            &[(1, "web", Dot::Connected), (2, "db", Dot::Connected)],
+        );
+        tabs.open(stand_in(3, "web").at(Dot::Connected));
+        tabs.activate(0);
+        assert_eq!(tabs.active_tab().unwrap().front().host(), "db");
+        assert_eq!(
+            live_of(&tabs).host("web").source(),
+            Some(((1, 1), Dot::Connected)),
+            "the Active tab's web Pane, though its keyboard is on db and a later Tab has a web Pane"
+        );
+    }
+
+    #[test]
+    fn when_the_focused_pane_is_on_another_host_the_first_pane_of_the_host_in_the_active_tab_is_picked()
+     {
         let mut tabs = tabs();
         tabs.open(stand_in(1, "web").at(Dot::Connected));
         open_split(
@@ -323,7 +346,7 @@ mod tests {
         );
         tabs.focus_pane(2);
         assert_eq!(
-            live(&tabs).host("web").source(),
+            live_of(&tabs).host("web").source(),
             Some(((2, 3), Dot::Connected)),
             "the Active tab's first web Pane, not tab 1's"
         );
@@ -343,7 +366,7 @@ mod tests {
         );
         tabs.open(stand_in(5, "api").at(Dot::Connected));
         assert_eq!(
-            live(&tabs).host("web").source(),
+            live_of(&tabs).host("web").source(),
             Some(((2, 3), Dot::Connected)),
             "the last Tab with a web Pane, its first in reading order"
         );

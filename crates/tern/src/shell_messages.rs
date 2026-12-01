@@ -300,6 +300,7 @@ impl Shell {
         self.activity.snackbars.showing_text()
     }
 
+    /// Runs the action of the snackbar on show; false when it has none.
     #[cfg(test)]
     pub(crate) fn trigger_snackbar_action(
         &mut self,

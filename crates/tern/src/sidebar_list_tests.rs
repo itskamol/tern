@@ -2,14 +2,14 @@
 //! keyboard ↑/↓ movement, and grouped vs ungrouped row width/address fitting.
 #![allow(clippy::unwrap_used)]
 
+use crate::chrome_list::tests::chrome_list as chrome;
 use crate::chrome_list::{RowFill, SidebarInput};
 use crate::connections::{self, Connection};
 use crate::host_live::HostLive;
 use crate::shell::testing::TestShell;
-use crate::tab_set::stand_in::{chrome_list as chrome, live_of, tabs_of};
 
 fn empty_live() -> HostLive {
-    live_of(&tabs_of([]))
+    HostLive::default()
 }
 
 fn conn(name: &str, host: &str, port: u16, group: Option<&str>) -> Connection {

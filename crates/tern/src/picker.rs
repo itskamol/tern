@@ -151,7 +151,8 @@ pub fn rank_labels<S: AsRef<str>>(query: &str, labels: &[S]) -> Vec<usize> {
 
 impl Shell {
     /// A listed host picked, with ↩ or a click: it opens in the new Pane when the picker was
-    /// opened for a split, else in its Tab.
+    /// opened for a split. Otherwise the Pane the host's row takes its state from comes to the
+    /// front, and a host with no Pane opens a new Tab (see `connect_host`).
     pub(crate) fn pick_host(
         &mut self,
         host: &HostEntry,
