@@ -24,7 +24,10 @@ A test we keep:
 1. **Can fail.** A surviving `cargo-mutants` mutant in the code it covers means it cannot;
    fix the test, not the mutant. On money/state/wire code, also hand-mutate once (flip a sign,
    swap two args, drop a branch) and watch it go red: `scripts/mutate.py` breaks the line,
-   runs the tests you name, says `caught` or `MISSED`, and puts the file back.
+   runs the tests you name, says `caught` or `MISSED`, and puts the file back. A mutant that
+   makes a test spin is stopped at `--limit <seconds>` (120 by default) with everything it
+   started and reported `hung`. That is not `caught`: look at what the broken line lets spin
+   or wait.
 2. **Tests behaviour through the public API, not the implementation.** It asserts what a
    caller observes, not which private function ran or in what order. Google calls the opposite
    a *change-detector test* — "a transformation of the same information in the code under
@@ -54,7 +57,7 @@ cargo mutants --in-diff <(git diff main)        # only what a branch changed (CI
 cargo mutants -p tern --file crates/tern/src/agents/store.rs -- --bin tern -- agents::store::tests
 ```
 
-Because `tern` is a binary crate, pass `-- --bin tern -- <filter>` when scoping tests inside it. `cargo-mutants` writes `missed.txt` and logs under `<output>/mutants.out/`. Keep concurrent worktrees and `cargo mutants` workers on separate target directories (unset `CARGO_TARGET_DIR`, or use `-j 1` when sharing one) so mtime fingerprints cannot cross-contaminate builds.
+Because `tern` is a binary crate, pass `-- --bin tern -- <filter>` when scoping tests inside it. `cargo-mutants` writes `missed.txt` and logs under `<output>/mutants.out/`. Keep concurrent worktrees and `cargo mutants` workers on separate target directories (unset `CARGO_TARGET_DIR`, or use `-j 1` when sharing one) so mtime fingerprints cannot cross-contaminate builds. `cargo mutants` builds in a copy of the tree, and every run by hand leaves a build directory of about 280 MB for that copy under `~/.cargo/build/`; `scripts/gates.sh --as-push` runs the changed-line check in a build directory it removes.
 
 Run it on the crates that carry secrets, state and wire formats: **`tern-vault`,
 `tern-sync`** (the merge especially), and the version gates in `tern`. Survivors are the
@@ -158,6 +161,7 @@ does not. See `docs/ui.md` and the project memory on verifying by eye.
 
 ```sh
 scripts/gates.sh                             # what a push must pass, one line per gate (about a minute)
+scripts/gates.sh --as-push                   # what the push hook runs, without pushing: plus cargo-deny and changed-line mutants
 cargo test --workspace                       # the suite
 scripts/test-gate.sh                         # the suite as the push gate runs it: a hung test is stopped and named
 scripts/slow-tests.sh                        # the same run with every test timed: which ones take the time
