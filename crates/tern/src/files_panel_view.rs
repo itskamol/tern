@@ -43,7 +43,7 @@ impl FilesPanel {
             .px(px(10.))
             .py(px(8.))
             .text_size(px(12.))
-            .text_color(self.theme.muted)
+            .text_color(self.theme.text_on(Text::Muted, Surface::TERMINAL))
             .child(text.into())
     }
 
@@ -70,11 +70,17 @@ impl FilesPanel {
                 .child(div().flex_1().min_w_0().truncate().child("Browsing"))
                 .when(shown.can_return(), |el| {
                     el.child(
-                        action("files-panel-back", "Back to shell folder", false, &t)
-                            .h(px(22.))
-                            .text_size(px(11.))
-                            .text_color(t.text_on(Text::Plain(Status::Accent), Surface::TERMINAL))
-                            .on_click(cx.listener(|this, _, _, cx| this.back_to_shell(cx))),
+                        action(
+                            "files-panel-back",
+                            "Back to shell folder",
+                            false,
+                            &t,
+                            Surface::TERMINAL,
+                        )
+                        .h(px(22.))
+                        .text_size(px(11.))
+                        .text_color(t.text_on(Text::Plain(Status::Accent), Surface::TERMINAL))
+                        .on_click(cx.listener(|this, _, _, cx| this.back_to_shell(cx))),
                     )
                 })
                 .into_any_element(),
@@ -95,7 +101,7 @@ impl FilesPanel {
             .border_b_1()
             .border_color(t.hairline)
             .text_size(px(11.))
-            .text_color(t.muted)
+            .text_color(t.text_on(Text::Muted, Surface::TERMINAL))
             .child("This shell does not report its folder, so the panel stays where you open it. Add this line to its rc file to follow it:")
             .child(
                 div()
@@ -105,15 +111,18 @@ impl FilesPanel {
                     .bg(t.row_hover)
                     .font_family(MONO_FONT)
                     .text_size(px(10.))
-                    .text_color(t.text)
+                    .text_color(t.text_on(
+                        Text::Main,
+                        Surface::on(Ground::Terminal, Fill::Hover),
+                    ))
                     .child(SharedString::from(SNIPPET)),
             )
             .child(
                 div().flex().child(
-                    action("files-panel-copy-snippet", "Copy line", false, &t)
+                    action("files-panel-copy-snippet", "Copy line", false, &t, Surface::TERMINAL)
                         .h(px(22.))
                         .text_size(px(11.))
-                        .text_color(t.accent)
+                        .text_color(t.text_on(Text::Plain(Status::Accent), Surface::TERMINAL))
                         .on_click(cx.listener(|this, _, _, cx| this.copy_snippet(cx))),
                 ),
             )
@@ -141,7 +150,10 @@ impl FilesPanel {
                 .rounded(px(5.))
                 .cursor_pointer()
                 .text_size(px(12.))
-                .text_color(if ix == last { t.text } else { t.muted })
+                .text_color(t.text_on(
+                    if ix == last { Text::Main } else { Text::Muted },
+                    Surface::TERMINAL,
+                ))
                 .hover(|s| s.bg(t.row_hover))
                 .child(SharedString::from(c.label))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_path(&path, cx)))
@@ -218,7 +230,7 @@ impl FilesPanel {
                     .min_w_0()
                     .truncate()
                     .cursor_pointer()
-                    .hover(|s| s.text_color(t.text))
+                    .hover(|s| s.text_color(t.text_on(Text::Main, Surface::TERMINAL)))
                     .on_click(cx.listener(|this, _, _, cx| this.sort_by(SortKey::Name, cx)))
                     .child(SharedString::from(name_label)),
             )
@@ -230,7 +242,7 @@ impl FilesPanel {
                     .flex()
                     .justify_end()
                     .cursor_pointer()
-                    .hover(|s| s.text_color(t.text))
+                    .hover(|s| s.text_color(t.text_on(Text::Main, Surface::TERMINAL)))
                     .on_click(cx.listener(|this, _, _, cx| this.sort_by(SortKey::Size, cx)))
                     .child(SharedString::from(size_label)),
             )
@@ -241,7 +253,7 @@ impl FilesPanel {
                         .w(px(MODIFIED_WIDTH))
                         .flex_none()
                         .cursor_pointer()
-                        .hover(|s| s.text_color(t.text))
+                        .hover(|s| s.text_color(t.text_on(Text::Main, Surface::TERMINAL)))
                         .on_click(cx.listener(|this, _, _, cx| this.sort_by(SortKey::Modified, cx)))
                         .child(SharedString::from(mod_label)),
                 )
@@ -264,17 +276,38 @@ impl FilesPanel {
             // The count is in the Name column's title: the actions need this row's room.
             .child(div().flex_1().min_w_0())
             .child(
-                action("files-panel-rename", "Rename", picked == 1, &t).when(picked == 1, |el| {
+                action(
+                    "files-panel-rename",
+                    "Rename",
+                    picked == 1,
+                    &t,
+                    Surface::TERMINAL,
+                )
+                .when(picked == 1, |el| {
                     el.on_click(cx.listener(|this, _, w, cx| this.start_rename(w, cx)))
                 }),
             )
             .child(
-                action("files-panel-delete", "Delete", picked > 0, &t).when(picked > 0, |el| {
+                action(
+                    "files-panel-delete",
+                    "Delete",
+                    picked > 0,
+                    &t,
+                    Surface::TERMINAL,
+                )
+                .when(picked > 0, |el| {
                     el.on_click(cx.listener(|this, _, _, cx| this.start_delete(cx)))
                 }),
             )
             .child(
-                action("files-panel-download", "Download", picked > 0, &t).when(picked > 0, |el| {
+                action(
+                    "files-panel-download",
+                    "Download",
+                    picked > 0,
+                    &t,
+                    Surface::TERMINAL,
+                )
+                .when(picked > 0, |el| {
                     el.on_click(cx.listener(|this, _, _, cx| this.download(cx)))
                 }),
             )
@@ -318,7 +351,10 @@ impl FilesPanel {
                 icon(icons::FOLDER)
                     .size(px(ICON_WIDTH))
                     .flex_none()
-                    .text_color(t.accent),
+                    .text_color(t.text_on(
+                        Text::StatusMark(Status::Accent),
+                        Surface::on(Ground::Terminal, Fill::Active),
+                    )),
             )
             .child(self.edit_field(input))
             .child(div().w(px(SIZE_WIDTH)).flex_none())
@@ -349,7 +385,7 @@ impl FilesPanel {
                         .child(SharedString::from(why)),
                 )
                 .child(
-                    action("files-panel-retry", "Retry", true, &t)
+                    action("files-panel-retry", "Retry", true, &t, Surface::TERMINAL)
                         .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                 )
                 .into_any_element(),
@@ -361,6 +397,7 @@ impl FilesPanel {
                 .justify_center()
                 .child(empty_state::view(
                     &t,
+                    Surface::TERMINAL,
                     empty_state::FOLDER,
                     "This folder is empty.",
                 ))
@@ -476,9 +513,9 @@ impl FilesPanel {
                         .size(px(ICON_WIDTH))
                         .flex_none()
                         .text_color(if e.is_dir {
-                            t.accent
+                            t.text_on(Text::StatusMark(Status::Accent), surface)
                         } else {
-                            t.muted
+                            t.text_on(Text::Icon, surface)
                         }),
                     )
                     .child(match renaming {
@@ -554,12 +591,24 @@ impl FilesPanel {
                     })),
             )
             .child(
-                action("files-panel-delete-yes", "Delete", true, &t)
-                    .on_click(cx.listener(|this, _, w, cx| this.confirm_edit(w, cx))),
+                action(
+                    "files-panel-delete-yes",
+                    "Delete",
+                    true,
+                    &t,
+                    Surface::TERMINAL,
+                )
+                .on_click(cx.listener(|this, _, w, cx| this.confirm_edit(w, cx))),
             )
             .child(
-                action("files-panel-delete-no", "Cancel", false, &t)
-                    .on_click(cx.listener(|this, _, w, cx| this.cancel_edit(w, cx))),
+                action(
+                    "files-panel-delete-no",
+                    "Cancel",
+                    false,
+                    &t,
+                    Surface::TERMINAL,
+                )
+                .on_click(cx.listener(|this, _, w, cx| this.cancel_edit(w, cx))),
             )
             .into_any_element()
     }
@@ -579,7 +628,11 @@ impl Render for FilesPanel {
             .gap(px(8.))
             .border_b_1()
             .border_color(t.hairline)
-            .child(icon(icons::SERVER).size(px(14.)).text_color(t.muted))
+            .child(
+                icon(icons::SERVER)
+                    .size(px(14.))
+                    .text_color(t.text_on(Text::Icon, Surface::TERMINAL)),
+            )
             .child(
                 div()
                     .min_w_0()
@@ -602,17 +655,23 @@ impl Render for FilesPanel {
                     .flex_col()
                     .gap(px(10.))
                     .items_start()
-                    .child(div().text_size(px(12.)).text_color(t.muted).child(if idle {
-                        "This session is not connected yet."
-                    } else {
-                        "This session is no longer connected."
-                    }))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(t.text_on(Text::Muted, Surface::TERMINAL))
+                            .child(if idle {
+                                "This session is not connected yet."
+                            } else {
+                                "This session is no longer connected."
+                            }),
+                    )
                     .child(
                         action(
                             "files-panel-reconnect",
                             if idle { "Connect" } else { "Reconnect" },
                             true,
                             &t,
+                            Surface::TERMINAL,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.reconnect(cx))),
                     )
@@ -654,7 +713,7 @@ impl Render for FilesPanel {
             .size_full()
             .flex()
             .flex_col()
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::TERMINAL))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
                 if this.send_menu.is_some() && e.keystroke.key == "escape" {
                     this.close_send_menu(cx);
@@ -675,7 +734,7 @@ impl Render for FilesPanel {
                 cx.stop_propagation();
             }))
             // Files dropped from Finder upload into the folder shown.
-            .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(t.accent.opacity(0.08)))
+            .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(t.layer(Fill::Upload)))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.upload(paths.paths(), cx);
             }))

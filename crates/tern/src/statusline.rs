@@ -100,7 +100,7 @@ pub fn render(
         .border_t_1()
         .border_color(t.hairline)
         .text_size(px(TEXT_SIZE))
-        .text_color(t.muted)
+        .text_color(t.text_on(Text::Muted, Surface::TERMINAL))
         // The address gives way to the mark: it is cut, the mark never is.
         .child(
             div()
@@ -113,7 +113,7 @@ pub fn render(
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_color(t.text)
+                        .text_color(t.text_on(Text::Main, Surface::TERMINAL))
                         .child(address.label.to_owned()),
                 )
                 .when(address.prod, |el| {
@@ -127,7 +127,13 @@ pub fn render(
         )
         // An Activity (ADR 0002) sits by the host, in the line's own type: quiet, not a banner.
         .when_some(activity, |row, text| {
-            row.child(div().min_w_0().truncate().text_color(t.text).child(text))
+            row.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(t.text_on(Text::Main, Surface::TERMINAL))
+                    .child(text),
+            )
         })
         .child(
             div()
@@ -140,7 +146,7 @@ pub fn render(
         );
     if let Some(rtt) = latency {
         let colour = match lag(rtt) {
-            Lag::Fine => t.muted,
+            Lag::Fine => t.text_on(Text::Muted, Surface::TERMINAL),
             Lag::Slow => t.text_on(Text::Plain(Status::Warning), Surface::TERMINAL),
             Lag::Bad => t.text_on(Text::Plain(Status::Danger), Surface::TERMINAL),
         };

@@ -42,8 +42,8 @@ pub fn transfer_list(transfers: &Entity<Transfers>, t: Theme, cx: &App) -> Optio
             div()
                 .id("transfers-cancel-all")
                 .cursor_pointer()
-                .text_color(t.muted)
-                .hover(|s| s.text_color(t.text))
+                .text_color(t.text_on(Text::Muted, Surface::TERMINAL))
+                .hover(|s| s.text_color(t.text_on(Text::Main, Surface::TERMINAL)))
                 .child("Cancel all")
                 .on_click(move |_, _, cx| all.update(cx, |t, _| t.cancel_all())),
         );
@@ -134,8 +134,14 @@ fn row_view(
                 .child(SharedString::from(row.route.clone())),
         );
     let top = div().flex().items_center().gap(px(10.)).child(text).child(
-        action(("transfer-cancel", batch as usize), "Cancel", false, &t)
-            .on_click(move |_, _, cx| cancel.update(cx, |t, _| t.cancel(batch))),
+        action(
+            ("transfer-cancel", batch as usize),
+            "Cancel",
+            false,
+            &t,
+            Surface::TERMINAL,
+        )
+        .on_click(move |_, _, cx| cancel.update(cx, |t, _| t.cancel(batch))),
     );
     div()
         .px(px(12.))
@@ -165,7 +171,7 @@ pub fn conflict_prompt(
     let batch = row.batch;
     let choose = |id: &'static str, text: &'static str, choice: Conflict, primary: bool| {
         let transfers = transfers.clone();
-        action((id, batch as usize), text, primary, &t)
+        action((id, batch as usize), text, primary, &t, surface)
             .on_click(move |_, _, cx| transfers.update(cx, |t, cx| t.answer(batch, choice, cx)))
     };
     let what = if q.is_dir { "folder" } else { "file" };

@@ -59,7 +59,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = &self.theme;
-        let faint = t.secondary();
+        // The header's word and its chevron, on the popup and under the pointer alike.
+        let faint = t.text_on(Text::Secondary, Surface::POPUP);
         let open = form.advanced_open;
         let header = div()
             .id("form-advanced")
@@ -140,7 +141,12 @@ impl Shell {
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_xs().text_color(t.muted).child("Port forwards"))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(t.text_on(Text::Muted, Surface::POPUP))
+                        .child("Port forwards"),
+                )
                 .child(
                     div()
                         .id("form-add-forward")
@@ -189,7 +195,7 @@ impl Shell {
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(6.))
-                                .text_color(t.muted)
+                                .text_color(t.text_on(Text::Muted, Surface::POPUP))
                                 .cursor_pointer()
                                 .hover(|s| s.bg(t.row_hover))
                                 .on_click(cx.listener(move |shell, _, _, cx| {

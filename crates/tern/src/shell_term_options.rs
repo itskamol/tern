@@ -14,6 +14,7 @@ use crate::clipboard::Policy;
 use crate::session::Session;
 use crate::settings::{CursorStyle, Settings};
 use crate::settings_widgets as w;
+use crate::theme::surface::{Fill, Ground, Surface, Text};
 
 impl Shell {
     pub(super) fn terminal_options(&self) -> TerminalOptions {
@@ -104,6 +105,8 @@ impl Shell {
             .child(w::toggle(&t, s.option_as_meta, "option-meta"));
 
         let mut shapes = div().flex().items_center().gap(px(6.));
+        let picked = Surface::on(Ground::Window, Fill::SegmentPicked);
+        let at_rest = Surface::on(Ground::Window, Fill::Button);
         for (ix, (style, label)) in [
             (CursorStyle::Block, "Block"),
             (CursorStyle::Bar, "Bar"),
@@ -115,8 +118,13 @@ impl Shell {
             let selected = s.cursor_style == style;
             shapes = shapes.child(
                 w::button(&t, ("cursor-style", ix), label)
-                    .when(selected, |el| el.bg(t.ink(0.16)).text_color(t.text))
-                    .when(!selected, |el| el.text_color(t.muted))
+                    .when(selected, |el| {
+                        el.bg(t.layer(Fill::SegmentPicked))
+                            .text_color(t.text_on(Text::Main, picked))
+                    })
+                    .when(!selected, |el| {
+                        el.text_color(t.text_on(Text::Muted, at_rest))
+                    })
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         shell.update_settings(|st| st.cursor_style = style, cx)
                     })),

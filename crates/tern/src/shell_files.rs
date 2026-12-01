@@ -2,7 +2,7 @@
 //! be answered wherever the person is, because copies outlive the tab: a name that is taken, a
 //! batch that ended, and quitting while copies run.
 
-use crate::theme::surface::Ground;
+use crate::theme::surface::{Ground, Surface, Text};
 
 use gpui::{
     AnyElement, App, AppContext, Context, InteractiveElement, IntoElement, ParentElement,
@@ -256,11 +256,11 @@ impl Shell {
             .border_1()
             .border_color(t.border)
             .bg(t.popup)
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .child(
                 div()
                     .text_size(px(12.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child(SharedString::from(label)),
             )
             .child(prompt);
@@ -288,12 +288,12 @@ impl Shell {
             .border_1()
             .border_color(t.border)
             .bg(t.popup)
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .child(div().text_size(px(14.)).child("Files are still being copied"))
             .child(
                 div()
                     .text_size(px(12.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child("Quitting now stops the copies. Files copied so far stay where they are; the one in progress is removed."),
             )
             .child(

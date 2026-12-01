@@ -220,7 +220,7 @@ pub fn strip(
             .child(
                 icon(icons::CHEVRON_RIGHT)
                     .size(px(16.))
-                    .text_color(t.text_on(Text::Muted, Surface::WINDOW))
+                    .text_color(t.text_on(Text::Icon, Surface::WINDOW))
                     .with_transformation(gpui::Transformation::rotate(gpui::radians(
                         std::f32::consts::FRAC_PI_2,
                     ))),
@@ -313,7 +313,10 @@ fn tab_pill(
         background: t.fill(popup),
         color: t.text_on(Text::Main, popup),
     };
-    let accent = t.accent;
+    // A Tab a dragged Tab or row would land on: muted cannot hold on the accent there, so its
+    // words and its close mark are main.
+    let drop_fill = t.layer(Fill::DropTarget);
+    let on_drop = t.text_on(Text::Main, Surface::on(Ground::Window, Fill::DropTarget));
     let renaming = tab.rename.clone();
     let close_hover = t.text_on(Text::Main, tab_surface);
     pill_box(ix)
@@ -347,12 +350,12 @@ fn tab_pill(
             }
         }))
         .on_drag(dragged, |tab, _, _, cx| cx.new(|_| tab.clone()))
-        .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(accent.opacity(0.25)))
+        .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(drop_fill).text_color(on_drop))
         .on_drop(cx.listener(move |shell, from: &DraggedTab, window, cx| {
             shell.move_tab(from.ix, ix, window, cx)
         }))
         // Files panel rows dropped on a tab go to the pane focused in it.
-        .drag_over::<DraggedRows>(move |style, _, _, _| style.bg(accent.opacity(0.25)))
+        .drag_over::<DraggedRows>(move |style, _, _, _| style.bg(drop_fill).text_color(on_drop))
         .on_drop(cx.listener(move |shell, rows: &DraggedRows, window, cx| {
             shell.drop_rows_on_tab(ix, rows, window, cx)
         }))
@@ -447,6 +450,8 @@ fn tab_pill(
                     t.row_hover,
                 )
                 .hover(move |s| s.text_color(close_hover))
+                .group_drag_over::<DraggedTab>("tab", move |s| s.text_color(on_drop))
+                .group_drag_over::<DraggedRows>("tab", move |s| s.text_color(on_drop))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     cx.stop_propagation();

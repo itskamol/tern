@@ -3,7 +3,7 @@
 //! fuzzy picker and Enter types the chosen command into the active session. The text is
 //! written as typed: only a snippet that ends with a newline runs by itself.
 
-use crate::theme::surface::{Status, Surface, Text};
+use crate::theme::surface::{Ground, Status, Surface, Text};
 
 use crate::hover::HoverFade as _;
 use gpui::prelude::FluentBuilder;
@@ -15,7 +15,7 @@ use gpui::{
 };
 
 use super::Shell;
-use super::connections_ui::{button, note, row};
+use super::connections_ui::{button, button_on, note, row};
 use super::settings_ui::Section;
 use crate::empty_state::{self, Listing};
 use crate::picker::{self, Key};
@@ -252,7 +252,7 @@ impl Shell {
                         .min_w_0()
                         .truncate()
                         .text_xs()
-                        .text_color(t.muted)
+                        .text_color(t.text_on(Text::Muted, Surface::POPUP))
                         .child(SharedString::from(snippets::preview(&s.command))),
                 )
         });
@@ -271,7 +271,7 @@ impl Shell {
             .border_1()
             .border_color(t.border)
             .bg(t.popup)
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .on_key_down(cx.listener(Self::on_snippet_key))
             .on_mouse_down_out(
                 cx.listener(|shell, _, window, cx| shell.close_snippet_picker(window, cx)),
@@ -322,31 +322,29 @@ impl Shell {
                         {
                             return el.child(
                                 div().py(px(24.)).child(
-                                    empty_state::view(t, empty_state::SNIPPETS, "No snippets yet.")
-                                        .gap(px(12.))
-                                        .child(
-                                            button(
-                                                "snippet-empty-open",
-                                                "Add in Settings",
-                                                true,
-                                                t,
-                                            )
-                                            .on_click(
-                                                cx.listener(|s, _, w, cx| {
-                                                    s.snippets.picker = None;
-                                                    s.close_overlay(
-                                                        crate::main_area::Overlay::SnippetPicker,
-                                                    );
-                                                    s.go_route(
-                                                        crate::main_area::Route::Settings(
-                                                            Section::Snippets,
-                                                        ),
-                                                        cx,
-                                                    );
-                                                    s.apply_focus(w, cx);
-                                                }),
-                                            ),
-                                        ),
+                                    empty_state::view(
+                                        t,
+                                        Surface::POPUP,
+                                        empty_state::SNIPPETS,
+                                        "No snippets yet.",
+                                    )
+                                    .gap(px(12.))
+                                    .child(
+                                        button("snippet-empty-open", "Add in Settings", true, t)
+                                            .on_click(cx.listener(|s, _, w, cx| {
+                                                s.snippets.picker = None;
+                                                s.close_overlay(
+                                                    crate::main_area::Overlay::SnippetPicker,
+                                                );
+                                                s.go_route(
+                                                    crate::main_area::Route::Settings(
+                                                        Section::Snippets,
+                                                    ),
+                                                    cx,
+                                                );
+                                                s.apply_focus(w, cx);
+                                            })),
+                                    ),
                                 ),
                             );
                         }
@@ -356,7 +354,7 @@ impl Shell {
                                 .flex()
                                 .justify_center()
                                 .text_sm()
-                                .text_color(t.muted)
+                                .text_color(t.text_on(Text::Muted, Surface::POPUP))
                                 .child("No snippets match"),
                         )
                     }),
@@ -448,16 +446,16 @@ impl Shell {
                     .child(
                         empty_state::view(
                             &t,
+                            Surface::WINDOW,
                             empty_state::SNIPPETS,
                             "No snippets yet. Save a command you type often.",
                         )
                         .gap(px(12.))
                         .child(
-                            button("snippet-empty-new", "New snippet", true, &t).on_click(
-                                cx.listener(|s, _, window, cx| {
+                            button_on(Ground::Window, "snippet-empty-new", "New snippet", true, &t)
+                                .on_click(cx.listener(|s, _, window, cx| {
                                     s.open_snippet_form(None, window, cx)
-                                }),
-                            ),
+                                })),
                         ),
                     )
                     .into_any_element()
@@ -644,7 +642,7 @@ impl Shell {
             .border_1()
             .border_color(t.border)
             .bg(t.popup)
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .on_key_down(cx.listener(Self::on_snippet_form_key))
             .child(
                 div()

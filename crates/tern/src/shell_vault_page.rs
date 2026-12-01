@@ -14,6 +14,7 @@ use crate::icons::{self, icon};
 use crate::keeper::{self, Keeper};
 use crate::settings_widgets as w;
 use crate::text_input::TextInput;
+use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
 
 /// The Status row's title and line under it: what the vault is, never what it holds.
 fn vault_status(saved: Option<usize>, exists: bool) -> (&'static str, String) {
@@ -142,11 +143,14 @@ impl Shell {
             ))
             .when_some(ui.message.clone(), |el, (ok, text)| {
                 el.child(
-                    w::page_subtitle(&t, SharedString::from(text)).text_color(if ok {
-                        t.muted
-                    } else {
-                        t.danger
-                    }),
+                    w::page_subtitle(&t, SharedString::from(text)).text_color(t.text_on(
+                        if ok {
+                            Text::Muted
+                        } else {
+                            Text::Plain(Status::Danger)
+                        },
+                        Surface::WINDOW,
+                    )),
                 )
             })
             .child(w::section(&t, "Status", status_card));
@@ -210,7 +214,10 @@ impl Shell {
                         .group_hover(group.clone(), |s| s.visible())
                         .hover(|s| s.bg(t.ink(0.10)))
                         .on_click(cx.listener(move |s, _, _, cx| s.delete_secret(&trash_key, cx)))
-                        .child(icon(icons::TRASH).size(px(16.)).text_color(t.danger)),
+                        .child(icon(icons::TRASH).size(px(16.)).text_color(t.text_on(
+                            Text::StatusMark(Status::Danger),
+                            Surface::on(Ground::Window, Fill::CardField),
+                        ))),
                 );
             card = card.child(
                 div()

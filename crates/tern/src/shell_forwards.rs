@@ -181,7 +181,7 @@ impl Shell {
             .bg(t.popup)
             .shadow_lg()
             .text_size(px(13.))
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .on_key_down(cx.listener(Self::on_forwards_key))
             .on_mouse_down_out(cx.listener(|s, _, w, cx| s.close_forwards_panel(w, cx)))
             .child(
@@ -189,7 +189,7 @@ impl Shell {
                     .px(px(8.))
                     .py(px(4.))
                     .text_size(px(11.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child(SharedString::from(title)),
             );
         if running.is_empty() {
@@ -197,7 +197,7 @@ impl Shell {
                 div()
                     .px(px(8.))
                     .py(px(6.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child("None running"),
             );
         }

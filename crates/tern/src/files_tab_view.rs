@@ -140,10 +140,14 @@ impl FilesView {
                             Target::Host(_) => icons::SERVER,
                         })
                         .size(px(14.))
-                        .text_color(t.muted),
+                        .text_color(t.text_on(Text::Icon, Surface::TERMINAL)),
                     )
                     .child(div().truncate().child(SharedString::from(p.target.label())))
-                    .child(icon(icons::CHEVRON_RIGHT).size(px(12.)).text_color(t.faint))
+                    .child(
+                        icon(icons::CHEVRON_RIGHT)
+                            .size(px(12.))
+                            .text_color(t.text_on(Text::Mark, Surface::TERMINAL)),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(side, cx))),
             );
         let path_bar = div()
@@ -262,12 +266,26 @@ impl FilesView {
                     ))),
             )
             .child(
-                action(("files-rename", side), "Rename", picked == 1, &t).when(picked == 1, |el| {
+                action(
+                    ("files-rename", side),
+                    "Rename",
+                    picked == 1,
+                    &t,
+                    Surface::TERMINAL,
+                )
+                .when(picked == 1, |el| {
                     el.on_click(cx.listener(move |this, _, w, cx| this.start_rename(side, w, cx)))
                 }),
             )
             .child(
-                action(("files-delete", side), "Delete", picked > 0, &t).when(picked > 0, |el| {
+                action(
+                    ("files-delete", side),
+                    "Delete",
+                    picked > 0,
+                    &t,
+                    Surface::TERMINAL,
+                )
+                .when(picked > 0, |el| {
                     el.on_click(cx.listener(move |this, _, _, cx| this.start_delete(side, cx)))
                 }),
             )
@@ -277,6 +295,7 @@ impl FilesView {
                     if side == 0 { "Copy →" } else { "← Copy" },
                     picked > 0 && ready,
                     &t,
+                    Surface::TERMINAL,
                 )
                 .when(picked > 0 && ready, |el| {
                     el.on_click(cx.listener(move |this, _, _, cx| this.copy_picked(side, cx)))
@@ -351,7 +370,7 @@ impl FilesView {
                         Target::Host(_) => icons::SERVER,
                     })
                     .size(px(14.))
-                    .text_color(t.muted),
+                    .text_color(t.text_on(Text::Icon, Surface::POPUP)),
                 )
                 .child(div().truncate().child(SharedString::from(target.label())))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -398,7 +417,10 @@ impl FilesView {
         match &state {
             _ if asking => self.connecting(side, window, cx),
             State::Connecting => self.connecting(side, window, cx),
-            State::Loading if empty => note("Loading…".into(), t.muted).into_any_element(),
+            State::Loading if empty => {
+                note("Loading…".into(), t.text_on(Text::Muted, Surface::TERMINAL))
+                    .into_any_element()
+            }
             State::Failed(why) => self.failure(side, why.text(), "Retry", cx),
             State::Dropped(why) => self.failure(side, why.text(), "Reconnect", cx),
             _ if empty => div()
@@ -408,6 +430,7 @@ impl FilesView {
                 .justify_center()
                 .child(empty_state::view(
                     &t,
+                    Surface::TERMINAL,
                     empty_state::FOLDER,
                     "This folder is empty.",
                 ))
@@ -491,9 +514,9 @@ impl FilesView {
                         .size(px(ICON_WIDTH))
                         .flex_none()
                         .text_color(if e.is_dir {
-                            t.accent
+                            t.text_on(Text::StatusMark(Status::Accent), surface)
                         } else {
-                            t.muted
+                            t.text_on(Text::Icon, surface)
                         }),
                     )
                     .child(
@@ -544,7 +567,7 @@ impl Render for FilesView {
             .size_full()
             .flex()
             .flex_col()
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::TERMINAL))
             .on_key_down(cx.listener(Self::on_key))
             .child(
                 div()

@@ -36,12 +36,15 @@ pub enum Fill {
     Filled,
     /// The `PROD` badge: the danger colour, solid, on any ground.
     Danger,
+    /// A primary button, a picked checkbox, a pane's number: the accent colour, solid.
+    Accent,
     /// `Theme::row_active`: the active Tab, the picker's active row, a menu row under the
     /// pointer, a picked Files row.
     Active,
     /// A Settings card: ink at 0.045.
     Card,
-    /// A text field on a Settings card: the hover fill over the card.
+    /// A text field on a Settings card, or a card's row under the pointer: the hover fill over
+    /// the card.
     CardField,
     /// A Tab's badge on the active Tab: the active fill over the active fill.
     Badge,
@@ -55,6 +58,14 @@ pub enum Fill {
     ButtonHover,
     /// A selected Settings button.
     ButtonSelected,
+    /// The picked one of a Settings card's segmented buttons (the cursor shape): ink at 0.16
+    /// over the card.
+    SegmentPicked,
+    /// A Tab or a group's header that a dragged Tab, Host or row would land on: the accent at
+    /// 0.25.
+    DropTarget,
+    /// The Files panel while files from Finder are dragged over it: the accent at 0.08.
+    Upload,
     /// The Sync pill under the pointer.
     SyncHover,
     SettingsNav,
@@ -67,7 +78,7 @@ impl Fill {
     /// The fill this one's layer is laid on, when that is another fill and not the ground.
     fn beneath(self) -> Option<Fill> {
         match self {
-            Fill::CardField | Fill::SettingsSearchHit => Some(Fill::Card),
+            Fill::CardField | Fill::SettingsSearchHit | Fill::SegmentPicked => Some(Fill::Card),
             Fill::Badge => Some(Fill::Active),
             Fill::HoverBadge => Some(Fill::Hover),
             _ => None,
@@ -114,15 +125,22 @@ pub enum Text {
     Plain(Status),
     /// A word on a solid danger fill: white or near-black by the rule for text on an accent.
     OnDanger,
+    /// A word or a tick on the solid accent fill: `Theme::on_accent`.
+    OnAccent,
     /// Not text: a dot, an icon, a Tab's close mark. Faint at full strength, held to 3:1.
     Mark,
+    /// An icon: muted at full strength, a mark held to 3:1.
+    Icon,
+    /// A status colour on a mark (a dot, a status icon, a picked box's edge): the palette
+    /// colour itself, not its text shade, held to 3:1.
+    StatusMark(Status),
 }
 
 impl Text {
     /// The ratio this text holds on every surface it is listed for.
     pub fn floor(self, on: Surface) -> f32 {
         match self {
-            Text::Mark => 3.0,
+            Text::Mark | Text::Icon | Text::StatusMark(_) => 3.0,
             Text::Main if on == Surface::WINDOW => 7.0,
             _ => 4.5,
         }
@@ -138,12 +156,13 @@ pub struct Surface {
 }
 
 const GROUNDS: [Ground; 3] = [Ground::Window, Ground::Popup, Ground::Terminal];
-const FILLS: [Fill; 19] = [
+const FILLS: [Fill; 23] = [
     Fill::None,
     Fill::Field,
     Fill::Hover,
     Fill::Filled,
     Fill::Danger,
+    Fill::Accent,
     Fill::Active,
     Fill::Card,
     Fill::CardField,
@@ -153,6 +172,9 @@ const FILLS: [Fill; 19] = [
     Fill::Button,
     Fill::ButtonHover,
     Fill::ButtonSelected,
+    Fill::SegmentPicked,
+    Fill::DropTarget,
+    Fill::Upload,
     Fill::SyncHover,
     Fill::SettingsNav,
     Fill::TransferConflict,
@@ -168,12 +190,17 @@ const WASHES: [Wash; 6] = [
     Wash::Broadcast,
 ];
 
-use Text::{Main, Mark, MenuRow, Muted, Placeholder, RowName, Secondary, SyncWord, Title};
+use Text::{Icon, Main, Mark, MenuRow, Muted, Placeholder, RowName, Secondary, SyncWord, Title};
 
 const DANGER: Text = Text::Plain(Status::Danger);
 const WARNING: Text = Text::Plain(Status::Warning);
 const SUCCESS: Text = Text::Plain(Status::Success);
 const ACCENT: Text = Text::Plain(Status::Accent);
+/// The status colours on a mark: a connection's dot, a folder's icon, a picked box.
+const DANGER_MARK: Text = Text::StatusMark(Status::Danger);
+const WARNING_MARK: Text = Text::StatusMark(Status::Warning);
+const SUCCESS_MARK: Text = Text::StatusMark(Status::Success);
+const ACCENT_MARK: Text = Text::StatusMark(Status::Accent);
 
 impl Surface {
     pub const WINDOW: Surface = Surface::on(Ground::Window, Fill::None);
@@ -194,7 +221,7 @@ impl Surface {
     pub fn texts(self) -> &'static [Text] {
         if self.wash.is_some() {
             // A solid fill takes no wash.
-            return if self.fill == Fill::Danger
+            return if matches!(self.fill, Fill::Danger | Fill::Accent)
                 || Surface::on(self.ground, self.fill).texts().is_empty()
             {
                 &[]
@@ -216,6 +243,11 @@ impl Surface {
                 SUCCESS,
                 ACCENT,
                 Mark,
+                Icon,
+                DANGER_MARK,
+                WARNING_MARK,
+                SUCCESS_MARK,
+                ACCENT_MARK,
             ],
             (Ground::Popup, Fill::None) => &[
                 Main,
@@ -228,32 +260,101 @@ impl Surface {
                 SUCCESS,
                 ACCENT,
                 Mark,
+                Icon,
+                DANGER_MARK,
+                WARNING_MARK,
+                SUCCESS_MARK,
+                ACCENT_MARK,
             ],
             (Ground::Terminal, Fill::None) => &[
-                Main, Muted, Secondary, DANGER, WARNING, SUCCESS, ACCENT, Mark,
+                Main,
+                Muted,
+                Secondary,
+                DANGER,
+                WARNING,
+                SUCCESS,
+                ACCENT,
+                Mark,
+                Icon,
+                DANGER_MARK,
+                WARNING_MARK,
+                SUCCESS_MARK,
+                ACCENT_MARK,
             ],
-            (Ground::Window, Fill::Field) => &[Main, Muted, Placeholder, Mark],
+            (Ground::Window, Fill::Field) => &[Main, Muted, Placeholder, Mark, Icon],
             (Ground::Window, Fill::Hover) => &[Main, Muted, Secondary, Placeholder, RowName, Mark],
-            (Ground::Popup, Fill::Hover) => &[Main, Muted, Secondary, Placeholder, DANGER, Mark],
-            (Ground::Terminal, Fill::Hover) => {
-                &[Main, Muted, Secondary, Placeholder, DANGER, ACCENT, Mark]
-            }
-            (Ground::Window, Fill::Filled) => &[Main, Muted, Secondary, RowName, Mark],
+            (Ground::Popup, Fill::Hover) => &[
+                Main,
+                Muted,
+                Secondary,
+                Placeholder,
+                DANGER,
+                ACCENT,
+                Mark,
+                Icon,
+            ],
+            (Ground::Terminal, Fill::Hover) => &[
+                Main,
+                Muted,
+                Secondary,
+                Placeholder,
+                DANGER,
+                ACCENT,
+                Mark,
+                Icon,
+                ACCENT_MARK,
+            ],
+            (Ground::Window, Fill::Filled) => &[
+                Main,
+                Muted,
+                Secondary,
+                RowName,
+                Mark,
+                DANGER_MARK,
+                WARNING_MARK,
+                SUCCESS_MARK,
+                ACCENT_MARK,
+            ],
             (_, Fill::Danger) => &[Text::OnDanger],
+            (_, Fill::Accent) => &[Text::OnAccent],
             (Ground::Window, Fill::Active) => &[Main, Muted, Secondary, Placeholder, Mark],
-            (Ground::Terminal, Fill::Active) => {
-                &[Main, Muted, Secondary, Placeholder, DANGER, ACCENT, Mark]
-            }
-            (Ground::Popup, Fill::Active) => &[Main, Muted, Secondary, MenuRow, DANGER, Mark],
+            (Ground::Terminal, Fill::Active) => &[
+                Main,
+                Muted,
+                Secondary,
+                Placeholder,
+                DANGER,
+                ACCENT,
+                Mark,
+                Icon,
+                ACCENT_MARK,
+            ],
+            (Ground::Popup, Fill::Active) => &[
+                Main,
+                Muted,
+                Secondary,
+                MenuRow,
+                DANGER,
+                Mark,
+                Icon,
+                DANGER_MARK,
+                WARNING_MARK,
+                SUCCESS_MARK,
+                ACCENT_MARK,
+            ],
             (Ground::Window, Fill::Card) => &[
                 Main, Muted, Secondary, DANGER, WARNING, SUCCESS, ACCENT, Mark,
             ],
-            (Ground::Window, Fill::CardField) => &[Main, Placeholder],
+            (Ground::Window, Fill::CardField) => &[Main, Placeholder, DANGER_MARK],
             (Ground::Window, Fill::Badge | Fill::HoverBadge) => &[Main],
-            (Ground::Window, Fill::Control) => &[Mark],
+            (Ground::Window, Fill::Control) => &[Mark, Icon],
             (Ground::Window, Fill::Button | Fill::ButtonHover) => &[Main, Muted],
-            (Ground::Window, Fill::ButtonSelected) => &[Main],
-            (Ground::Window, Fill::SyncHover) => &[Main, Muted, SyncWord, Mark],
+            (Ground::Window, Fill::ButtonSelected | Fill::SegmentPicked) => &[Main],
+            (Ground::Window, Fill::SyncHover) => &[Main, Muted, SyncWord, Mark, Icon],
+            (Ground::Window, Fill::DropTarget) => &[Main],
+            (Ground::Terminal, Fill::Upload) => {
+                &[Main, Muted, Secondary, ACCENT, Mark, Icon, ACCENT_MARK]
+            }
             (
                 Ground::Popup | Ground::Terminal,
                 Fill::Field
@@ -266,14 +367,17 @@ impl Surface {
                 | Fill::Button
                 | Fill::ButtonHover
                 | Fill::ButtonSelected
+                | Fill::SegmentPicked
+                | Fill::DropTarget
                 | Fill::SyncHover,
             ) => &[],
             (Ground::Window, Fill::SettingsNav) => &[Main, Muted],
             (Ground::Terminal | Ground::Popup, Fill::TransferConflict) => &[Main],
-            (Ground::Terminal, Fill::ClipboardRow) => &[Main, Mark],
+            (Ground::Terminal, Fill::ClipboardRow) => &[Main, Mark, Icon],
             (Ground::Window, Fill::SettingsSearchHit) => &[Main],
             (Ground::Popup | Ground::Terminal, Fill::SettingsNav | Fill::SettingsSearchHit)
-            | (Ground::Window, Fill::TransferConflict | Fill::ClipboardRow)
+            | (Ground::Window, Fill::TransferConflict | Fill::ClipboardRow | Fill::Upload)
+            | (Ground::Popup, Fill::Upload)
             | (Ground::Popup, Fill::ClipboardRow) => &[],
         }
     }
@@ -352,11 +456,15 @@ impl Theme {
             Fill::Hover | Fill::CardField => self.row_hover,
             Fill::Filled => self.ink(if self.light { 0.09 } else { 0.11 }),
             Fill::Danger => self.danger,
+            Fill::Accent => self.accent,
             Fill::Active | Fill::ButtonHover | Fill::Badge | Fill::HoverBadge => self.row_active,
             Fill::Card => self.ink(0.045),
             Fill::Control => self.ink(0.11),
             Fill::Button => self.ink(0.06),
             Fill::ButtonSelected => self.ink(0.18),
+            Fill::SegmentPicked => self.ink(0.16),
+            Fill::DropTarget => self.accent.opacity(0.25),
+            Fill::Upload => self.accent.opacity(0.08),
             Fill::SyncHover => self.ink(0.09),
             Fill::SettingsNav => self.ink(if self.light { 0.06 } else { 0.11 }),
             Fill::TransferConflict => self.warning.opacity(0.08),
@@ -376,7 +484,16 @@ impl Theme {
 
     /// The colour of `text` drawn on `surface`, as an opaque colour.
     pub fn text_on(&self, text: Text, surface: Surface) -> Hsla {
-        flatten(self.text_color(text), self.fill(surface))
+        debug_assert!(
+            surface.texts().contains(&text),
+            "{text:?} on {surface:?} is not listed: list it in `Surface::texts`, so the walk checks it"
+        );
+        let color = self.text_color(text);
+        // An opaque colour is itself on any surface: kept as the palette has it.
+        if color.a >= 1.0 {
+            return color;
+        }
+        flatten(color, self.fill(surface))
     }
 
     fn text_color(&self, text: Text) -> Hsla {
@@ -393,7 +510,10 @@ impl Theme {
             Text::Plain(Status::Success) => self.shades.success,
             Text::Plain(Status::Accent) => self.shades.accent,
             Text::OnDanger => super::on_accent_for(self.danger),
+            Text::OnAccent => self.on_accent,
             Text::Mark => self.faint,
+            Text::Icon => self.muted,
+            Text::StatusMark(s) => self.status(s),
         }
     }
 

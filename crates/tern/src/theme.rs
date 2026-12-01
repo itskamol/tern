@@ -141,7 +141,9 @@ pub struct Theme {
     pub shell: Hsla,
     pub text: Hsla,
     pub muted: Hsla,
-    pub faint: Hsla,
+    /// For marks only (a dot, an icon, a close mark), at full strength: a draw site asks for it
+    /// as `Text::Mark` on a surface, so it is not a field the drawing can read.
+    faint: Hsla,
     pub accent: Hsla,
     /// Text on an accent background, chosen to keep contrast (at least 4.5:1).
     pub on_accent: Hsla,
@@ -207,7 +209,7 @@ impl Theme {
     /// The colours a text field draws with.
     pub fn input_colors(&self) -> crate::text_input::InputColors {
         crate::text_input::InputColors {
-            text: self.text,
+            text: self.text_on(Text::Main, Surface::SEARCH_FIELD),
             placeholder: self.text_on(Text::Placeholder, Surface::SEARCH_FIELD),
             cursor: self.accent,
             selection: self.accent.opacity(0.35),
@@ -222,13 +224,6 @@ impl Theme {
             increase_contrast: true,
             ..self.look()
         })
-    }
-
-    /// Small secondary text (host addresses, section labels): the dimmest `muted` that still
-    /// keeps 4.5:1 on every surface that lists it. Full strength under Increase contrast and
-    /// on a standard-density display.
-    pub fn secondary(&self) -> Hsla {
-        self.shades.secondary
     }
 
     /// The light palette.
@@ -577,3 +572,7 @@ mod files_settings_tests;
 #[cfg(test)]
 #[path = "theme_tabs_tests.rs"]
 mod tabs_tests;
+
+#[cfg(test)]
+#[path = "theme_marks_tests.rs"]
+mod marks_tests;
