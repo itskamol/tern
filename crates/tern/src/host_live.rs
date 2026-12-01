@@ -315,7 +315,25 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn when_the_focused_pane_is_not_in_the_top_state_the_first_in_the_active_tab_is_picked() {
+    fn a_pane_in_the_active_tab_is_picked_over_one_in_a_later_tab_when_neither_has_the_keyboard() {
+        let mut tabs = tabs();
+        open_split(
+            &mut tabs,
+            &[(1, "web", Dot::Connected), (2, "db", Dot::Connected)],
+        );
+        tabs.open(stand_in(3, "web").at(Dot::Connected));
+        tabs.activate(0);
+        assert_eq!(tabs.active_tab().unwrap().front().host(), "db");
+        assert_eq!(
+            live_of(&tabs).host("web").source(),
+            Some(((1, 1), Dot::Connected)),
+            "the Active tab's web Pane, though its keyboard is on db and a later Tab has a web Pane"
+        );
+    }
+
+    #[test]
+    fn when_the_focused_pane_is_on_another_host_the_first_pane_of_the_host_in_the_active_tab_is_picked()
+     {
         let mut tabs = tabs();
         tabs.open(stand_in(1, "web").at(Dot::Connected));
         open_split(
