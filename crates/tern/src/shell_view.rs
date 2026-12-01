@@ -24,7 +24,7 @@ use crate::settings;
 use crate::sidebar;
 use crate::tab_set::Paned as _;
 use crate::tabs::{self, ActivateTab, CloseTab, NextTab, PrevTab, TabInfo};
-use crate::theme::UI_FONT;
+use crate::theme::{Surface, Text, UI_FONT};
 
 impl Shell {
     pub(super) fn tab_infos(&self, list: &ChromeList, cx: &App) -> Vec<TabInfo> {
@@ -153,7 +153,7 @@ impl Render for Shell {
             .flex_col()
             .bg(self.window_base())
             .font_family(UI_FONT)
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::WINDOW))
             .on_action(cx.listener(|s, _: &CloseTab, w, cx| s.close_pane_or_tab(w, cx)))
             .map(|el| split_ui::pane_actions(el, cx))
             .on_action(cx.listener(|s, _: &NextTab, w, cx| {

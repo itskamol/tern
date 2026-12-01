@@ -38,7 +38,7 @@ fn ground(t: &Theme, g: Ground) -> Hsla {
 /// The fill a stacked fill's layer is laid over: the spec's list, not the theme's code.
 fn below(fill: Fill) -> Option<Fill> {
     match fill {
-        Fill::CardField | Fill::SettingsSearchHit => Some(Fill::Card),
+        Fill::CardField | Fill::SettingsSearchHit | Fill::SegmentPicked => Some(Fill::Card),
         Fill::Badge => Some(Fill::Active),
         Fill::HoverBadge => Some(Fill::Hover),
         _ => None,
@@ -65,13 +65,13 @@ fn every_listed_surface_is_its_layer_laid_on_what_is_under_it() {
 }
 
 #[test]
-fn a_fill_is_translucent_but_a_solid_one_and_none() {
+fn a_fill_is_translucent_but_the_solid_ones_and_none() {
     for t in every_look() {
         for s in Surface::all().filter(|s| s.wash.is_none()) {
             let a = t.layer(s.fill).a;
             match s.fill {
                 Fill::None => assert_eq!(a, 0.0, "{:?}", t.look()),
-                Fill::Danger => assert_eq!(a, 1.0, "{:?}", t.look()),
+                Fill::Danger | Fill::Accent => assert_eq!(a, 1.0, "{:?}", t.look()),
                 _ => assert!(a > 0.0 && a < 1.0, "{:?} {:?}: {a}", t.look(), s),
             }
         }

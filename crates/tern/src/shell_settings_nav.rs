@@ -177,7 +177,7 @@ pub(super) fn render(
             div()
                 .text_size(px(15.))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(th.text)
+                .text_color(th.text_on(Text::Main, Surface::WINDOW))
                 .child("Settings"),
         );
 
@@ -276,7 +276,7 @@ fn search_field(shell: &Shell, th: &Theme) -> impl IntoElement + use<> {
             .child(
                 crate::icons::icon(crate::icons::SEARCH)
                     .size(px(13.))
-                    .text_color(th.muted),
+                    .text_color(th.text_on(Text::Icon, Surface::SEARCH_FIELD)),
             )
             .child(
                 div()

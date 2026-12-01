@@ -277,7 +277,7 @@ impl Render for ThemePicker {
             .border_1()
             .border_color(t.border)
             .bg(t.popup)
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.revert(cx)))
             .child(
@@ -285,7 +285,7 @@ impl Render for ThemePicker {
                     .px(px(16.))
                     .pt(px(12.))
                     .text_xs()
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child(SharedString::from(title)),
             )
             .child(
@@ -322,7 +322,7 @@ impl Render for ThemePicker {
                     .border_t_1()
                     .border_color(t.hairline)
                     .text_size(px(10.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child("↑ ↓ preview · ↵ keep · Esc revert"),
             );
         deferred(
@@ -355,10 +355,14 @@ fn swatch(choice: Choice, t: &Theme) -> impl IntoElement + use<> {
                 .border_1()
                 .border_color(t.border);
         }
-        Choice::Zeron => (t.terminal_background, t.text, {
-            let ansi = t.terminal(13.0, None).ansi;
-            [ansi[1], ansi[2], ansi[3], ansi[4], ansi[5], ansi[6]]
-        }),
+        Choice::Zeron => (
+            t.terminal_background,
+            t.text_on(Text::Main, Surface::TERMINAL),
+            {
+                let ansi = t.terminal(13.0, None).ansi;
+                [ansi[1], ansi[2], ansi[3], ansi[4], ansi[5], ansi[6]]
+            },
+        ),
         Choice::Scheme(s) => (
             hex(s.background),
             hex(s.foreground),

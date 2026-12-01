@@ -17,6 +17,7 @@ use crate::keymap::{self, Keymap, ShortcutId};
 use crate::sidebar::DraggedHost;
 use crate::split::{Axis, Direction, Floor, Node, PaneId, drop_side};
 use crate::tab_set::Paned as _;
+use crate::theme::surface::{Fill, Ground, Surface, Text};
 use crate::theme::{FOCUS_BORDER, UNFOCUSED_OPACITY};
 
 /// What a divider drag carries: a pane at the divider's first side and the side of it the
@@ -509,8 +510,8 @@ fn password_badge(combo: &str, t: &Theme) -> gpui::Div {
         .px(px(6.))
         .py(px(2.))
         .rounded(px(4.))
-        .bg(t.accent)
-        .text_color(t.on_accent)
+        .bg(t.layer(Fill::Accent))
+        .text_color(t.text_on(Text::OnAccent, Surface::on(Ground::Terminal, Fill::Accent)))
         .text_size(px(11.))
         .child(text)
 }
@@ -525,8 +526,8 @@ fn pane_number(n: usize, host: &str, t: &Theme) -> gpui::Div {
         .px(px(6.))
         .py(px(2.))
         .rounded(px(4.))
-        .bg(t.accent)
-        .text_color(t.on_accent)
+        .bg(t.layer(Fill::Accent))
+        .text_color(t.text_on(Text::OnAccent, Surface::on(Ground::Terminal, Fill::Accent)))
         .text_size(px(11.))
         .font_weight(gpui::FontWeight::MEDIUM)
         .child(SharedString::from(format!("{n}  {host}")))

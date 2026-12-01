@@ -23,7 +23,7 @@ mod prod_form_tests;
 mod view;
 
 pub(super) use view::row;
-pub(crate) use view::{action_button, button, note};
+pub(crate) use view::{action_button, button, button_on, note};
 
 /// Space kept free around the form sheet, per side.
 const FORM_MARGIN: f32 = 24.;

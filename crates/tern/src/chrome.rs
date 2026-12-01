@@ -17,7 +17,9 @@ use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 
 use crate::hover::{Accessible as _, HoverFade as _};
 use crate::settings::{SIDEBAR_MAX, SIDEBAR_MIN};
-use crate::theme::{SPACE_SM, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD, Theme, titlebar_content_start};
+use crate::theme::{
+    SPACE_SM, Surface, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD, Text, Theme, titlebar_content_start,
+};
 
 actions!(
     tern,
@@ -124,6 +126,8 @@ pub fn render_titlebar(
     activity: Activity,
     cx: &mut gpui::Context<crate::shell::Shell>,
 ) -> impl IntoElement {
+    // The titlebar's icons, on the window colour and on a control under the pointer alike.
+    let icon = t.text_on(Text::Icon, Surface::WINDOW);
     div()
         .h(px(TITLEBAR_HEIGHT))
         .flex_none()
@@ -142,7 +146,7 @@ pub fn render_titlebar(
                     control("toggle-sidebar", t)
                         .command_button(crate::commands::ShortcutId::ToggleSidebar, t)
                         .on_click(cx.listener(|s, _, _, cx| s.toggle_sidebar(cx)))
-                        .child(crate::icons::sidebar_glyph(sidebar_open, 16., t.muted)),
+                        .child(crate::icons::sidebar_glyph(sidebar_open, 16., icon)),
                 )
                 .child(
                     control("find-host", t)
@@ -151,7 +155,7 @@ pub fn render_titlebar(
                         .child(
                             crate::icons::icon(crate::icons::PLUS)
                                 .size(px(16.))
-                                .text_color(t.muted),
+                                .text_color(icon),
                         ),
                 ),
         )
@@ -174,7 +178,7 @@ pub fn render_titlebar(
                     .max_w(px(crate::settings::SIDEBAR_DEFAULT))
                     .truncate()
                     .text_size(px(crate::statusline::TEXT_SIZE))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::WINDOW))
                     .child(text),
             )
         })
@@ -191,7 +195,7 @@ pub fn render_titlebar(
                 .child(
                     crate::icons::icon(crate::icons::INFO)
                         .size(px(16.))
-                        .text_color(t.muted),
+                        .text_color(icon),
                 ),
         )
 }

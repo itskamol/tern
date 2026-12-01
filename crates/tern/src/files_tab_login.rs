@@ -40,12 +40,18 @@ impl FilesView {
                         .child(SharedString::from(format!("Save {what} in the vault?"))),
                 )
                 .child(
-                    action(("files-save", side), "Save", true, &t)
+                    action(("files-save", side), "Save", true, &t, Surface::TERMINAL)
                         .on_click(move |_, _, cx| yes.update(cx, |l, cx| l.answer_offer(true, cx))),
                 )
                 .child(
-                    action(("files-nosave", side), "Not now", false, &t)
-                        .on_click(move |_, _, cx| no.update(cx, |l, cx| l.answer_offer(false, cx))),
+                    action(
+                        ("files-nosave", side),
+                        "Not now",
+                        false,
+                        &t,
+                        Surface::TERMINAL,
+                    )
+                    .on_click(move |_, _, cx| no.update(cx, |l, cx| l.answer_offer(false, cx))),
                 )
                 .into_any_element(),
         )
@@ -74,12 +80,12 @@ impl FilesView {
                     .child(SharedString::from(why)),
             )
             .child(
-                action(("files-retry", side), label, true, &t).on_click(cx.listener(
-                    move |this, _, _, cx| {
+                action(("files-retry", side), label, true, &t, Surface::TERMINAL).on_click(
+                    cx.listener(move |this, _, _, cx| {
                         this.retry(side, cx);
                         cx.notify();
-                    },
-                )),
+                    }),
+                ),
             )
             .into_any_element()
     }
@@ -96,7 +102,7 @@ impl FilesView {
             return div()
                 .p(px(12.))
                 .text_size(px(12.))
-                .text_color(t.muted)
+                .text_color(t.text_on(Text::Muted, Surface::TERMINAL))
                 .child("Connecting…")
                 .into_any_element();
         };
@@ -114,7 +120,7 @@ impl FilesView {
                 return div()
                     .p(px(12.))
                     .text_size(px(12.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::TERMINAL))
                     .child(SharedString::from(text))
                     .into_any_element();
             };
@@ -141,7 +147,11 @@ impl FilesView {
             .gap(px(8.))
             .text_size(px(12.));
         for line in lines {
-            card = card.child(div().text_color(t.text).child(SharedString::from(line)));
+            card = card.child(
+                div()
+                    .text_color(t.text_on(Text::Main, Surface::TERMINAL))
+                    .child(SharedString::from(line)),
+            );
         }
         if let Some(input) = input {
             card = card.child(
@@ -158,43 +168,52 @@ impl FilesView {
             );
         }
         if let Some(note) = note {
-            card = card.child(div().text_color(t.muted).child(SharedString::from(note)));
+            card = card.child(
+                div()
+                    .text_color(t.text_on(Text::Muted, Surface::TERMINAL))
+                    .child(SharedString::from(note)),
+            );
         }
         let buttons = if yes_no {
             div()
                 .flex()
                 .gap(px(8.))
                 .child(
-                    action(("files-yes", side), "Yes", true, &t).on_click(cx.listener(
-                        move |this, _, _, cx| {
+                    action(("files-yes", side), "Yes", true, &t, Surface::TERMINAL).on_click(
+                        cx.listener(move |this, _, _, cx| {
                             if let Some(l) = this.panels[side].login.clone() {
                                 l.update(cx, |l, cx| l.answer_yes(true, cx));
                             }
-                        },
-                    )),
+                        }),
+                    ),
                 )
                 .child(
-                    action(("files-no", side), "No", false, &t).on_click(cx.listener(
-                        move |this, _, _, cx| {
+                    action(("files-no", side), "No", false, &t, Surface::TERMINAL).on_click(
+                        cx.listener(move |this, _, _, cx| {
                             if let Some(l) = this.panels[side].login.clone() {
                                 l.update(cx, |l, cx| l.answer_yes(false, cx));
                             }
-                        },
-                    )),
+                        }),
+                    ),
                 )
         } else {
             div()
                 .flex()
                 .gap(px(8.))
                 .child(
-                    action(("files-continue", side), "Continue", true, &t).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            if let Some(l) = this.panels[side].login.clone() {
-                                l.update(cx, |l, cx| l.submit(cx));
-                            }
-                            this.asked = None;
-                        },
-                    )),
+                    action(
+                        ("files-continue", side),
+                        "Continue",
+                        true,
+                        &t,
+                        Surface::TERMINAL,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(l) = this.panels[side].login.clone() {
+                            l.update(cx, |l, cx| l.submit(cx));
+                        }
+                        this.asked = None;
+                    })),
                 )
                 .child(
                     action(
@@ -202,6 +221,7 @@ impl FilesView {
                         if skippable { "Skip" } else { "Cancel" },
                         false,
                         &t,
+                        Surface::TERMINAL,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(l) = this.panels[side].login.clone() {

@@ -4,7 +4,7 @@
 //! own connections, then `~/.ssh/config`), one-line rows, and a footer with sync and settings.
 //! Every row action lives in the right-click menu; hover shows a "…" that opens the same menu.
 
-use crate::theme::surface::{Fill as SurfaceFill, Surface, Text};
+use crate::theme::surface::{Fill as SurfaceFill, Ground, Surface, Text};
 
 use crate::hover::Accessible as _;
 use crate::hover::HoverFade as _;
@@ -127,7 +127,7 @@ pub fn render(
         for (n, group) in sidebar.groups.iter().enumerate() {
             let toggled = group.name.clone();
             let into = Spot::EndOf(Some(group.name.clone()));
-            let accent = t.accent;
+            let drop_fill = t.layer(SurfaceFill::DropTarget);
             let header = section_header(
                 ("group-header", n),
                 SharedString::from(format!("{} · {}", group.name, group.count)),
@@ -140,7 +140,7 @@ pub fn render(
             .role(Role::Button)
             .aria_label(a11y::group_label(&group.name, group.count, group.folded))
             .aria_expanded(!group.folded)
-            .drag_over::<DraggedHost>(move |s, _, _, _| s.bg(accent.opacity(0.25)))
+            .drag_over::<DraggedHost>(move |s, _, _, _| s.bg(drop_fill))
             .on_drop(cx.listener(move |shell, from: &DraggedHost, _, cx| {
                 shell.move_host(from.ix, &into, cx);
             }));
@@ -189,6 +189,7 @@ fn empty_state(t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
         .gap(px(8.))
         .child(crate::empty_state::view(
             t,
+            Surface::WINDOW,
             crate::empty_state::HOSTS,
             "No hosts yet.",
         ))
@@ -204,8 +205,11 @@ fn empty_state(t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 .justify_center()
                 .rounded(px(8.))
                 .text_size(px(13.))
-                .bg(t.accent)
-                .text_color(t.on_accent)
+                .bg(t.layer(SurfaceFill::Accent))
+                .text_color(t.text_on(
+                    Text::OnAccent,
+                    Surface::on(Ground::Window, SurfaceFill::Accent),
+                ))
                 .on_click(cx.listener(|s, _, w, cx| s.open_form(None, None, w, cx)))
                 .child("New connection"),
         )
@@ -222,7 +226,7 @@ fn empty_state(t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 .rounded(px(8.))
                 .text_size(px(13.))
                 .hover_fade("import-ssh-config", t.row_hover, t.row_active)
-                .text_color(t.text)
+                .text_color(t.text_on(Text::Main, Surface::on(Ground::Window, SurfaceFill::Hover)))
                 .on_click(cx.listener(|s, _, w, cx| s.open_import(w, cx)))
                 .child("Import from ~/.ssh/config…"),
         )
@@ -245,7 +249,11 @@ fn search_field(
             .bg(t.ink(0.04))
             .text_size(px(13.))
             .on_key_down(cx.listener(Shell::on_search_key))
-            .child(icon(icons::SEARCH).size(px(13.)).text_color(t.muted))
+            .child(
+                icon(icons::SEARCH)
+                    .size(px(13.))
+                    .text_color(t.text_on(Text::Icon, Surface::SEARCH_FIELD)),
+            )
             .child(div().flex_1().min_w_0().child(input.clone())),
     )
 }
@@ -286,9 +294,16 @@ fn section_header(
     on_toggle: impl Fn(&mut Shell, &mut Context<Shell>) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
     let label_color = colors::section_label(t);
+    // A group's header a dragged Host would land on: secondary cannot hold on the accent.
+    let on_drop = t.text_on(
+        Text::Main,
+        Surface::on(Ground::Window, SurfaceFill::DropTarget),
+    );
     let id = id.into();
+    let group = SharedString::from(format!("{id:?}"));
     div()
         .id(id)
+        .group(group.clone())
         .mt(px(if nested { 4. } else { 12. }))
         .h(px(28.))
         .px(px(8.))
@@ -302,6 +317,7 @@ fn section_header(
             icon(icons::CHEVRON_RIGHT)
                 .size(px(12.))
                 .text_color(label_color)
+                .group_drag_over::<DraggedHost>(group.clone(), move |s| s.text_color(on_drop))
                 .with_transformation(Transformation::rotate(percentage(if collapsed {
                     0.0
                 } else {
@@ -312,6 +328,7 @@ fn section_header(
             div()
                 .text_size(px(12.))
                 .text_color(label_color)
+                .group_drag_over::<DraggedHost>(group, move |s| s.text_color(on_drop))
                 .child(label),
         )
 }
@@ -355,7 +372,7 @@ fn row(
         ix,
         label: SharedString::from(shorten(&host.name, 26)),
         background: t.popup,
-        color: t.text,
+        color: t.text_on(Text::Main, Surface::POPUP),
     };
     let accent = t.accent;
     div()
@@ -463,7 +480,11 @@ fn footer(pill: &SyncPill, t: &Theme, cx: &mut Context<Shell>) -> impl IntoEleme
                     t.layer(SurfaceFill::SyncHover),
                 )
                 .on_click(cx.listener(|s, _, w, cx| s.open_settings_at_sync(w, cx)))
-                .child(icon(icons::CLOUD).size(px(16.)).text_color(t.muted))
+                .child(
+                    icon(icons::CLOUD)
+                        .size(px(16.))
+                        .text_color(t.text_on(Text::Icon, Surface::WINDOW)),
+                )
                 .child("Sync")
                 .when_some(pill.dot, |el, dot| {
                     el.child(status_dot::draw(
@@ -503,7 +524,7 @@ pub fn icon_button(
         .child(
             icon(path)
                 .size(px(crate::theme::fit(box_size, icon_size)))
-                .text_color(t.muted),
+                .text_color(t.text_on(Text::Icon, Surface::WINDOW)),
         )
 }
 

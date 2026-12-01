@@ -4,7 +4,7 @@
 //! which reads from one connection and writes to the other, so nothing lands on the Mac's disk
 //! on the way. A target pane's SFTP channel is opened on demand, on that pane's own connection.
 
-use crate::theme::surface::{Surface, Text};
+use crate::theme::surface::{Fill, Ground, Surface, Text};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -266,7 +266,12 @@ impl FilesPanel {
                         gpui::transparent_black(),
                         t.row_active,
                     )
-                    .child(icon(glyph).size(px(16.)).flex_none().text_color(t.muted))
+                    .child(
+                        icon(glyph)
+                            .size(px(16.))
+                            .flex_none()
+                            .text_color(t.text_on(Text::Icon, Surface::POPUP)),
+                    )
                     .child(
                         div()
                             .min_w_0()
@@ -298,7 +303,7 @@ impl FilesPanel {
             .bg(t.popup)
             .shadow_lg()
             .text_size(px(13.))
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_send_menu(cx)))
             .child(
                 div()
@@ -319,7 +324,7 @@ impl FilesPanel {
                     .px(px(8.))
                     .py(px(6.))
                     .text_size(px(12.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child("No other pane is connected"),
             );
         }
@@ -360,7 +365,7 @@ impl FilesPanel {
                     .gap(px(8.))
                     .cursor_pointer()
                     .text_size(px(12.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(m) = this.send_menu.as_mut() {
                             m.moving = !m.moving;
@@ -412,7 +417,13 @@ pub(crate) fn send_button(
         .child(
             icon(icons::ARROW_UP)
                 .size(px(13.))
-                .text_color(t.muted)
+                .text_color(t.text_on(
+                    Text::Icon,
+                    Surface::on(
+                        Ground::Terminal,
+                        if selected { Fill::Active } else { Fill::Hover },
+                    ),
+                ))
                 // Solar's arrow-up, turned to point right: the arrow-right of the same set.
                 .with_transformation(gpui::Transformation::rotate(gpui::radians(
                     std::f32::consts::FRAC_PI_2,

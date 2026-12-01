@@ -3,7 +3,7 @@
 //! copy of the checked ones into `hosts.json` through [`SavedConnections`]. There is no link
 //! back: later edits to `~/.ssh/config` do not reach tern, and tern never writes that file.
 
-use crate::theme::surface::{Surface, Text};
+use crate::theme::surface::{Fill, Surface, Text};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -145,7 +145,7 @@ impl Render for ImportSheet {
                     .flex()
                     .justify_center()
                     .text_sm()
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child("No hosts found in ~/.ssh/config"),
             );
         }
@@ -186,7 +186,7 @@ impl Render for ImportSheet {
                             .rounded(px(4.))
                             .border_1()
                             .border_color(if on { t.accent } else { t.border })
-                            .when(on, |el| el.bg(t.accent))
+                            .when(on, |el| el.bg(t.layer(Fill::Accent)))
                             .when(off, |el| el.opacity(0.4)),
                     )
                     .child(
@@ -203,7 +203,7 @@ impl Render for ImportSheet {
                             .min_w_0()
                             .truncate()
                             .text_xs()
-                            .text_color(t.muted)
+                            .text_color(t.text_on(Text::Muted, Surface::POPUP))
                             .child(SharedString::from(if off {
                                 "Already in tern".to_owned()
                             } else {
@@ -226,7 +226,7 @@ impl Render for ImportSheet {
             .border_1()
             .border_color(t.border)
             .bg(t.popup)
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .on_key_down(cx.listener(Self::on_key_down))
             .child(
                 div()

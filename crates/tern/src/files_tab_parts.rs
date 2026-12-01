@@ -42,6 +42,7 @@ pub(crate) fn action(
     label: impl Into<SharedString>,
     primary: bool,
     t: &Theme,
+    on: Surface,
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
@@ -52,14 +53,19 @@ pub(crate) fn action(
         .rounded(px(7.))
         .text_size(px(12.))
         .cursor_pointer()
-        .when(primary, |el| el.bg(t.accent).text_color(t.on_accent))
+        .when(primary, |el| {
+            el.bg(t.layer(Fill::Accent))
+                .text_color(t.text_on(Text::OnAccent, Surface::on(on.ground, Fill::Accent)))
+        })
         .when(!primary, |el| {
-            el.text_color(t.text).hover(|s| s.bg(t.row_hover))
+            el.text_color(t.text_on(Text::Main, on))
+                .hover(|s| s.bg(t.row_hover))
         })
         .child(label.into())
 }
 
-/// A tick box `size` square, filled with the accent when `on`.
+/// A tick box `size` square, filled with the accent when `on`: a mark, its edge the accent
+/// colour when picked.
 pub(crate) fn tick_box(on: bool, size: f32, t: &Theme) -> gpui::Div {
     div()
         .size(px(size))
@@ -67,7 +73,7 @@ pub(crate) fn tick_box(on: bool, size: f32, t: &Theme) -> gpui::Div {
         .rounded(px(if size > 12.0 { 4. } else { 3. }))
         .border_1()
         .border_color(if on { t.accent } else { t.border })
-        .when(on, |el| el.bg(t.accent))
+        .when(on, |el| el.bg(t.layer(Fill::Accent)))
 }
 
 pub(crate) fn icon_button(id: String, glyph: &'static str, t: &Theme) -> gpui::Stateful<gpui::Div> {
@@ -81,7 +87,11 @@ pub(crate) fn icon_button(id: String, glyph: &'static str, t: &Theme) -> gpui::S
         .rounded(px(7.))
         .cursor_pointer()
         .hover(|s| s.bg(t.row_active))
-        .child(icon(glyph).size(px(15.)).text_color(t.muted))
+        .child(
+            icon(glyph)
+                .size(px(15.))
+                .text_color(t.text_on(Text::Icon, Surface::TERMINAL)),
+        )
 }
 
 /// The Dotfiles toggle pill, shared by the Files panel and the Files tab.
@@ -106,7 +116,7 @@ pub(crate) fn dotfiles_toggle(
                 Surface::on(Ground::Terminal, Fill::Active),
             )
         } else {
-            t.muted
+            t.text_on(Text::Muted, Surface::TERMINAL)
         })
         .when(shown, |el| el.bg(t.row_active))
         .hover(|s| s.bg(t.row_hover))
@@ -157,12 +167,12 @@ impl FilesView {
             .border_1()
             .border_color(t.border)
             .bg(t.popup)
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .child(div().text_size(px(14.)).child(title))
             .children(detail.map(|d| {
                 div()
                     .text_size(px(12.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child(SharedString::from(d))
             }))
             .children(field.map(|input| {
@@ -184,11 +194,11 @@ impl FilesView {
                     .justify_end()
                     .gap(px(8.))
                     .child(
-                        action("files-dialog-cancel", "Cancel", false, &t)
+                        action("files-dialog-cancel", "Cancel", false, &t, Surface::POPUP)
                             .on_click(cx.listener(|this, _, w, cx| this.close_dialog(w, cx))),
                     )
                     .child(
-                        action("files-dialog-ok", go, true, &t)
+                        action("files-dialog-ok", go, true, &t, Surface::POPUP)
                             .on_click(cx.listener(|this, _, w, cx| this.confirm_dialog(w, cx))),
                     ),
             );

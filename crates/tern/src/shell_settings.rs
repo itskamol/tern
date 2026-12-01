@@ -3,7 +3,7 @@
 //! The Settings page. ⌘, swaps the window body for it, as zeron does; Escape or Back returns.
 //! Every control writes `settings.json` at once.
 
-use crate::theme::surface::{Fill, Status, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
 
 use crate::hover::Accessible as _;
 use gpui::prelude::FluentBuilder;
@@ -442,6 +442,8 @@ impl Shell {
             }
             card = card.child(w::row(&t, ix == 0, cmd.label, None, control));
         }
+        // A fixed shortcut's chord, on its card.
+        let chord = t.text_on(Text::Muted, Surface::on(Ground::Window, Fill::Card));
         w::page_column()
             .child(w::page_header(&t, "Shortcuts"))
             .child(w::page_subtitle(
@@ -467,7 +469,7 @@ impl Shell {
                         true,
                         "Switch to tab 1–9",
                         None,
-                        div().text_sm().text_color(t.muted).child(if cfg!(target_os = "macos") {
+                        div().text_sm().text_color(chord).child(if cfg!(target_os = "macos") {
                             "⌘1 … ⌘9"
                         } else {
                             "Alt+1 … Alt+9"
@@ -478,7 +480,7 @@ impl Shell {
                         false,
                         "Focus pane 1–9 (hold to see the numbers)",
                         None,
-                        div().text_sm().text_color(t.muted).child(if cfg!(target_os = "macos") {
+                        div().text_sm().text_color(chord).child(if cfg!(target_os = "macos") {
                             "⌥⌘1 … ⌥⌘9"
                         } else {
                             "Ctrl+Shift+1 … Ctrl+Shift+9"
@@ -489,7 +491,7 @@ impl Shell {
                         false,
                         "Next / previous tab",
                         None,
-                        div().text_sm().text_color(t.muted).child(if cfg!(target_os = "macos") {
+                        div().text_sm().text_color(chord).child(if cfg!(target_os = "macos") {
                             "⌃Tab  ⌃⇧Tab"
                         } else {
                             "Ctrl+Tab  Ctrl+Shift+Tab"
@@ -504,7 +506,7 @@ impl Shell {
                             "Quit"
                         },
                         None,
-                        div().text_sm().text_color(t.muted).child(system_command_chords()),
+                        div().text_sm().text_color(chord).child(system_command_chords()),
                     )),
             ))
     }

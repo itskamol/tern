@@ -370,7 +370,7 @@ pub fn render(
                     if empty_state::picker_is_empty(&picker.query, hosts.len(), matches.len()) {
                         return el.child(
                             div().py(px(24.)).child(
-                                empty_state::view(t, empty_state::HOSTS, "No hosts yet.")
+                                empty_state::view(t, popup, empty_state::HOSTS, "No hosts yet.")
                                     .gap(px(12.))
                                     .child(
                                         button("picker-empty-new", "New connection", true, t)

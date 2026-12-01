@@ -23,7 +23,7 @@ use gpui::{
 use crate::commands::{self, ShortcutId};
 use crate::keymap::{Keymap, badge};
 use crate::shell::CubicBezier;
-use crate::theme::Theme;
+use crate::theme::{Surface, Text, Theme};
 
 /// zeron `EASE_TAILWIND`.
 const EASE: CubicBezier = CubicBezier::new(0.4, 0.0, 0.2, 1.0);
@@ -210,7 +210,7 @@ impl Render for Tip {
             .border_1()
             .border_color(t.border)
             .text_size(px(11.))
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .child(self.text.clone())
     }
 }

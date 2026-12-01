@@ -223,7 +223,17 @@ impl Render for CommandHistoryWindow {
                         div()
                             .flex_none()
                             .text_xs()
-                            .text_color(t.muted)
+                            .text_color(t.text_on(
+                                Text::Muted,
+                                Surface::on(
+                                    Ground::Popup,
+                                    if row == active {
+                                        Fill::Active
+                                    } else {
+                                        Fill::None
+                                    },
+                                ),
+                            ))
                             .child(SharedString::from(e.host.clone())),
                     )
                 })
@@ -273,7 +283,7 @@ impl Render for CommandHistoryWindow {
             .border_1()
             .border_color(t.border)
             .bg(t.popup)
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .on_key_down(cx.listener(Self::on_key_down))
             // The field would take select all first; the window is above it, so it takes it in the
             // capture phase.
@@ -305,7 +315,7 @@ impl Render for CommandHistoryWindow {
                             .max_w(px(160.))
                             .truncate()
                             .text_xs()
-                            .text_color(t.muted)
+                            .text_color(t.text_on(Text::Muted, Surface::POPUP))
                             .child(SharedString::from(scope)),
                     )
                     .child(picker::kbd(
@@ -336,7 +346,7 @@ impl Render for CommandHistoryWindow {
                                 .flex()
                                 .justify_center()
                                 .text_sm()
-                                .text_color(t.muted)
+                                .text_color(t.text_on(Text::Muted, Surface::POPUP))
                                 .child(SharedString::from(line)),
                         )
                     }),

@@ -23,9 +23,11 @@ longer form such as `#[cfg(all(test, unix))] mod`) in any other file.
 
 10. No text colour is made at a draw site (docs/ui.md, Text contrast): no main, muted, faint,
    on-accent or secondary colour given an opacity outside the theme (`theme.rs`,
-   `theme_surface.rs`) and test code, the call wrapped over lines or not. A text asks
-   `Theme::text_on` for its colour on a named surface, so the theme's contrast test knows it.
-   The Agents' files keep the palette they read and are left out by name.
+   `theme_surface.rs`) and test code, the call wrapped over lines or not; and no `text_color(`
+   that reads a palette colour straight off the theme (`t.muted`, `th.text`, `self.theme.danger`
+   and the like). A text asks `Theme::text_on` for its colour on a named surface, so the
+   theme's contrast test knows it. A colour put in a variable first is not seen. The Agents'
+   files keep the palette they read and are left out by name.
 
 Run from the repository root. Prints one line per break and exits 1 when there is one.
 """
@@ -45,6 +47,11 @@ TEST_MOD = re.compile(r"\s*(pub(\(\w+\))? )?mod \w+")
 
 # Rule 10: a text colour of the palette, then `.opacity(`, with any spacing or line break between.
 TEXT_OPACITY = re.compile(r"\.(?:text|muted|faint|on_accent|secondary\(\))\s*\.opacity\(")
+# Rule 10: `text_color(` given a palette colour read off the theme, with any spacing between.
+PALETTE_TEXT = re.compile(
+    r"\.text_color\(\s*(?:t|th|theme|self\.theme)\s*\."
+    r"(?:text|muted|faint|on_accent|danger|warning|success|accent)\s*,?\s*\)"
+)
 # Where a text colour may be made: the theme, and the Agents' files, which keep the palette.
 TEXT_COLOUR_HOMES = {
     "theme.rs",
@@ -66,10 +73,16 @@ def check_text_colours(path, lines, tests_from):
         return []
     kept = [("" if line.lstrip().startswith("//") else line) for line in lines[:tests_from]]
     code = "\n".join(kept)
-    return [
-        f"a text colour is given an opacity at a draw site: {path}:{code.count(chr(10), 0, m.start()) + 1}"
+    line = lambda m: code.count("\n", 0, m.start()) + 1
+    found = [
+        f"a text colour is given an opacity at a draw site: {path}:{line(m)}"
         for m in TEXT_OPACITY.finditer(code)
     ]
+    found += [
+        f"a text colour is read off the palette at a draw site, not asked on a surface: {path}:{line(m)}"
+        for m in PALETTE_TEXT.finditer(code)
+    ]
+    return found
 
 
 def tests_start(path, lines):

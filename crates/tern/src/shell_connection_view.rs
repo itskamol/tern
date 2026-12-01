@@ -1,7 +1,7 @@
 // Adapted from zeron crates/ui/src/shell/command_palette.rs (palette card and overlay) (MIT).
 //! Connection form overlay rendering and shared form widgets (`row`, `note`, `button`).
 
-use crate::theme::surface::{Status, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
 
 use crate::hover::HoverFade as _;
 use gpui::prelude::FluentBuilder;
@@ -50,7 +50,7 @@ impl Shell {
                         .py(px(2.))
                         .rounded(px(6.))
                         .text_xs()
-                        .text_color(t.muted)
+                        .text_color(t.text_on(Text::Muted, Surface::on(Ground::Popup, Fill::Hover)))
                         .hover_fade(format!("group-chip-{n}"), t.row_hover, t.row_active)
                         .cursor_pointer()
                         .on_click(cx.listener(move |shell, _, _, cx| {
@@ -86,7 +86,7 @@ impl Shell {
                     .flex_col()
                     .gap(px(4.))
                     .child(row("Tags", &form.tags, t))
-                    .child(description_text(t, PROD_LINE)),
+                    .child(description_text(t, Surface::POPUP, PROD_LINE)),
             )
             .child(row("Password", &form.password, t))
             .child(self.advanced_section(form, cx));
@@ -120,7 +120,7 @@ impl Shell {
                 .border_1()
                 .border_color(t.border)
                 .bg(t.popup)
-                .text_color(t.text)
+                .text_color(t.text_on(Text::Main, Surface::POPUP))
                 .on_key_down(cx.listener(Self::on_form_key))
                 .child(
                     div()
@@ -243,7 +243,12 @@ pub(in super::super) fn row(
         .flex()
         .flex_col()
         .gap(px(4.))
-        .child(div().text_xs().text_color(t.muted).child(label))
+        .child(
+            div()
+                .text_xs()
+                .text_color(t.text_on(Text::Muted, Surface::POPUP))
+                .child(label),
+        )
         .child(
             div()
                 .h(px(30.))
@@ -261,19 +266,45 @@ pub(in super::super) fn row(
 }
 
 pub(crate) fn note(text: &'static str, t: &Theme) -> impl IntoElement + use<> {
-    div().text_xs().text_color(t.muted).child(text)
+    div()
+        .text_xs()
+        .text_color(t.text_on(Text::Muted, Surface::POPUP))
+        .child(text)
 }
 
+/// A form's button, on a popup.
 pub(crate) fn button(
     id: &'static str,
     label: impl Into<SharedString>,
     primary: bool,
     t: &Theme,
 ) -> gpui::Stateful<gpui::Div> {
-    action_button(id, format!("form-button-{id}"), label, primary, t)
+    button_on(Ground::Popup, id, label, primary, t)
+}
+
+/// A form's button drawn on `ground`: the Main area's start page, a Settings page.
+pub(crate) fn button_on(
+    ground: Ground,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    primary: bool,
+    t: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    drawn_on(ground, id, format!("form-button-{id}"), label, primary, t)
 }
 
 pub(crate) fn action_button(
+    id: impl Into<ElementId>,
+    hover_key: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    primary: bool,
+    t: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    drawn_on(Ground::Popup, id, hover_key, label, primary, t)
+}
+
+fn drawn_on(
+    ground: Ground,
     id: impl Into<ElementId>,
     hover_key: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -289,10 +320,13 @@ pub(crate) fn action_button(
         .rounded(px(8.))
         .text_sm()
         .cursor_pointer()
-        .when(primary, |el| el.bg(t.accent).text_color(t.on_accent))
+        .when(primary, |el| {
+            el.bg(t.layer(Fill::Accent))
+                .text_color(t.text_on(Text::OnAccent, Surface::on(ground, Fill::Accent)))
+        })
         .when(!primary, |el| {
             el.hover_fade(hover_key, t.row_hover, t.row_active)
-                .text_color(t.text)
+                .text_color(t.text_on(Text::Main, Surface::on(ground, Fill::Hover)))
         })
         .child(label.into())
 }

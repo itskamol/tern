@@ -97,10 +97,15 @@ impl Shell {
                             .flex()
                             .justify_end()
                             .text_sm()
-                            .text_color(t.text)
+                            .text_color(t.text_on(Text::Main, Surface::TERMINAL))
                             .child(SharedString::from(row.chord)),
                     )
-                    .child(div().text_sm().text_color(t.muted).child(row.name))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(t.text_on(Text::Muted, Surface::TERMINAL))
+                            .child(row.name),
+                    )
             })
             .collect::<Vec<_>>();
         let list = || {
@@ -126,9 +131,19 @@ impl Shell {
                     .flex_col()
                     .items_center()
                     .gap(px(size::HEADING_GAP))
-                    .child(div().text_size(px(15.)).text_color(t.text).child(title))
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .text_color(t.text_on(Text::Main, Surface::TERMINAL))
+                            .child(title),
+                    )
                     .when_some(detail, |el, d| {
-                        el.child(div().text_sm().text_color(t.muted).child(d))
+                        el.child(
+                            div()
+                                .text_sm()
+                                .text_color(t.text_on(Text::Muted, Surface::TERMINAL))
+                                .child(d),
+                        )
                     }),
             )
             .when(Self::saved(cx).hosts().is_empty(), |el| {
@@ -137,13 +152,18 @@ impl Shell {
                         .flex()
                         .gap(px(8.))
                         .child(
-                            connections_ui::button("empty-main-new", "New connection", true, &t)
-                                .on_click(
-                                    cx.listener(|s, _, w, cx| s.open_form(None, None, w, cx)),
-                                ),
+                            connections_ui::button_on(
+                                Ground::Terminal,
+                                "empty-main-new",
+                                "New connection",
+                                true,
+                                &t,
+                            )
+                            .on_click(cx.listener(|s, _, w, cx| s.open_form(None, None, w, cx))),
                         )
                         .child(
-                            connections_ui::button(
+                            connections_ui::button_on(
+                                Ground::Terminal,
                                 "empty-main-import",
                                 "Import from ~/.ssh/config…",
                                 false,

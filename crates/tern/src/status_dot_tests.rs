@@ -8,7 +8,7 @@ use crate::settings::Settings;
 use crate::shell::testing::TestShell;
 use crate::status_dot::Look;
 use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
-use crate::theme::surface::{Fill, Ground, Surface};
+use crate::theme::surface::{Fill, Ground, Surface, Text};
 use crate::theme::{Theme, contrast_ratio, flatten};
 
 /// A window with one Saved connection, `web`, open in a Tab, its Session not yet dialled.
@@ -109,7 +109,10 @@ fn palettes() -> Vec<Theme> {
 #[test]
 fn an_idle_dot_is_the_faint_colour_at_full_strength() {
     for t in palettes() {
-        assert_eq!(Look::of(Dot::Idle, &t).color, t.faint);
+        assert_eq!(
+            Look::of(Dot::Idle, &t).color,
+            t.text_on(Text::Mark, Surface::WINDOW)
+        );
     }
 }
 

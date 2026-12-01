@@ -2,7 +2,7 @@
 //! picked from a popover. Every tab that takes part carries a badge; Escape or the tab menu
 //! ends it. Input never goes to a closed session (see `Session::send_if_live`).
 
-use crate::theme::surface::{Status as TextStatus, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Status as TextStatus, Surface, Text};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -269,7 +269,7 @@ impl Shell {
             .bg(t.popup)
             .shadow_lg()
             .text_size(px(13.))
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .on_mouse_down_out(cx.listener(|s, _, _, cx| {
                 s.on_broadcast_escape(cx);
             }))
@@ -278,7 +278,7 @@ impl Shell {
                     .px(px(8.))
                     .py(px(4.))
                     .text_size(px(11.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child(SharedString::from(format!(
                         "What you type in {source_label} also goes to:"
                     ))),
@@ -315,12 +315,14 @@ impl Shell {
                             .rounded(px(4.))
                             .border_1()
                             .border_color(if on { t.accent } else { t.muted })
-                            .when(on, |el| el.bg(t.accent))
+                            .when(on, |el| el.bg(t.layer(Fill::Accent)))
                             .flex()
                             .items_center()
                             .justify_center()
                             .text_size(px(10.))
-                            .text_color(t.on_accent)
+                            .text_color(
+                                t.text_on(Text::OnAccent, Surface::on(Ground::Popup, Fill::Accent)),
+                            )
                             .child(if on { "✓" } else { "" }),
                     )
                     .child(
@@ -348,7 +350,7 @@ impl Shell {
                 div()
                     .px(px(8.))
                     .py(px(6.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child("No other tab is open"),
             );
         }
@@ -366,7 +368,12 @@ impl Shell {
                     .rounded(px(7.))
                     .cursor_pointer()
                     .text_color(t.text_on(Text::Plain(TextStatus::Danger), Surface::POPUP))
-                    .hover(|s| s.bg(t.row_active))
+                    .hover(|s| {
+                        s.bg(t.row_active).text_color(t.text_on(
+                            Text::Plain(TextStatus::Danger),
+                            Surface::on(Ground::Popup, Fill::Active),
+                        ))
+                    })
                     .on_click(cx.listener(|s, _, _, cx| s.stop_broadcast(cx)))
                     .child("Stop broadcasting"),
             );

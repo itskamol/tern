@@ -122,7 +122,7 @@ pub fn page_header(t: &Theme, title: &'static str) -> Div {
         .text_size(px(20.))
         .line_height(px(26.))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(t.text)
+        .text_color(t.text_on(Text::Main, Surface::WINDOW))
         .child(title)
 }
 
@@ -132,7 +132,7 @@ pub fn page_subtitle(t: &Theme, copy: impl Into<SharedString>) -> Div {
         .px(px(SECTION_LABEL_INSET))
         .text_size(px(13.))
         .line_height(px(17.))
-        .text_color(t.muted)
+        .text_color(t.text_on(Text::Muted, Surface::WINDOW))
         .child(copy.into())
 }
 
@@ -152,11 +152,14 @@ pub fn section(t: &Theme, label: &'static str, block: impl IntoElement) -> Div {
                 .px(px(SECTION_LABEL_INSET))
                 .text_size(px(13.))
                 .line_height(px(17.))
-                .text_color(t.muted)
+                .text_color(t.text_on(Text::Muted, Surface::WINDOW))
                 .child(label),
         )
         .child(block)
 }
+
+/// What a row of a card is drawn on.
+const CARD: Surface = Surface::on(Ground::Window, Fill::Card);
 
 /// zeron `section_card`: radius 12, a 4.5% ink fill, no outline.
 pub fn card(t: &Theme) -> Div {
@@ -169,13 +172,13 @@ pub fn card(t: &Theme) -> Div {
         .flex_col()
 }
 
-/// The description under a row's title: 12 pt, muted. Where else a line explains a field, it
-/// is drawn the same.
-pub fn description_text(t: &Theme, text: impl IntoElement) -> Div {
+/// The description under a row's title, on `on`: 12 pt, muted. Where else a line explains a
+/// field, it is drawn the same.
+pub fn description_text(t: &Theme, on: Surface, text: impl IntoElement) -> Div {
     div()
         .text_size(px(12.))
         .line_height(px(16.))
-        .text_color(t.muted)
+        .text_color(t.text_on(Text::Muted, on))
         .child(text)
 }
 
@@ -225,11 +228,11 @@ pub fn row(
                         .text_size(px(13.))
                         .line_height(px(17.))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.text)
+                        .text_color(t.text_on(Text::Main, CARD))
                         .child(title),
                 )
                 .when_some(description, |el, d| {
-                    el.child(description_text(t, d).mt(px(1.)))
+                    el.child(description_text(t, CARD, d).mt(px(1.)))
                 }),
         )
         .child(div().flex_none().child(control))
@@ -273,7 +276,7 @@ pub fn stepper(
             .flex()
             .justify_center()
             .text_size(px(13.))
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, CARD))
             .child(value.into()),
         button(t, (id, 1usize), "+").icon_button("Increase", t),
     )

@@ -164,7 +164,7 @@ impl Shell {
                     .mt(px(32.))
                     .px(px(8.))
                     .text_size(px(13.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::WINDOW))
                     .child("No commands kept yet.")
                     .into_any_element()
             } else {

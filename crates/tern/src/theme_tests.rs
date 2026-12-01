@@ -79,7 +79,7 @@ fn palettes() -> Vec<(&'static str, Theme)> {
 #[test]
 fn secondary_text_keeps_aa_contrast_on_the_shell_and_popup() {
     for (tag, t) in palettes() {
-        let text = rgb_of(flatten(t.secondary(), t.shell));
+        let text = rgb_of(t.text_on(Text::Secondary, Surface::WINDOW));
         for surface in [t.shell, t.popup] {
             let ratio = contrast_ratio(text, rgb_of(surface));
             assert!(
@@ -95,7 +95,10 @@ fn secondary_text_keeps_aa_contrast_on_the_shell_and_popup() {
 fn secondary_text_is_full_strength_under_increase_contrast() {
     for base in [Theme::zeron_dark(), Theme::zeron_light()] {
         let strong = base.with_increased_contrast();
-        assert_eq!(strong.secondary(), strong.muted);
+        assert_eq!(
+            rgb_of(strong.text_on(Text::Secondary, Surface::WINDOW)),
+            rgb_of(strong.muted)
+        );
         assert_eq!(strong.faint, strong.muted);
         assert_ne!(base.faint, base.muted);
     }
@@ -233,7 +236,7 @@ fn in_light_secondary_and_placeholder_come_out_as_muted() {
 #[test]
 fn in_dark_secondary_is_a_little_brighter_than_before_and_still_dimmer_than_muted() {
     let t = Theme::zeron_dark();
-    let secondary = rgb_of(t.secondary());
+    let secondary = rgb_of(t.text_on(Text::Secondary, Surface::WINDOW));
     assert!(near(secondary, 0x929296), "{secondary:06x}");
     let placeholder = rgb_of(t.input_colors().placeholder);
     assert!(
@@ -248,7 +251,12 @@ fn secondary_is_muted_under_increase_contrast_and_at_standard_density() {
         .into_iter()
         .filter(|t| t.increase_contrast || t.standard_density)
     {
-        assert_eq!(t.secondary(), t.muted, "{:?}", t.look());
+        assert_eq!(
+            rgb_of(t.text_on(Text::Secondary, Surface::WINDOW)),
+            rgb_of(t.muted),
+            "{:?}",
+            t.look()
+        );
     }
 }
 
@@ -310,10 +318,16 @@ fn named_strengths_keep_their_strength_and_follow_density() {
         standard_density: true,
         ..Look::default()
     });
+    // A menu row is drawn on a popup, the others on the window colour.
     let over = |t: &Theme, x, a: f32| {
+        let (on, under) = if x == Text::MenuRow {
+            (Surface::POPUP, t.popup)
+        } else {
+            (Surface::WINDOW, t.shell)
+        };
         assert_eq!(
-            rgb_of(t.text_on(x, Surface::WINDOW)),
-            rgb_of(flatten(t.text.opacity(a), t.shell))
+            rgb_of(t.text_on(x, on)),
+            rgb_of(flatten(t.text.opacity(a), under))
         );
     };
     for x in [Text::Title, Text::RowName, Text::SyncWord] {

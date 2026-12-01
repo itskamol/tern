@@ -6,6 +6,7 @@ use gpui::Hsla;
 
 use crate::lifecycle::Status;
 use crate::theme::Theme;
+use crate::theme::surface::{Status as Hue, Surface, Text};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dot {
@@ -49,14 +50,17 @@ impl Dot {
         }
     }
 
+    /// The dot's colour: a mark at full strength, so the same opaque colour on every surface a
+    /// dot is drawn on. It is asked for on the window colour, where every mark is listed.
     pub fn color(self, t: &Theme) -> Hsla {
-        match self.tone() {
-            Tone::Faint => t.faint,
-            Tone::Accent => t.accent,
-            Tone::Warning => t.warning,
-            Tone::Success => t.success,
-            Tone::Danger => t.danger,
-        }
+        let mark = match self.tone() {
+            Tone::Faint => Text::Mark,
+            Tone::Accent => Text::StatusMark(Hue::Accent),
+            Tone::Warning => Text::StatusMark(Hue::Warning),
+            Tone::Success => Text::StatusMark(Hue::Success),
+            Tone::Danger => Text::StatusMark(Hue::Danger),
+        };
+        t.text_on(mark, Surface::WINDOW)
     }
 
     /// Drawn as an outline instead of a filled disc.

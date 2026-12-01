@@ -178,6 +178,7 @@ impl FilesPanel {
         let dir = self.folder_shown()?;
         let pasteable = !already_in(c.source.id(), &c.entries, to.id(), &dir);
         let t = self.theme;
+        let clip_row = Surface::on(Ground::Terminal, Fill::ClipboardRow);
         let route = if pasteable {
             format!("{}:{} \u{2192} {}:{dir}", c.host, c.dir, self.name())
         } else {
@@ -200,7 +201,7 @@ impl FilesPanel {
                     icon(icons::COPY)
                         .size(px(14.))
                         .flex_none()
-                        .text_color(t.muted),
+                        .text_color(t.text_on(Text::Icon, clip_row)),
                 )
                 .child(
                     div()
@@ -213,17 +214,14 @@ impl FilesPanel {
                                 .id("files-panel-clip-route")
                                 .truncate()
                                 .text_size(px(11.))
-                                .text_color(t.text_on(
-                                    Text::Main,
-                                    Surface::on(Ground::Terminal, Fill::ClipboardRow),
-                                ))
+                                .text_color(t.text_on(Text::Main, clip_row))
                                 .hint(route.clone(), &t)
                                 .child(SharedString::from(route)),
                         ),
                 )
                 .when(pasteable, |el| {
                     el.child(
-                        action("files-panel-paste", "Paste \u{2318}V", true, &t)
+                        action("files-panel-paste", "Paste \u{2318}V", true, &t, clip_row)
                             .on_click(cx.listener(|this, _, _, cx| this.paste(cx))),
                     )
                 })
@@ -239,7 +237,11 @@ impl FilesPanel {
                         .cursor_pointer()
                         .hover(|s| s.bg(t.row_hover))
                         .icon_button("Forget", &t)
-                        .child(icon(icons::CLOSE).size(px(12.)).text_color(t.muted))
+                        .child(
+                            icon(icons::CLOSE)
+                                .size(px(12.))
+                                .text_color(t.text_on(Text::Icon, clip_row)),
+                        )
                         .on_click(cx.listener(|this, _, _, cx| this.forget_clip(cx))),
                 )
                 .into_any_element(),

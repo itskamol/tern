@@ -376,7 +376,7 @@ impl Shell {
                     div()
                         .flex_none()
                         .text_size(px(11.))
-                        .text_color(t.muted)
+                        .text_color(t.text_on(Text::Muted, Surface::POPUP))
                         .child(SharedString::from(crate::files_text::modified(e.at, now))),
                 )
         });
@@ -396,7 +396,7 @@ impl Shell {
             .bg(t.popup)
             .shadow_lg()
             .text_size(px(13.))
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .on_mouse_down_out(cx.listener(|s, e: &MouseDownEvent, _, cx| {
                 s.activity.list_state = s.activity.list_state.pressed_outside(e.position);
                 cx.notify();
@@ -406,7 +406,7 @@ impl Shell {
                     .px(px(8.))
                     .py(px(4.))
                     .text_size(px(11.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child("Activity"),
             )
             .when(empty, |el| {
@@ -414,7 +414,7 @@ impl Shell {
                     div()
                         .px(px(8.))
                         .py(px(6.))
-                        .text_color(t.muted)
+                        .text_color(t.text_on(Text::Muted, Surface::POPUP))
                         .child("Nothing yet"),
                 )
             })
