@@ -323,6 +323,43 @@ fn a_passphrase_change_replaces_a_vault_opened_again_while_it_ran() {
     assert!(on_disk(&dir, "q").unwrap().get(&login("added")).is_some());
 }
 
+/// A keeper over a settings folder with no vault in it yet.
+fn no_vault_yet() -> (gpui::TestApp, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = gpui::TestApp::new();
+    let store = Arc::new(MemoryStore::default()) as Arc<dyn CredentialStore>;
+    let path = dir.path().join("vault.age");
+    app.update(|cx| Keeper::install_at_with_store(path, false, store, cx));
+    (app, dir)
+}
+
+#[test]
+fn a_new_vault_is_written_and_kept_open() {
+    let (mut app, dir) = no_vault_yet();
+    let seen = watch_transitions(&mut app);
+    let task = app.update(|cx| Keeper::create(secret("n"), cx)).unwrap();
+    finish(&mut app, task).unwrap();
+    assert!(on_disk(&dir, "n").is_ok());
+    assert_eq!(app.update(|cx| Keeper::len(cx)), Some(0));
+    assert_eq!(*seen.borrow(), vec![VaultTransition::Unlocked]);
+}
+
+#[test]
+fn a_new_vault_whose_write_ends_after_a_lock_is_saved_and_stays_locked() {
+    let (mut app, dir) = no_vault_yet();
+    let seen = watch_transitions(&mut app);
+    let task = app.update(|cx| {
+        let task = Keeper::create(secret("n"), cx).unwrap();
+        Keeper::lock(cx);
+        task
+    });
+    finish(&mut app, task).unwrap();
+    assert!(on_disk(&dir, "n").is_ok());
+    assert_eq!(app.update(|cx| Keeper::len(cx)), None);
+    assert!(app.update(|cx| Keeper::locked(cx)));
+    assert!(seen.borrow().is_empty());
+}
+
 /// A caller that does not wait for the task still gets all of the call.
 #[test]
 fn a_task_dropped_at_once_still_finishes_the_call() {

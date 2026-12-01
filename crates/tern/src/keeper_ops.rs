@@ -85,6 +85,31 @@ impl Keeper {
         ))
     }
 
+    /// Makes a new vault under `passphrase`, writes it off the UI thread and keeps it open, as
+    /// [`Keeper::put`] does. The task says whether it was written. `None` when there is no
+    /// settings folder. A lock that comes in while it is written keeps the vault shut: it is on
+    /// disk all the same.
+    pub fn create(passphrase: SecretString, cx: &mut App) -> Option<Task<Result<(), VaultError>>> {
+        let k = cx.global::<Self>();
+        let path = k.path.clone()?;
+        let since = k.locks;
+        let work = cx.background_spawn(async move {
+            let vault = Vault::new(passphrase);
+            vault.save(&path).map(|()| vault)
+        });
+        Some(carry_out(
+            work,
+            move |made, cx| {
+                if let Err(e) = Self::put_unless_locked(made?, since, cx) {
+                    tracing::warn!(error = %e, "vault_keychain_store_failed");
+                }
+                Ok(())
+            },
+            || Err(VaultError::Io(std::io::ErrorKind::Interrupted.into())),
+            cx,
+        ))
+    }
+
     /// `since` is the lock count when the change began.
     fn rekeyed(vault: Vault, since: u64, cx: &mut App) -> Rekeyed {
         let k = cx.global_mut::<Self>();
@@ -102,13 +127,7 @@ impl Keeper {
                 ));
             }
         }
-        // A lock came in while the change ran: the vault is not opened again, and the copy this
-        // drops is wiped. A vault open at the end (unlocked again meanwhile) is replaced as ever.
-        let stored = if k.locks != since && k.open.is_none() {
-            k.store_copy(&vault)
-        } else {
-            Self::put_keeping_copy(vault, cx)
-        };
+        let stored = Self::put_unless_locked(vault, since, cx);
         match stored {
             Err(e) => done
                 .stale

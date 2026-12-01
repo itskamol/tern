@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use gpui::{App, AppContext, ClipboardItem, Context, Entity, Subscription, Task};
 use tern_ssh::{HostEntry, SecretString};
 use tern_vault::keys::{self, KeyInfo};
-use tern_vault::{ExposeSecret, Key, Vault, VaultError};
+use tern_vault::{ExposeSecret, Key, VaultError};
 
 use super::{Alert, Shell};
 use crate::keeper::{Answer, Ask, Keeper, LockRule, Typed, nothing_typed};
@@ -251,7 +251,7 @@ impl Shell {
     }
 
     pub(super) fn create_vault(&mut self, cx: &mut Context<Self>) {
-        let (Some(path), Some(ui)) = (Keeper::path(cx), self.vault_ui.as_mut()) else {
+        let Some(ui) = self.vault_ui.as_mut() else {
             return;
         };
         if ui.busy {
@@ -265,22 +265,21 @@ impl Shell {
         if new != confirm {
             return self.vault_message(false, "The passphrase and its confirmation differ.", cx);
         }
-        ui.busy = true;
-        ui.message = None;
-        let work = cx.background_spawn(async move {
-            let vault = Vault::new(secret(&new));
-            let saved = vault.save(&path);
-            (vault, saved)
-        });
+        let Some(task) = Keeper::create(secret(&new), cx) else {
+            return;
+        };
+        if let Some(ui) = self.vault_ui.as_mut() {
+            ui.busy = true;
+            ui.message = None;
+        }
         cx.spawn(async move |this, cx| {
-            let (vault, saved) = work.await;
+            let saved = task.await;
             let _ = this.update(cx, |s, cx| {
                 if let Some(ui) = s.vault_ui.as_mut() {
                     ui.busy = false;
                 }
                 match saved {
                     Ok(()) => {
-                        Keeper::put(vault, cx);
                         if let Some(ui) = &s.vault_ui {
                             let (a, b) = (ui.new.clone(), ui.confirm.clone());
                             s.clear_inputs(&[&a, &b], cx);

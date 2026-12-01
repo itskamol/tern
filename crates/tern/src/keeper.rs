@@ -318,10 +318,6 @@ impl Keeper {
         }
     }
 
-    pub fn path(cx: &App) -> Option<PathBuf> {
-        cx.global::<Self>().path.clone()
-    }
-
     /// The settings folder: the vault file's, where the PIN's attempt count and mark live.
     fn dir(&self) -> Option<&Path> {
         self.path.as_deref()?.parent()
@@ -385,6 +381,19 @@ impl Keeper {
             Self::emit(VaultTransition::Unlocked, cx);
         }
         stored
+    }
+
+    /// [`Keeper::put_keeping_copy`] for a vault made by work that began when the lock count was
+    /// `since`. A lock that came in since keeps a shut vault shut: the Keychain item is brought
+    /// up to date all the same, and the vault is dropped, which wipes it. A vault open now
+    /// (unlocked again meanwhile) is replaced as ever.
+    fn put_unless_locked(vault: Vault, since: u64, cx: &mut App) -> Result<(), String> {
+        let k = cx.global_mut::<Self>();
+        if k.locks != since && k.open.is_none() {
+            k.store_copy(&vault)
+        } else {
+            Self::put_keeping_copy(vault, cx)
+        }
     }
 
     /// Writes `vault`'s passphrase to the Keychain when that is due: the opt-in is on, the item
