@@ -2,12 +2,17 @@
 // crates/ui/src/theme.rs (MIT).
 //! The Zeron Dark and Light palettes and layout tokens, values copied from zeron's source.
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{Hsla, Pixels, hsla, px, rgb};
 use tern_term::TerminalTheme;
 
 use themes::Scheme;
+
+#[path = "theme_surface.rs"]
+pub mod surface;
+pub use surface::{Surface, Text};
 
 /// Whether the window can blur the desktop behind it (macOS vibrancy). Windows and Linux
 /// compositors differ too much, so there the window is opaque.
@@ -76,6 +81,8 @@ pub struct Look {
     pub increase_contrast: bool,
     /// macOS's Reduce transparency: nothing may show through a surface.
     pub reduce_transparency: bool,
+    /// A standard-density display with Sharper text on (`low_dpi`).
+    pub standard_density: bool,
 }
 
 /// `retina` normally, `standard` on a 1x display: used for opacities that need a step more
@@ -94,9 +101,6 @@ const ANSI_LIGHT: [u32; 16] = [
     0x1f1f1f, 0xdc2626, 0x16a34a, 0xb45309, 0x2563eb, 0x9333ea, 0x0e7490, 0x3f3f46, 0x71717a,
     0xb91c1c, 0x15803d, 0x92400e, 0x1d4ed8, 0x7e22ce, 0x155e75, 0x18181b,
 ];
-
-/// WCAG AA for small text: what `Theme::secondary` keeps on the shell and popup.
-const SECONDARY_CONTRAST: f32 = 4.5;
 
 /// zeron `INK_HAIRLINE_SCALE` (crates/ui/src/theme.rs:374): light hairlines carry 1.35x the
 /// alpha so a 1 px edge survives a bright surround.
@@ -138,6 +142,8 @@ pub struct Theme {
     pub increase_contrast: bool,
     /// Whether macOS's Reduce transparency is on: surfaces are opaque.
     pub reduce_transparency: bool,
+    /// Whether this palette is for a standard-density display with Sharper text on.
+    pub standard_density: bool,
     pub shell: Hsla,
     pub text: Hsla,
     pub muted: Hsla,
@@ -160,23 +166,37 @@ pub struct Theme {
     /// the panel's text show through unblurred.
     pub popup: Hsla,
     pub terminal_background: Hsla,
+    /// The text colours searched over the surface list for this palette.
+    shades: surface::Shades,
 }
 
 impl Theme {
     /// The palette for `look`: zeron's light or dark, strengthened under Increase contrast.
+    /// Each look is built once: the status line asks for the other appearance every frame.
     pub fn resolve(look: Look) -> Self {
-        let base = if look.light {
-            Self::zeron_light()
+        static BUILT: [OnceLock<Theme>; 16] = [const { OnceLock::new() }; 16];
+        let ix = usize::from(look.light)
+            | usize::from(look.increase_contrast) << 1
+            | usize::from(look.reduce_transparency) << 2
+            | usize::from(look.standard_density) << 3;
+        *BUILT[ix].get_or_init(|| Self::build(look))
+    }
+
+    fn build(look: Look) -> Self {
+        let mut theme = if look.light {
+            Self::light_base()
         } else {
-            Self::zeron_dark()
+            Self::dark_base()
         };
-        let base = if look.increase_contrast {
-            base.with_increased_contrast()
-        } else {
-            base
-        };
-        let mut theme = base;
+        if look.increase_contrast {
+            theme.increase_contrast = true;
+            theme.faint = theme.muted;
+            theme.border = hairline_for(theme.light, 0.40);
+            theme.hairline = hairline_for(theme.light, 0.30);
+        }
         theme.reduce_transparency = look.reduce_transparency;
+        theme.standard_density = look.standard_density;
+        theme.shades = theme.shades();
         theme
     }
 
@@ -186,6 +206,7 @@ impl Theme {
             light: self.light,
             increase_contrast: self.increase_contrast,
             reduce_transparency: self.reduce_transparency,
+            standard_density: self.standard_density,
         }
     }
 
@@ -193,7 +214,7 @@ impl Theme {
     pub fn input_colors(&self) -> crate::text_input::InputColors {
         crate::text_input::InputColors {
             text: self.text,
-            placeholder: self.faint,
+            placeholder: self.text_on(Text::Placeholder, Surface::SEARCH_FIELD),
             cursor: self.accent,
             selection: self.accent.opacity(0.35),
         }
@@ -201,40 +222,43 @@ impl Theme {
 
     /// This palette for macOS's Increase contrast: faint text as strong as muted, and edges
     /// that keep WCAG's 3:1 for non-text against the shell (the default 8% hairline is nearer 1.2:1).
-    pub fn with_increased_contrast(mut self) -> Self {
-        self.increase_contrast = true;
-        self.faint = self.muted;
-        self.border = hairline_for(self.light, 0.40);
-        self.hairline = hairline_for(self.light, 0.30);
-        self
+    #[cfg(test)]
+    pub fn with_increased_contrast(self) -> Self {
+        Self::resolve(Look {
+            increase_contrast: true,
+            ..self.look()
+        })
     }
 
     /// Small secondary text (host addresses, section labels): the dimmest `muted` that still
-    /// keeps 4.5:1 on the shell and popup. Full strength under Increase contrast and on a
-    /// standard-density display, where thin grayscale text needs the extra step.
+    /// keeps 4.5:1 on every surface that lists it. Full strength under Increase contrast and
+    /// on a standard-density display.
     pub fn secondary(&self) -> Hsla {
-        if self.increase_contrast || low_dpi() {
-            return self.muted;
-        }
-        let (shell, popup) = (rgb_u32(self.shell), rgb_u32(self.popup));
-        (12..=20)
-            .map(|step| flatten(self.muted.opacity(step as f32 * 0.05), self.shell))
-            .find(|c| {
-                let c = rgb_u32(*c);
-                [shell, popup]
-                    .iter()
-                    .all(|s| contrast_ratio(c, *s) >= SECONDARY_CONTRAST)
-            })
-            .unwrap_or(self.muted)
+        self.shades.secondary
+    }
+
+    /// The light palette.
+    #[cfg(test)]
+    pub fn zeron_light() -> Self {
+        Self::resolve(Look {
+            light: true,
+            ..Look::default()
+        })
+    }
+
+    /// The dark palette.
+    pub fn zeron_dark() -> Self {
+        Self::resolve(Look::default())
     }
 
     /// zeron `zeron_light` (crates/theme/src/builtins.rs:273-304); washes, hairlines and the
     /// popup from crates/ui/src/theme.rs:1715-1733 (`popup` is the variant's `card`, #ffffff).
-    pub fn zeron_light() -> Self {
+    fn light_base() -> Self {
         Self {
             light: true,
             increase_contrast: false,
             reduce_transparency: false,
+            standard_density: false,
             shell: hex(0xf3f3f5),
             text: hex(0x303035),
             muted: hex(0x62626a),
@@ -245,19 +269,21 @@ impl Theme {
             danger: hex(0xdc2626),
             warning: hex(0xb45309),
             border: hairline_for(true, 0.08),
-            row_active: wash_for(true, 0.10),
+            row_active: wash_for(true, 0.09),
             row_hover: wash_for(true, 0.05),
             hairline: hairline_for(true, 0.06),
             popup: hex(0xffffff),
             terminal_background: hex(0xfafafa),
+            shades: surface::Shades::UNSET,
         }
     }
 
-    pub fn zeron_dark() -> Self {
+    fn dark_base() -> Self {
         Self {
             light: false,
             increase_contrast: false,
             reduce_transparency: false,
+            standard_density: false,
             shell: hex(0x0d0d0d),
             text: hex(0xe8e8ea),
             muted: hex(0xa9a9ae),
@@ -273,6 +299,7 @@ impl Theme {
             hairline: hairline_for(false, 0.06),
             popup: hsla(0.0, 0.0, 0.09, 1.0),
             terminal_background: hex(0x090909),
+            shades: surface::Shades::UNSET,
         }
     }
 
@@ -342,7 +369,7 @@ impl Theme {
     /// is used. Only macOS blurs what is
     /// behind the window; elsewhere the window is opaque, so the shell colour it is.
     pub fn surface(&self) -> Hsla {
-        if low_dpi() || !BLURS_BEHIND || self.reduce_transparency {
+        if self.standard_density || !BLURS_BEHIND || self.reduce_transparency {
             self.shell
         } else {
             self.glass()

@@ -279,6 +279,8 @@ impl FilesPanel {
             .into_any_element()
     }
 
+    /// A name being typed. It is always on a picked row, so it takes no fill of its own: a
+    /// field fill over the active fill is a surface where muted placeholder text falls short.
     fn edit_field(&self, input: Entity<TextInput>) -> AnyElement {
         let t = self.theme;
         div()
@@ -291,7 +293,6 @@ impl FilesPanel {
             .rounded(px(5.))
             .border_1()
             .border_color(t.accent)
-            .bg(t.row_hover)
             .overflow_hidden()
             .child(input)
             .into_any_element()
