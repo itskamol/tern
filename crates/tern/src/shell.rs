@@ -133,6 +133,9 @@ mod import_ui;
 #[cfg(test)]
 #[path = "shell_pane_host_tests.rs"]
 mod pane_host_tests;
+#[cfg(test)]
+#[path = "shell_pane_names_tests.rs"]
+mod pane_names_tests;
 #[path = "shell_snippets.rs"]
 mod snippets_ui;
 #[cfg(test)]
@@ -142,6 +145,7 @@ pub(crate) mod testing;
 #[path = "shell_window_tests.rs"]
 mod window_tests;
 
+pub(crate) use agents_ui::route_vault_transitions;
 pub(crate) use hostlist::{FocusHostSearch, RedoHosts, UndoHosts};
 pub(crate) use snippets_ui::ToggleSnippets;
 
@@ -239,7 +243,6 @@ pub(crate) fn open_main_window_in(
                 record_interceptor: None,
                 sync_ui: None,
                 vault_ui: None,
-                last_input: std::time::Instant::now(),
                 activity: messages_ui::ActivityUi::default(),
                 agents: agents_ui::AgentsUi::default(),
                 tab_scroll: tabs::StripScroll::default(),
@@ -312,6 +315,7 @@ pub(crate) fn open_main_window_in(
         .detach();
         shell.attach_updates(cx);
         shell.tell_daily_check(cx);
+        shell.tell_lock_rule(cx);
         shell.join_sync(window, cx);
         shell.attach_activity_log(cx);
         shell.attach_agents(cx);
@@ -320,7 +324,6 @@ pub(crate) fn open_main_window_in(
     // the focused element's path, so the shell itself must be focused for ⌘T to work.
     window.update(cx, |shell, window, cx| window.focus(&shell.focus, cx))?;
     window.update(cx, |shell, window, cx| shell.restore_tabs(window, cx))?;
-    window.update(cx, |shell, _, cx| shell.watch_idle(cx))?;
     Ok(window)
 }
 
@@ -370,8 +373,6 @@ pub struct Shell {
     record_interceptor: Option<Subscription>,
     sync_ui: Option<sync_ui::SyncUi>,
     vault_ui: Option<vault_ui::VaultUi>,
-    /// The last key or mouse input to the window, for the vault's idle lock.
-    last_input: std::time::Instant,
     /// Activity and Alerts raised so far, and the Activity list.
     activity: messages_ui::ActivityUi,
     agents: agents_ui::AgentsUi,

@@ -29,6 +29,7 @@ impl Keeper {
         let Some(typed) = typed else {
             return Self::first_question(Asker::Attempt, cx).task();
         };
+        Self::person_is_here(cx);
         let (since, work) =
             Self::open_off_thread(cx, move |store, path| open_typed(typed, path, store));
         cx.spawn(async move |cx| {

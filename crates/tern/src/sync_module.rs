@@ -19,8 +19,9 @@ use tern_sync::bundle::{self, Remote};
 use tern_vault::Vault;
 
 use crate::activity_log::ActivityLog;
-use crate::keeper::Keeper;
+use crate::keeper::{Began, Keeper, LockRule};
 use crate::saved_connections::SavedConnections;
+use crate::settings::Settings;
 
 #[path = "sync_engine.rs"]
 mod engine;
@@ -311,7 +312,7 @@ impl SyncModule {
         // A copy: the open vault stays in the keeper, so tabs keep reading it while the network
         // is slow, and writes made meanwhile are not lost (see `Keeper::sync_done`).
         let open = Keeper::snapshot(cx);
-        let (opening, since) = (open.is_none(), Keeper::writes(cx));
+        let (opening, began) = (open.is_none(), Keeper::began(cx));
         if open.is_none() && passphrase.is_none() {
             if who.is_person() {
                 Self::alert(
@@ -338,7 +339,7 @@ impl SyncModule {
         cx.spawn(async move |this, cx| {
             let (vault, result) = work.await;
             let _ = this.update(cx, |m, cx| {
-                m.ended(&who, vault, &result, (opening, since), cx);
+                m.ended(&who, vault, &result, (opening, began), cx);
             });
         })
         .detach();
@@ -351,12 +352,12 @@ impl SyncModule {
         who: &Who,
         vault: Option<Vault>,
         result: &Result<Outcome, String>,
-        (opening, since): (bool, u64),
+        (opening, began): (bool, Began),
         cx: &mut Context<Self>,
     ) {
         let reload = matches!(result, Ok(Outcome::Pulled | Outcome::Merged));
         if let Some(v) = vault {
-            Keeper::sync_done(v, opening, reload, since, cx);
+            Keeper::sync_done(v, opening, reload, began, cx);
         }
         self.busy = false;
         self.ask = None;
@@ -437,11 +438,14 @@ impl SyncModule {
         ActivityLog::global(cx).update(cx, |log, cx| log.alert_failed(text, cx));
     }
 
-    /// After a pull: the shortcuts and the catalog are re-read, then subscribers are told.
+    /// After a pull: the shortcuts, the catalog and the vault's lock rule are re-read, then
+    /// subscribers are told. The lock rule is one of the synced settings, and the keeper must
+    /// not hold the old one while no window is open to tell it the new.
     fn reload(&mut self, cx: &mut Context<Self>) {
         if let Some(dir) = &self.dir {
             cx.set_global(crate::keymap::Keymap::load(dir));
             crate::keymap::apply(cx);
+            Keeper::set_lock_rule(LockRule::from(&Settings::load(dir)), cx);
         }
         SavedConnections::global(cx).update(cx, |saved, cx| saved.reload(cx));
         cx.emit(SyncEvent::Changed);

@@ -2066,3 +2066,85 @@ fn agent_command_run_with_no_window_is_recorded_in_activity_log() {
         Some("Claude Code ran command on staging (exit 0)")
     );
 }
+
+/// An Agent's request is not the person's input: a command run through the real MCP path under a
+/// Grant, four minutes into a five-minute idle time, leaves the vault to lock a minute later.
+#[cfg(unix)]
+#[test]
+fn an_agents_request_does_not_push_back_the_idle_lock() {
+    use crate::keeper::LockRule;
+
+    let dir = tempfile::tempdir().unwrap();
+    let user_key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let key_server =
+        TestSshServer::start(ServerAuth::PublicKey(user_key.public_key().clone()), |_| {
+            ExecReply::ok("vault-ok\n")
+        });
+    let known_hosts = key_server.write_known_hosts(dir.path());
+    let vault_conn = Connection {
+        name: "vault-host".into(),
+        host: "127.0.0.1".into(),
+        port: key_server.port,
+        user: "deploy".into(),
+        vault_key: Some("deploy-key".into()),
+        ..Connection::default()
+    };
+    let mut app = TestApp::new();
+    app.update(|cx| {
+        SshRuntime::install(cx).unwrap();
+        let mut vault = Vault::new(SecretString::from("master-pass"));
+        let pem = user_key
+            .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+            .unwrap();
+        vault.set(
+            Key::SshKey {
+                name: "deploy-key".into(),
+            },
+            SecretString::from(pem.to_string()),
+        );
+        let path = dir.path().join("vault.age");
+        std::fs::write(&path, b"locked fixture").unwrap();
+        Keeper::install_at(path, cx);
+        Keeper::adopt(vault, cx);
+        let rule = LockRule {
+            minutes: 5,
+            on_sleep: true,
+        };
+        Keeper::set_lock_rule(rule, cx);
+        Keeper::person_was_active(cx.background_executor().now(), cx);
+    });
+    let conns = vec![vault_conn];
+    let rig = CoordinatorRig::install(
+        &mut app,
+        dir.path().to_path_buf(),
+        known_hosts,
+        conns.clone(),
+    );
+    app.update(|cx| rig.coordinator.update(cx, |c, cx| c.grant_all(&conns, cx)));
+    let mcp = McpHarness::start(socket_path(dir.path()), &app);
+
+    app.advance_clock(Duration::from_secs(4 * 60));
+    mcp.send(json!({
+        "jsonrpc": "2.0",
+        "id": "idle-1",
+        "method": "tools/call",
+        "params": {
+            "name": "run_command",
+            "arguments": { "host": "vault-host", "command": "id" }
+        }
+    }));
+    let ran = mcp.recv_id("idle-1", &app);
+    assert!(
+        ran.to_string().contains("vault-ok"),
+        "the command ran: {ran}"
+    );
+    assert!(app.update(|cx| Keeper::len(cx).is_some()), "still open");
+
+    app.advance_clock(Duration::from_secs(60));
+    app.run_until_parked();
+
+    assert!(
+        app.update(|cx| Keeper::len(cx).is_none()),
+        "five minutes since the person's last input, whatever the Agent did"
+    );
+}

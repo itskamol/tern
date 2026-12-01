@@ -228,9 +228,9 @@ fn work_waiting_on_a_keychain_read_is_handed_back_when_it_answers() {
 
 /// Regression test for the production crash `cannot update tern::shell::Shell while it is already
 /// being updated`: `Shell` subscribes to `Keeper` transitions via `weak_shell.update(...)`, and
-/// `Shell` itself calls `Keeper::lock` (idle lock, Lock now, sleep/screen-lock), `Keeper::put`
-/// (create vault), `Keeper::adopt` (save connection), and `Keeper::sync_done` from inside an
-/// active `Entity<Shell>::update`.
+/// `Shell` itself calls `Keeper::lock` (Lock now, the Mac sleeping or its screen locking) and
+/// `Keeper::adopt` (save connection) from inside an active `Entity<Shell>::update`, and a vault
+/// handed back there (`Keeper::put`) announces itself the same way.
 #[test]
 fn transitions_triggered_inside_a_subscribed_entity_update_do_not_reenter_the_entity() {
     struct Subscribed {
@@ -250,7 +250,7 @@ fn transitions_triggered_inside_a_subscribed_entity_update_do_not_reenter_the_en
         })
     });
 
-    // Mirrors `Shell::watch_idle`, `Shell::lock_vault`, and `Shell::lock_vault_for`.
+    // As `Shell::lock_vault` (Lock now) and `Shell::lock_vault_for` (the Mac sleeps) do.
     app.update(|cx| {
         entity.update(cx, |_, cx| {
             assert!(Keeper::lock(cx));
@@ -261,7 +261,7 @@ fn transitions_triggered_inside_a_subscribed_entity_update_do_not_reenter_the_en
         vec![(VaultTransition::Locked, false)]
     );
 
-    // Mirrors `Shell::create_vault`, `Shell::save_connection`, and `Shell::sync_vault`.
+    // As a vault handed back inside the update does (`Keeper::put`).
     app.update(|cx| {
         entity.update(cx, |_, cx| {
             Keeper::put(vault_with("b"), cx);

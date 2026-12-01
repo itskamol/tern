@@ -112,6 +112,7 @@ impl Shell {
         self.reapply(old.reapply(&self.settings), cx);
         self.tell_sync(cx);
         self.tell_daily_check(cx);
+        self.tell_lock_rule(cx);
         cx.notify();
     }
 

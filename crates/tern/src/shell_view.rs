@@ -210,12 +210,10 @@ impl Render for Shell {
         let handle = (!collapsed && self.sidebar_tween.is_none()).then(|| self.resize_handle(cx));
         let root = div()
             .track_focus(&self.focus)
-            .capture_key_down(cx.listener(|s, _, _, _| s.last_input = std::time::Instant::now()))
-            .capture_any_mouse_down(
-                cx.listener(|s, _, _, _| s.last_input = std::time::Instant::now()),
-            )
-            .on_mouse_move(cx.listener(|s, _, _, _| s.last_input = std::time::Instant::now()))
-            .on_scroll_wheel(cx.listener(|s, _, _, _| s.last_input = std::time::Instant::now()))
+            .capture_key_down(cx.listener(|s, _, _, cx| s.note_input(cx)))
+            .capture_any_mouse_down(cx.listener(|s, _, _, cx| s.note_input(cx)))
+            .on_mouse_move(cx.listener(|s, _, _, cx| s.note_input(cx)))
+            .on_scroll_wheel(cx.listener(|s, _, _, cx| s.note_input(cx)))
             .size_full()
             .relative()
             .flex()

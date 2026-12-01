@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use gpui::{App, AppContext, Global, Task};
 use tern_ssh::SecretString;
@@ -26,6 +25,12 @@ use crate::vault_pin;
 // keeper's own fields, so they are its child.
 #[path = "keeper_ops.rs"]
 mod ops;
+
+// When the vault locks by itself: the lock rule, the person's last input, the idle question.
+#[path = "keeper_lock_rule.rs"]
+mod lock_rule;
+use lock_rule::IdleWatch;
+pub use lock_rule::LockRule;
 
 // The unlock attempt, which asks the keeper's gate and keeps what opens the vault.
 #[path = "keeper_attempt.rs"]
@@ -62,9 +67,20 @@ pub struct Keeper {
     /// How many times a lock was asked for, open vault or not: an open that began before one
     /// is stale and must not reopen the vault.
     locks: u64,
+    /// The lock rule and the person's last input: see [`Keeper::lock_if_idle`].
+    idle: IdleWatch,
 }
 
 impl Global for Keeper {}
+
+/// What a sync notes of the keeper when it begins: see [`Keeper::began`].
+#[derive(Debug, Clone, Copy)]
+pub struct Began {
+    /// How many writes were asked for: a different count later means the open vault was edited.
+    writes: u64,
+    /// How many locks were asked for: a different count later means one came in meanwhile.
+    locks: u64,
+}
 
 /// Runs `write` only if no newer write (higher `ticket`) has already run; `None` when skipped.
 fn ordered<T>(written: &Mutex<u64>, ticket: u64, write: impl FnOnce() -> T) -> Option<T> {
@@ -130,19 +146,24 @@ impl Keeper {
             listeners: Vec::new(),
             pin: false,
             locks: 0,
+            idle: IdleWatch::default(),
         });
     }
 
     /// Registers a listener invoked on every [`VaultTransition`] (`Unlocked` or `Locked`).
     ///
     /// Delivery is deferred via [`App::defer`] so transitions triggered inside an entity update
-    /// (such as `Shell` locking the vault on idle or sleep) never re-enter that entity while it
-    /// is still leased.
+    /// (such as `Shell` locking the vault on Lock now or when the Mac sleeps) never re-enter
+    /// that entity while it is still leased.
     pub fn subscribe(cx: &mut App, listener: impl FnMut(VaultTransition, &mut App) + 'static) {
         cx.global_mut::<Self>().listeners.push(Box::new(listener));
     }
 
     fn emit(transition: VaultTransition, cx: &mut App) {
+        match transition {
+            VaultTransition::Unlocked => Self::set_idle_check(cx),
+            VaultTransition::Locked => Self::end_idle_check(cx),
+        }
         cx.defer(move |cx| {
             if !cx.has_global::<Self>() {
                 return;
@@ -177,6 +198,7 @@ impl Keeper {
             // From the local mark, not the Keychain item: reading that asks macOS first.
             pin: crate::settings::dir().is_some_and(|d| crate::vault_pin::marked(&d)),
             locks: 0,
+            idle: IdleWatch::default(),
         });
     }
 
@@ -255,6 +277,7 @@ impl Keeper {
         if !Self::click_can_recover(cx) {
             return false;
         }
+        Self::person_is_here(cx);
         cx.global_mut::<Self>().gate.allow_explicit_retry();
         Self::keychain_then(cx, then)
     }
@@ -263,9 +286,15 @@ impl Keeper {
     /// passphrase and opens the vault off the UI thread, then runs `then`. Returns `true` when
     /// `then` will run once the attempt resolves, whether this call started it or joined one in
     /// flight; the vault is in the keeper by then if it opened. Returns `false` when the Keychain
-    /// is not to be asked (off, already asked this run, nothing to open) and `then` is dropped:
-    /// the caller prompts as usual. A missing item, a refusal or a stale passphrase say nothing.
+    /// is not to be asked (off, already asked this run, nothing to open, or the person has been
+    /// away for the idle time) and `then` is dropped: the caller prompts as usual. A missing
+    /// item, a refusal or a stale passphrase say nothing.
     fn keychain_then(cx: &mut App, then: impl FnOnce(&mut App, bool) + 'static) -> bool {
+        // The read needs nobody at the Mac. Once the idle time has passed since the person's
+        // last input it is not made, and the run's one try is kept for when they are back.
+        if Self::person_is_away(cx) {
+            return false;
+        }
         let locked = Self::locked(cx);
         let k = cx.global_mut::<Self>();
         if k.path.is_none() {
@@ -303,10 +332,6 @@ impl Keeper {
         for waiter in waiters {
             waiter(cx, read.refused);
         }
-    }
-
-    pub fn path(cx: &App) -> Option<PathBuf> {
-        cx.global::<Self>().path.clone()
     }
 
     /// The settings folder: the vault file's, where the PIN's attempt count and mark live.
@@ -366,23 +391,42 @@ impl Keeper {
     fn put_keeping_copy(vault: Vault, cx: &mut App) -> Result<(), String> {
         let k = cx.global_mut::<Self>();
         let was_closed = k.open.is_none();
-        let stored = if store_due(
-            k.keychain,
-            k.keychain_current,
-            k.gate.refused,
-            k.gate.busy(),
-        ) {
-            k.store
-                .store_passphrase(vault.passphrase())
-                .inspect(|()| k.keychain_current = true)
-        } else {
-            Ok(())
-        };
+        let stored = k.store_copy(&vault);
         k.open = Some(vault);
         if was_closed {
             Self::emit(VaultTransition::Unlocked, cx);
         }
         stored
+    }
+
+    /// [`Keeper::put_keeping_copy`] for a vault made by work that began when the lock count was
+    /// `since`. A lock that came in since keeps a shut vault shut: the Keychain item is brought
+    /// up to date all the same, and the vault is dropped, which wipes it. A vault open now
+    /// (unlocked again meanwhile) is replaced as ever.
+    fn put_unless_locked(vault: Vault, since: u64, cx: &mut App) -> Result<(), String> {
+        let k = cx.global_mut::<Self>();
+        if k.locks != since && k.open.is_none() {
+            k.store_copy(&vault)
+        } else {
+            Self::put_keeping_copy(vault, cx)
+        }
+    }
+
+    /// Writes `vault`'s passphrase to the Keychain when that is due: the opt-in is on, the item
+    /// is not current, and a refusal or a read in flight does not make a second dialog.
+    fn store_copy(&mut self, vault: &Vault) -> Result<(), String> {
+        if store_due(
+            self.keychain,
+            self.keychain_current,
+            self.gate.refused,
+            self.gate.busy(),
+        ) {
+            self.store
+                .store_passphrase(vault.passphrase())
+                .inspect(|()| self.keychain_current = true)
+        } else {
+            Ok(())
+        }
     }
 
     /// Keeps a vault opened or created away from the keeper (a typed passphrase, a new vault),
@@ -406,20 +450,26 @@ impl Keeper {
         cx.global::<Self>().open.as_ref().map(Vault::snapshot)
     }
 
-    /// How many writes were asked for so far: compare before and after to tell whether the
-    /// open vault changed meanwhile.
-    pub fn writes(cx: &App) -> u64 {
-        cx.global::<Self>().ticket
+    /// The keeper as a sync finds it when it begins: handed back to [`Keeper::sync_done`] to tell
+    /// what happened to the vault while the sync ran.
+    pub fn began(cx: &App) -> Began {
+        let k = cx.global::<Self>();
+        Began {
+            writes: k.ticket,
+            locks: k.locks,
+        }
     }
 
     /// Takes back the vault a sync ends with. `opened` is true when the sync unlocked the vault
     /// itself (it was locked when the sync began), `downloaded` when the vault is the remote's
-    /// and has replaced the file, and `since` is [`Keeper::writes`] when the sync began.
-    pub fn sync_done(vault: Vault, opened: bool, downloaded: bool, since: u64, cx: &mut App) {
+    /// and has replaced the file, and `began` is [`Keeper::began`] from when the sync began. A
+    /// vault the sync opened is kept unless a lock came in since: it stays shut then.
+    pub fn sync_done(vault: Vault, opened: bool, downloaded: bool, began: Began, cx: &mut App) {
         let k = cx.global::<Self>();
         if k.open.is_none() {
-            // Locked meanwhile (idle lock, Lock now): the sync's own copy does not reopen it.
-            if opened {
+            // Locked meanwhile (idle lock, Lock now): the sync's own copy does not reopen it,
+            // not even one it opened itself when a lock came in after it began.
+            if opened && k.locks == began.locks {
                 Self::put(vault, cx);
             }
             return;
@@ -427,7 +477,7 @@ impl Keeper {
         if !downloaded {
             return;
         }
-        if k.ticket == since {
+        if k.ticket == began.writes {
             Self::put(vault, cx);
             return;
         }
@@ -512,11 +562,6 @@ impl Keeper {
     }
 }
 
-/// Whether a vault idle for `idle` should lock; `minutes` is the setting, 0 meaning never.
-pub fn idle_expired(idle: Duration, minutes: u32) -> bool {
-    minutes > 0 && idle >= Duration::from_secs(u64::from(minutes) * 60)
-}
-
 /// The idle-lock choice `delta` steps from `current` along the settings choices; stays at the
 /// ends.
 pub fn step_lock(current: u32, delta: isize) -> u32 {
@@ -533,16 +578,6 @@ pub fn step_lock(current: u32, delta: isize) -> u32 {
 mod tests {
     use super::*;
     use crate::keeper_store::MemoryStore;
-
-    #[test]
-    fn locks_only_after_the_whole_idle_period_and_never_when_off() {
-        let m = |n: u64| Duration::from_secs(n * 60);
-        assert!(!idle_expired(m(14), 15));
-        assert!(idle_expired(m(15), 15));
-        assert!(idle_expired(m(90), 5));
-        assert!(!idle_expired(m(10_000), 0));
-        assert!(!idle_expired(Duration::ZERO, 5));
-    }
 
     #[test]
     fn the_lock_stepper_walks_the_choices_and_stops_at_the_ends() {
@@ -590,6 +625,7 @@ mod tests {
                 listeners: Vec::new(),
                 pin: false,
                 locks: 0,
+                idle: IdleWatch::default(),
             })
         });
         (app, dir)
@@ -629,11 +665,11 @@ mod tests {
     #[test]
     fn a_sync_s_download_replaces_the_vault_only_if_nothing_was_written_meanwhile() {
         let (mut app, _dir) = keeper(Some(vault_with("local")));
-        let since = app.update(|cx| Keeper::writes(cx));
+        let since = app.update(|cx| Keeper::began(cx));
         app.update(|cx| Keeper::sync_done(vault_with("remote"), false, true, since, cx));
         assert!(has(&mut app, "remote") && !has(&mut app, "local"));
 
-        let since = app.update(|cx| Keeper::writes(cx));
+        let since = app.update(|cx| Keeper::began(cx));
         app.update(|cx| {
             Keeper::store(login("typed"), SecretString::from("pw".to_owned()), cx);
             Keeper::sync_done(vault_with("newer"), false, true, since, cx);
@@ -643,16 +679,35 @@ mod tests {
     }
 
     #[test]
-    fn a_sync_never_reopens_a_vault_locked_while_it_ran_unless_it_opened_it() {
+    fn a_sync_never_reopens_a_vault_locked_while_it_ran() {
         let (mut app, _dir) = keeper(Some(vault_with("a")));
         app.update(|cx| {
-            let since = Keeper::writes(cx);
+            let began = Keeper::began(cx);
             Keeper::lock(cx);
-            Keeper::sync_done(vault_with("a"), false, false, since, cx);
+            Keeper::sync_done(vault_with("a"), false, false, began, cx);
             assert!(Keeper::lookup(&login("a"), cx).is_none());
-            Keeper::sync_done(vault_with("a"), true, false, since, cx);
+        });
+    }
+
+    #[test]
+    fn a_sync_that_opened_the_vault_keeps_it_unless_a_lock_came_in_since() {
+        let (mut app, _dir) = keeper(Some(vault_with("a")));
+        app.update(|cx| {
+            // Began on a locked vault, which the sync opened with the passphrase it was given.
+            Keeper::lock(cx);
+            let began = Keeper::began(cx);
+            Keeper::sync_done(vault_with("a"), true, false, began, cx);
         });
         assert!(has(&mut app, "a"));
+
+        app.update(|cx| {
+            Keeper::lock(cx);
+            let began = Keeper::began(cx);
+            Keeper::lock(cx);
+            Keeper::sync_done(vault_with("b"), true, false, began, cx);
+            assert!(Keeper::lookup(&login("b"), cx).is_none());
+        });
+        assert!(!has(&mut app, "b"));
     }
 
     #[test]
@@ -701,3 +756,7 @@ mod recovery_tests;
 #[cfg(test)]
 #[path = "keeper_ops_tests.rs"]
 mod ops_tests;
+
+#[cfg(test)]
+#[path = "keeper_idle_tests.rs"]
+mod idle_tests;

@@ -421,6 +421,28 @@ fn a_background_sync_with_the_vault_locked_never_asks_for_the_passphrase() {
     );
 }
 
+#[test]
+fn a_sync_that_opens_the_vault_leaves_it_locked_when_a_lock_comes_in_while_it_runs() {
+    let hub = Hub::default();
+    let mut a = Mac::new(&hub);
+    a.sync_now();
+    assert_eq!(
+        a.app.read(Keeper::len),
+        Some(0),
+        "the sync opened the vault"
+    );
+
+    a.app.update(Keeper::lock);
+    let module = a.module.clone();
+    a.app.update(|cx| {
+        module.update(cx, |m, cx| m.sync_now(PASS, cx));
+        Keeper::lock(cx);
+    });
+    a.app.run_until_parked();
+    assert!(!a.busy(), "the sync ended");
+    assert_eq!(a.app.read(Keeper::len), None);
+}
+
 /// A conflict over two items, one answer each; returns the Mac in conflict and the other one.
 fn in_conflict(hub: &Hub) -> (Mac, tempfile::TempDir) {
     let (mut a, b) = two_in_step(hub);
@@ -603,4 +625,35 @@ fn an_automatic_sync_with_the_vault_locked_records_waiting_for_vault() {
     a.with(|m, cx| m.configure(true, Some("git@example.test:tern.git".into()), cx));
     a.polls(1);
     assert_eq!(a.outcome(), SyncOutcome::WaitingForVault);
+}
+
+#[test]
+fn a_background_sync_that_changed_the_idle_time_tells_the_keeper_with_no_window() {
+    use crate::keeper::LockRule;
+    use crate::settings::Settings;
+
+    let hub = Hub::default();
+    let (mut a, b) = two_in_step(&hub);
+    let rule = |a: &mut Mac| a.app.read(Keeper::lock_rule);
+    assert_eq!(rule(&mut a), LockRule::default());
+
+    // Another Mac changes the idle time and the sleep lock.
+    Settings {
+        vault_lock_minutes: 5,
+        vault_lock_on_sleep: false,
+        ..Settings::default()
+    }
+    .save(b.path())
+    .unwrap();
+    assert_eq!(Mac::other_mac(&hub, b.path()), Ok(Outcome::Pushed));
+
+    a.background();
+
+    assert_eq!(
+        rule(&mut a),
+        LockRule {
+            minutes: 5,
+            on_sleep: false
+        }
+    );
 }
