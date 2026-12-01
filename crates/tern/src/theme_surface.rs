@@ -82,6 +82,8 @@ walked! {
         /// The active fill over the hover fill: a Tab's badge on a Tab under the pointer, the
         /// Send to… button under the pointer on a Files row.
         HoverBadge,
+        /// The active fill over the drop target: a Tab's badge on a Tab a drag would land on.
+        DropBadge,
         /// The hover fill over the hover fill: the Send to… button on a Files row under the
         /// pointer, a Tab's close button under the pointer on a Tab under it too.
         DoubleHover,
@@ -145,6 +147,7 @@ impl Fill {
             | Fill::CardControl
             | Fill::Badge
             | Fill::HoverBadge
+            | Fill::DropBadge
             | Fill::DoubleHover
             | Fill::HoverOnActive
             | Fill::Control
@@ -177,6 +180,7 @@ impl Fill {
             Fill::Badge => Some(Fill::Active),
             Fill::ClipboardControl => Some(Fill::ClipboardRow),
             Fill::HoverBadge => Some(Fill::Hover),
+            Fill::DropBadge => Some(Fill::DropTarget),
             Fill::UploadPicked => Some(Fill::Upload),
             Fill::DoubleHover => Some(Fill::Hover),
             Fill::HoverOnActive => Some(Fill::Active),
@@ -410,6 +414,7 @@ impl Theme {
             | Fill::ButtonHover
             | Fill::Badge
             | Fill::HoverBadge
+            | Fill::DropBadge
             | Fill::UploadPicked => self.row_active,
             Fill::Card => self.ink(0.045),
             Fill::Control => self.ink(0.11),

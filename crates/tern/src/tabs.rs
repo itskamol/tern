@@ -498,14 +498,33 @@ fn tab_label(tab: &TabInfo) -> String {
     label
 }
 
+/// What a Tab's badge is drawn on: at rest, under the pointer, and under a drag that would land
+/// on its Tab, where the badge's active fill lies on the drop target.
+fn badge_surfaces(active: bool) -> [Surface; 3] {
+    let on = |fill| Surface::on(Ground::Window, fill);
+    if active {
+        [on(Fill::Badge), on(Fill::Badge), on(Fill::DropBadge)]
+    } else {
+        [on(Fill::Active), on(Fill::HoverBadge), on(Fill::DropBadge)]
+    }
+}
+
+/// A badge's words on each of [`badge_surfaces`]: main, but muted on an inactive Tab at rest.
+/// Muted cannot hold on the drop target, so a drag over the Tab makes them main, as it does
+/// the Tab's words and its close mark.
+fn badge_colors(active: bool, t: &Theme) -> [Hsla; 3] {
+    let [rest, pointed, dropped] = badge_surfaces(active);
+    let resting = if active { Text::Main } else { Text::Muted };
+    [
+        t.text_on(resting, rest),
+        t.text_on(Text::Main, pointed),
+        t.text_on(Text::Main, dropped),
+    ]
+}
+
 /// A small note on a tab's pill: how many more panes it holds, or that one is zoomed.
 fn badge(text: SharedString, active: bool, t: &Theme) -> impl IntoElement + use<> {
-    let hover_text = t.text_on(Text::Main, Surface::on(Ground::Window, Fill::HoverBadge));
-    let color = if active {
-        t.text_on(Text::Main, Surface::on(Ground::Window, Fill::Badge))
-    } else {
-        t.text_on(Text::Muted, Surface::on(Ground::Window, Fill::Active))
-    };
+    let [color, hover_text, on_drop] = badge_colors(active, t);
     div()
         .flex_none()
         .px(px(5.))
@@ -516,6 +535,8 @@ fn badge(text: SharedString, active: bool, t: &Theme) -> impl IntoElement + use<
         .when(!active, |el| {
             el.group_hover("tab", move |s| s.text_color(hover_text))
         })
+        .group_drag_over::<DraggedTab>("tab", move |s| s.text_color(on_drop))
+        .group_drag_over::<DraggedRows>("tab", move |s| s.text_color(on_drop))
         .text_size(px(10.))
         .child(text)
 }

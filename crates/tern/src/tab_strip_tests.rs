@@ -1,4 +1,4 @@
-use super::{Heading, TabInfo, reorder, step, tab_dots, tab_label};
+use super::{Heading, TabInfo, badge_colors, badge_surfaces, reorder, step, tab_dots, tab_label};
 use crate::indicator::Dot;
 
 #[test]
@@ -149,4 +149,18 @@ fn stepping_wraps_both_ways() {
     assert_eq!(step(2, 3, 1), 0);
     assert_eq!(step(0, 3, -1), 2);
     assert_eq!(step(0, 0, 1), 0);
+}
+
+#[test]
+fn a_badge_holds_on_its_tab_at_rest_under_the_pointer_and_under_a_drag() {
+    use crate::theme::tests::{every_look, ratio_on};
+    for t in every_look() {
+        for active in [true, false] {
+            let surfaces = badge_surfaces(active);
+            for (color, on) in badge_colors(active, &t).into_iter().zip(surfaces) {
+                let r = ratio_on(&t, color, on);
+                assert!(r >= 4.5, "{:?} active {active} {on:?}: {r:.2}", t.look());
+            }
+        }
+    }
 }
