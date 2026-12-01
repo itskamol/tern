@@ -60,6 +60,8 @@ mod password_command;
 mod picker;
 mod platform;
 mod saved_connections;
+#[cfg(test)]
+mod seal_cost_tests;
 mod session;
 mod session_log;
 mod settings;

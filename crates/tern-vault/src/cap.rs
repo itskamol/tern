@@ -1,8 +1,33 @@
-//! The most scrypt work tern accepts on read: [`crate::WORK_FACTOR`], the one it writes.
+//! The most scrypt work tern accepts on read: [`crate::WORK_FACTOR`], the one it writes. Also
+//! what a build writes at, which only a test build lowers.
 
 use age::secrecy::SecretString;
 
 use crate::{VaultError, WORK_FACTOR};
+
+// The `cheap-seals` feature lowers what is written, so it exists only in a build that is not
+// shipped: a build with debug assertions off (a release build) refuses it rather than seal
+// cheaply. `scripts/check-craft.sh` keeps the feature out of every `[dependencies]` table.
+#[cfg(all(feature = "cheap-seals", not(debug_assertions)))]
+compile_error!(
+    "the `cheap-seals` feature seals at a work factor no shipped tern may use: it is for \
+     dev-dependencies, and a build without debug assertions refuses it"
+);
+
+/// log2(N) of a test's seals: well under a millisecond, and still a valid scrypt run.
+const CHEAP: u8 = 4;
+
+/// What a new file is sealed at, given the `real` work factor of what is sealed: `real`, except
+/// that a build of another crate's tests (the `cheap-seals` feature) seals at [`CHEAP`]. This
+/// crate's own tests (`cfg(test)`) keep the real one, however the features unify, so they can
+/// say what a shipped tern writes. What a read accepts is [`WORK_FACTOR`] either way.
+pub(crate) const fn sealed_at(real: u8) -> u8 {
+    if cfg!(all(feature = "cheap-seals", not(test))) {
+        CHEAP
+    } else {
+        real
+    }
+}
 
 /// The age identity every scrypt read goes through: it refuses, before scrypt runs, a file whose
 /// header asks for more than [`WORK_FACTOR`].

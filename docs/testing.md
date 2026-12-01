@@ -138,6 +138,14 @@ does not. See `docs/ui.md` and the project memory on verifying by eye.
 - **gpui's test API** is not documented beyond its source, which cargo has already fetched:
   `ls -d ~/.cargo/registry/src/*/gpui-pre-*/src`, then `app/test_app.rs` and
   `app/test_context.rs`.
+- **Sealing is cheap in `tern`'s tests.** `tern`'s dev-dependencies turn on `tern-vault`'s
+  `cheap-seals`, so a vault, a PIN's sealed passphrase or a sync bundle that a test or the code
+  under test seals asks for scrypt 2^4, not 2^18 (`seal_cost_tests.rs`). A read still accepts at
+  most 2^18. `tern-vault`'s own tests keep the real work factor, however the features unify
+  (`work_cap_tests.rs`). Only a `[dev-dependencies]` table may name the feature
+  (`scripts/check-craft.sh`), and a build without debug assertions refuses it. A tool built from
+  `tern`'s examples gets the feature too: the one that must write a real vault lives in
+  `tern-vault`.
 - **Slow under load.** Three Session scenario tests wait on real time and can fail while the
   machine builds something else: `nothing_typed_at_a_password_prompt_is_recorded_shown_or_not`,
   `fill_with_a_locked_vault_asks_the_pin_first_and_a_wrong_one_again` and

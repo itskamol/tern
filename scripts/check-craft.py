@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rules 6 to 8 of scripts/check-craft.sh: three things a reviewer used to find by reading.
+"""Rules 6 to 9 of scripts/check-craft.sh: four things a reviewer used to find by reading.
 
 Test code is a *_tests.rs file, a file under tests/, or what follows `#[cfg(test)] mod` (or a
 longer form such as `#[cfg(all(test, unix))] mod`) in any other file.
@@ -14,6 +14,12 @@ longer form such as `#[cfg(all(test, unix))] mod`) in any other file.
 8. A type holding a secret keeps `Debug` out (CRAFT.md): no `#[derive(.. Debug ..)]` on a type
    with a field named passphrase, password, secret, pin or token that is a plain string. A
    `SecretString` hides itself and is fine.
+
+9. The `cheap-seals` feature of tern-vault, which seals at a work factor no shipped tern may
+   use, is named in a Cargo.toml only by a `[dev-dependencies]` table (or its target-specific
+   form) and by its own line in tern-vault's `[features]`. Never a `[dependencies]` or
+   `[build-dependencies]` table, `[workspace.dependencies]`, another crate's `[features]`
+   (which would make it a flag of a shipped build) or `default`.
 
 Run from the repository root. Prints one line per break and exits 1 when there is one.
 """
@@ -81,9 +87,39 @@ def check(path):
     return found
 
 
+CHEAP = "cheap-seals"
+TABLE = re.compile(r"\s*\[+\s*([^\]]+?)\s*\]+")
+# `[dev-dependencies]`, `[target.'cfg(unix)'.dev-dependencies]`, `[dev-dependencies.tern-vault]`.
+DEV_TABLE = re.compile(r"^(target\..+\.)?dev-dependencies(\.[^.]+)?$")
+
+
+def check_manifest(path):
+    """Rule 9 on one Cargo.toml: each line that names the feature, with the table it is in."""
+    owner = path.endswith("crates/tern-vault/Cargo.toml")
+    table = ""
+    found = []
+    for n, line in enumerate(open(path, encoding="utf-8").read().split("\n"), 1):
+        header = TABLE.match(line)
+        if header:
+            table = header.group(1)
+        code = line.split("#", 1)[0]
+        if CHEAP not in code:
+            continue
+        defines = owner and table == "features" and re.match(rf"\s*{CHEAP}\s*=\s*\[\s*\]", code)
+        if not (defines or DEV_TABLE.match(table)):
+            found.append(f"{CHEAP} is named outside a dev-dependencies table: {path}:{n} ([{table}])")
+    return found
+
+
 def main():
-    paths = sys.argv[1:] or sorted(glob.glob("crates/**/*.rs", recursive=True))
+    args = sys.argv[1:]
+    paths = [a for a in args if a.endswith(".rs")]
+    manifests = [a for a in args if a.endswith("Cargo.toml")]
+    if not args:
+        paths = sorted(glob.glob("crates/**/*.rs", recursive=True))
+        manifests = ["Cargo.toml", *sorted(glob.glob("crates/*/Cargo.toml"))]
     found = [line for path in paths for line in check(path)]
+    found += [line for path in manifests for line in check_manifest(path)]
     print("\n".join(found), end="\n" if found else "")
     return 1 if found else 0
 

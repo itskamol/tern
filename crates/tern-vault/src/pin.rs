@@ -32,7 +32,7 @@ pub fn problem(pin: &str) -> Option<&'static str> {
 /// # Errors
 /// [`VaultError::Corrupt`] if encryption fails, which would be a bug.
 pub fn wrap(passphrase: &SecretString, pin: &str) -> Result<Vec<u8>, VaultError> {
-    wrap_with(passphrase, pin, WORK_FACTOR)
+    wrap_with(passphrase, pin, crate::cap::sealed_at(WORK_FACTOR))
 }
 
 fn wrap_with(passphrase: &SecretString, pin: &str, work_factor: u8) -> Result<Vec<u8>, VaultError> {

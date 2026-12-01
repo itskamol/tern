@@ -27,6 +27,16 @@ fn asking_for(sealed: &[u8], log_n: u8) -> Vec<u8> {
     .concat()
 }
 
+/// The work factor in `sealed`'s scrypt stanza (`-> scrypt <salt> <log2 N>`).
+fn asked_for(sealed: &[u8]) -> u8 {
+    let tag = b"-> scrypt ";
+    let at = sealed.windows(tag.len()).position(|w| w == tag).unwrap();
+    let line = &sealed[at..];
+    let line = &line[..line.iter().position(|&b| b == b'\n').unwrap()];
+    let log_n = line.rsplit(|&b| b == b' ').next().unwrap();
+    std::str::from_utf8(log_n).unwrap().parse().unwrap()
+}
+
 fn refused(result: &Result<impl Sized, VaultError>, asked: u8) {
     assert!(
         matches!(result, Err(VaultError::TooMuchWork { required }) if *required == asked),
@@ -89,4 +99,25 @@ fn a_file_written_at_the_limit_still_opens() {
     let back = Vault::unlock_bytes(&bytes, pass("pw")).unwrap();
     assert!(back.get(&Key::SshKey { name: "k".into() }).is_some());
     assert_eq!(&**vault.open(&vault.seal(b"x").unwrap()).unwrap(), b"x");
+}
+
+/// What a shipped tern writes. Another crate's tests may turn on `cheap-seals`, and these run
+/// in a workspace test run beside them, so this is what says the feature never reaches here.
+#[test]
+fn what_this_crate_writes_is_sealed_at_the_real_work_factor() {
+    let vault = Vault::new(pass("pw"));
+    assert_eq!(asked_for(&vault.to_bytes().unwrap()), 18);
+    assert_eq!(asked_for(&vault.seal(b"bundle").unwrap()), 18);
+    assert_eq!(asked_for(&pin::wrap(&pass("pw"), "4821").unwrap()), 16);
+}
+
+#[test]
+fn a_passphrase_change_and_a_reopened_vault_seal_at_the_real_work_factor() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vault.age");
+    Vault::new(pass("old")).save(&path).unwrap();
+    Vault::change_passphrase(&path, pass("old"), pass("new")).unwrap();
+    assert_eq!(asked_for(&std::fs::read(&path).unwrap()), 18);
+    let reopened = Vault::unlock(&path, pass("new")).unwrap();
+    assert_eq!(asked_for(&reopened.to_bytes().unwrap()), 18);
 }

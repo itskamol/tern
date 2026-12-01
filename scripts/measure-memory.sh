@@ -32,7 +32,7 @@
 # build can: a typed passphrase is the only way in that is not the person's Keychain. So that one
 # scene runs a copy whose binary was built from the same tree with `--features dev-keys`, which
 # compiles in the TERN_DEV_KEYS replay (crates/tern/src/devkeys.rs) that types the passphrase of a
-# throwaway vault (crates/tern/examples/throwaway_vault.rs) into the prompt of a host with a
+# throwaway vault (crates/tern-vault/examples/throwaway_vault.rs) into the prompt of a host with a
 # vault key. The other scenes run the bundle as shipped, and the script refuses a bundle whose
 # binary carries the replay. The variant build overwrites target/release/tern, which the next
 # scripts/bundle-app.sh rebuilds.
@@ -76,7 +76,7 @@ caffeinate -di -w $$ &
 
 echo "building the helpers" >&2
 cargo build -q -p tern-ssh --example password_server
-cargo build -q -p tern --example throwaway_vault
+cargo build -q -p tern-vault --example throwaway_vault
 cargo build -q --release -p tern --features dev-keys
 cp "$target_dir/release/tern" "$work/tern-dev-keys"
 grep -aq TERN_DEV_KEYS "$work/tern-dev-keys" || refuse "the dev-keys build lacks the replay"
