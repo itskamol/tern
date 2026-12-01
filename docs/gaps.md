@@ -110,7 +110,7 @@ scoped by (spec #108).
 
 | # | Gap | Impact |
 | --- | --- | --- |
-| C1 | A Host's row shows its own state | In a split Tab the row of the Host the Tab was opened on takes the other Host's dot and fill; the tabs menu, the port forwards popover and the disconnect Alert name that first Host |
+| ✓ C1 | A Host's row shows its own state | In a split Tab the row of the Host the Tab was opened on takes the other Host's dot and fill; the tabs menu, the port forwards popover and the disconnect Alert name that first Host |
 | C2 | A Tab's menu, a Pane's theme, the Files tab and the saved Tab follow the Pane's Host | They follow the Host the Tab was opened on; a click in the host picker opened for a split opens a new Tab |
 | C3 | `PROD` mark | Nothing in the window tells a prod Host from any other |
 | C4 | One description of a Host | The address is written with two rules for the port, a long name is cut at three lengths, and the status dot is drawn by three pieces of code |

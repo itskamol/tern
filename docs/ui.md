@@ -47,6 +47,10 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Collapse | width → 0 over 200ms ease-out; main area goes full-bleed (radius/border melt) | inventory §1.3 |
 | Separator | double-click resets width; arrow keys nudge ±16px | inventory §1.3 |
 | Rows | name, host at the end, status dot | §1.6, adapted |
+| Row address | the short address at the end: the host, `:port` only when not 22, none when it is the name; whole, else the host without its port, else nothing, never cut | `host_description.rs` `HostDescription`, `sidebar.rs` `fit_meta` |
+| Row tip | the full address, `user@host` with `:port` only when not 22, whenever the row does not show its short address whole | `host_description.rs`, `sidebar.rs` `tip` |
+| Row name | shortened once, in the middle, to what the row has beside its address and to 26 at most; never also cut at its end | `host_description.rs` `shorten`, `sidebar.rs` `fit_name` |
+| Unsaved Host | a Pane under a name no Saved connection has is described from its own name and the address its Session dialled: no group, never prod, no row lit | `host_description.rs` `HostDescription::unsaved` |
 | Grouping | flat or grouped (ssh config file / tag), persisted | §1.6 |
 | Row menu | Connect, Open in new tab, Edit…, Theme…, Remove | §1.6 Rename/Archive/Delete, adapted |
 | Re-sort | rows glide to new position, 260ms cubic-bezier(0.22,1,0.36,1) | §1.6, `motion.rs` |
@@ -60,8 +64,14 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Feature | Value | Source |
 | --- | --- | --- |
 | Tabs | in the titlebar strip; drag-reorder with 150ms sliding transforms (`TAB_SLIDE`) | §1.10, `motion.rs` |
+| Tab status badges | `LOG` (danger at 0.18) and `BCAST` (accent at 0.22) washes with `Main` text; count and `zoomed` badges use `Main` text on the active or hovered Tab and `Muted` on an inactive resting Tab; close mark `×` uses `Mark` (`faint` at full strength, `Main` on hover) | spec #108, `tab_pill` and `badge` in `tabs.rs`, `Theme::wash` in `theme_surface.rs` |
+| Context menu text | regular rows ask the theme for `MenuRow` (main at 0.9); destructive rows and their icons ask for `Plain(Danger)` on `(Popup, Active)`; row hover uses `row_active` (light ink 0.09, dark 0.10) | spec #108, `render_menu` in `shell_menu.rs`, `theme_surface.rs` |
+| Host picker text | active and hovered rows use `row_active` (light ink 0.09, dark 0.10); `Recent` asks for `Secondary` on `(Popup, Active)`; empty-query text asks for `Placeholder` on `(Popup, None)` | spec #108, `render` in `picker.rs`, `theme_surface.rs` |
 | Tab actions | middle-click close, titlebar `+` opens the host picker, Cmd+1…9, Cmd+Shift+[ / ] | §1.10, adapted |
 | Tab state | title from OSC title, status dot, "[disconnected: reason]" banner + Reconnect | §1.10 "[process exited N]", adapted |
+| Status dot | one drawing for a sidebar row (13 pt slot, 6 pt dot), a Tab and the status line (6 pt): the state's tone at full strength, a ring while waiting for input, and no per-place opacity | `status_dot.rs` `Look`, `draw` |
+| Connecting dot | breathes 2.4 s, opacity 0.08→1, in the sidebar, on the Tab and in the status line together; still under Reduce motion; nothing ticks while no dot is connecting | `status_dot.rs` `draw`, §1.12 |
+| Idle dot | the faint colour at full strength; holds 3:1 on the shell and on a filled row, in both palettes and under Increase contrast | `status_dot.rs`, `theme.rs` `faint` |
 | Input coalescing | 12ms | §1.10 |
 | Resize debounce | 80ms | §1.10 |
 | Terminal bg | #090909 + full ANSI palette from the theme | §1.10 |
