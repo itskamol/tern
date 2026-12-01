@@ -31,6 +31,12 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Glass | blur 44, saturate 1.8, brightness 1.18 | inventory §1.12 |
 | Type | Geist (UI), Geist Mono (terminal) | inventory §1.12 |
 | Surfaces | `bg` → `surface` (+1 step) → `surface_raised` → `overlay`; hairline white borders | `theme.rs:610-640` |
+| Text surfaces | The theme lists each opaque surface text is drawn on (window, popup, terminal background; field, hover, filled row, active fill, Settings card, buttons, Sync pill hover; a status wash at 0.14, LOG 0.18, BCAST 0.22 over any of them) and the text colours each may carry; a site asks `Theme::text_on(text, surface)` | tern: `theme_surface.rs` |
+| Text contrast | Every listed pairing 4.5:1, main on the window 7:1, a mark (dot, icon, close mark) 3:1: composited, rounded to 8 bits, WCAG ratio; in light and dark, with and without Increase contrast, at 1× and 2× | tern: `theme_tests.rs` |
+| Active fill | Light ink 0.09 (was 0.10), dark 0.10 | tern: `theme.rs` `row_active` |
+| Secondary, placeholder | The dimmest 5 % step of muted that holds on every surface listing it; full muted under Increase contrast and at 1× with Sharper text. Light: both are muted. Dark: secondary #929296, placeholder a step dimmer | tern: `theme_surface.rs` `shades` |
+| Status text shade | A status colour as plain text, mixed toward main in 5 % steps by the fewest that hold everywhere it is listed: light danger 3 steps, warning and success 2; accent and every dark colour 0 | tern: `theme_surface.rs` `shades` |
+| Named strengths | Sidebar title, row name, Sync word: main at 0.8 (0.9 at 1× with Sharper text); menu row: main at 0.9 | tern: `theme_surface.rs` |
 
 ## Sidebar (hosts instead of sessions)
 

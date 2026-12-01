@@ -151,7 +151,7 @@ impl Render for Shell {
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
-        self.sync_density(window);
+        self.sync_density(window, cx);
         // ⌥⌘ released in another app never reaches this window: no labels while it is behind.
         self.pane_numbers &= window.is_window_active();
         self.sync_sample(window, cx);
