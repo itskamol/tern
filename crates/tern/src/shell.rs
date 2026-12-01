@@ -225,7 +225,6 @@ pub(crate) fn open_main_window_in(
                 record_interceptor: None,
                 sync_ui: None,
                 vault_ui: None,
-                last_input: std::time::Instant::now(),
                 activity: messages_ui::ActivityUi::default(),
                 agents: agents_ui::AgentsUi::default(),
                 tab_scroll: tabs::StripScroll::default(),
@@ -298,6 +297,7 @@ pub(crate) fn open_main_window_in(
         .detach();
         shell.attach_updates(cx);
         shell.tell_daily_check(cx);
+        shell.tell_lock_rule(cx);
         shell.join_sync(window, cx);
         shell.attach_activity_log(cx);
         shell.attach_agents(cx);
@@ -356,8 +356,6 @@ pub struct Shell {
     record_interceptor: Option<Subscription>,
     sync_ui: Option<sync_ui::SyncUi>,
     vault_ui: Option<vault_ui::VaultUi>,
-    /// The last key or mouse input to the window, for the vault's idle lock.
-    last_input: std::time::Instant,
     /// Activity and Alerts raised so far, and the Activity list.
     activity: messages_ui::ActivityUi,
     agents: agents_ui::AgentsUi,

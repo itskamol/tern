@@ -5,10 +5,16 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
+use std::time::{Duration, Instant};
+
+use gpui::PlatformInput;
+use tern_ssh::SecretString;
+use tern_vault::Vault;
 
 use super::hostlist::Recent;
 use super::testing::TestShell;
 use crate::connections::{self, Connection};
+use crate::keeper::{Keeper, LockRule};
 use crate::keymap::ShortcutId;
 use crate::saved_connections::{Origin, SavedConnections};
 use crate::settings::Settings;
@@ -469,4 +475,239 @@ fn overlay_open_state_comes_from_the_overlay_slot() {
     shell.update(|s, _, cx| s.close_menu(cx));
     assert!(!shell.read(|s, _| s.has_overlay()));
     assert!(!shell.read(|s, _| s.is_overlay_open(Overlay::ContextMenu)));
+}
+
+fn lock_rule(shell: &TestShell) -> LockRule {
+    shell.read(|_, cx| Keeper::lock_rule(cx))
+}
+
+#[test]
+fn a_window_built_on_a_folder_tells_the_keeper_its_lock_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    Settings {
+        vault_lock_minutes: 5,
+        vault_lock_on_sleep: false,
+        ..Settings::default()
+    }
+    .save(dir.path())
+    .unwrap();
+    let shell = TestShell::open(dir.path());
+    assert_eq!(
+        lock_rule(&shell),
+        LockRule {
+            minutes: 5,
+            on_sleep: false
+        }
+    );
+}
+
+#[test]
+fn a_settings_edit_tells_the_keeper_the_new_lock_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    shell.update(|s, _, cx| {
+        s.update_settings(
+            |st| {
+                st.vault_lock_minutes = 60;
+                st.vault_lock_on_sleep = false;
+            },
+            cx,
+        )
+    });
+    assert_eq!(
+        lock_rule(&shell),
+        LockRule {
+            minutes: 60,
+            on_sleep: false
+        }
+    );
+}
+
+#[test]
+fn a_sync_that_changed_the_settings_tells_the_keeper_the_new_lock_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    Settings {
+        vault_lock_minutes: 5,
+        vault_lock_on_sleep: false,
+        ..Settings::default()
+    }
+    .save(dir.path())
+    .unwrap();
+    shell.update(|s, _, cx| s.reload_synced(cx));
+    assert_eq!(
+        lock_rule(&shell),
+        LockRule {
+            minutes: 5,
+            on_sleep: false
+        }
+    );
+}
+
+/// The vault is open in `shell`'s keeper and the person last typed at `t0`.
+fn open_vault_after_input_at(shell: &mut TestShell, t0: Instant) {
+    shell.update(|_, _, cx| {
+        Keeper::adopt(Vault::new(SecretString::from("p".to_owned())), cx);
+        Keeper::person_was_active(t0, cx);
+    });
+    assert!(shell.read(|_, cx| Keeper::len(cx).is_some()));
+}
+
+#[test]
+fn the_vault_locks_at_the_idle_time_and_not_a_moment_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    shell.update(|s, _, cx| s.update_settings(|st| st.vault_lock_minutes = 5, cx));
+    let t0 = Instant::now();
+    open_vault_after_input_at(&mut shell, t0);
+    let limit = Duration::from_secs(5 * 60);
+
+    let early = t0 + limit - Duration::from_nanos(1);
+    assert_eq!(
+        shell.update(|_, _, cx| Keeper::lock_if_idle(early, cx)),
+        None
+    );
+    assert!(shell.read(|_, cx| Keeper::len(cx).is_some()));
+
+    let on_time = shell.update(|_, _, cx| Keeper::lock_if_idle(t0 + limit, cx));
+    assert_eq!(on_time, Some(5));
+    assert!(shell.read(|_, cx| Keeper::len(cx).is_none()));
+}
+
+#[test]
+fn with_the_idle_lock_off_the_vault_never_locks_for_idleness() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    shell.update(|s, _, cx| s.update_settings(|st| st.vault_lock_minutes = 0, cx));
+    let t0 = Instant::now();
+    open_vault_after_input_at(&mut shell, t0);
+    let years = t0 + Duration::from_secs(10 * 365 * 24 * 3600);
+    assert_eq!(
+        shell.update(|_, _, cx| Keeper::lock_if_idle(years, cx)),
+        None
+    );
+    assert!(shell.read(|_, cx| Keeper::len(cx).is_some()));
+}
+
+/// What the person does to the window, as the window's listeners see it.
+fn key() -> PlatformInput {
+    PlatformInput::KeyDown(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("a").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    })
+}
+
+fn mouse_down() -> PlatformInput {
+    PlatformInput::MouseDown(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: gpui::point(gpui::px(300.), gpui::px(300.)),
+        modifiers: gpui::Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    })
+}
+
+fn mouse_move() -> PlatformInput {
+    PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position: gpui::point(gpui::px(300.), gpui::px(300.)),
+        pressed_button: None,
+        modifiers: gpui::Modifiers::default(),
+    })
+}
+
+fn scroll() -> PlatformInput {
+    PlatformInput::ScrollWheel(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(300.), gpui::px(300.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(10.))),
+        modifiers: gpui::Modifiers::default(),
+        touch_phase: gpui::TouchPhase::Moved,
+    })
+}
+
+#[test]
+fn key_mouse_and_scroll_input_to_the_window_tell_the_keeper_the_person_was_active() {
+    for (name, event) in [
+        ("key", key()),
+        ("mouse down", mouse_down()),
+        ("mouse move", mouse_move()),
+        ("scroll", scroll()),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = TestShell::open(dir.path());
+        shell.update(|s, _, cx| s.update_settings(|st| st.vault_lock_minutes = 5, cx));
+        shell.draw();
+        // The person last did something an hour ago: the vault is due to lock.
+        let long_ago = Instant::now() - Duration::from_secs(3600);
+        open_vault_after_input_at(&mut shell, long_ago);
+        assert!(
+            shell.read(|_, cx| Keeper::idle_due(Instant::now(), cx)),
+            "{name}: due before the input"
+        );
+        shell.dispatch_event(event);
+        assert!(
+            !shell.read(|_, cx| Keeper::idle_due(Instant::now(), cx)),
+            "{name}: input to the window pushes the lock back"
+        );
+    }
+}
+
+#[test]
+fn the_windows_loop_asks_the_keeper_and_says_why_the_vault_locked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    shell.update(|s, _, cx| s.update_settings(|st| st.vault_lock_minutes = 5, cx));
+    open_vault_after_input_at(&mut shell, Instant::now() - Duration::from_secs(3600));
+
+    shell.advance_clock(Duration::from_secs(10));
+
+    assert!(shell.read(|_, cx| Keeper::len(cx).is_none()));
+    let texts: Vec<String> = shell.read(|_, cx| {
+        crate::activity_log::ActivityLog::global(cx)
+            .read(cx)
+            .entries()
+            .map(|e| e.text.clone())
+            .collect()
+    });
+    assert_eq!(texts, ["Vault locked after 5 minutes idle"]);
+}
+
+#[test]
+fn the_windows_loop_leaves_a_vault_that_is_not_idle_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    shell.update(|s, _, cx| s.update_settings(|st| st.vault_lock_minutes = 5, cx));
+    open_vault_after_input_at(&mut shell, Instant::now());
+
+    shell.advance_clock(Duration::from_secs(10));
+
+    assert!(shell.read(|_, cx| Keeper::len(cx).is_some()));
+}
+
+#[test]
+fn a_locked_vault_is_never_due_for_the_idle_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    shell.update(|s, _, cx| s.update_settings(|st| st.vault_lock_minutes = 5, cx));
+    let t0 = Instant::now();
+    shell.update(|_, _, cx| Keeper::person_was_active(t0, cx));
+    let later = t0 + Duration::from_secs(3600);
+    assert!(!shell.read(|_, cx| Keeper::idle_due(later, cx)));
+}
+
+#[test]
+fn a_sleep_locks_the_vault_only_when_the_keeper_was_told_to_lock_on_sleep() {
+    use crate::lock_on_sleep::Cause;
+    for (on_sleep, locked) in [(true, true), (false, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = TestShell::open(dir.path());
+        shell.update(|s, _, cx| s.update_settings(|st| st.vault_lock_on_sleep = on_sleep, cx));
+        open_vault_after_input_at(&mut shell, Instant::now());
+        shell.update(|s, _, cx| s.lock_vault_for(Cause::Sleep, cx));
+        assert_eq!(
+            shell.read(|_, cx| Keeper::len(cx).is_none()),
+            locked,
+            "lock on sleep {on_sleep}"
+        );
+    }
 }

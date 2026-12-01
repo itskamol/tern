@@ -4,7 +4,7 @@
 //! UI thread.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext, ClipboardItem, Context, Entity, Subscription, Task};
 use tern_ssh::{HostEntry, SecretString};
@@ -12,7 +12,7 @@ use tern_vault::keys::{self, KeyInfo};
 use tern_vault::{ExposeSecret, Key, Vault, VaultError};
 
 use super::{Alert, Shell};
-use crate::keeper::{self, Answer, Ask, Keeper, Typed, nothing_typed};
+use crate::keeper::{Answer, Ask, Keeper, LockRule, Typed, nothing_typed};
 use crate::lock_on_sleep::{self, Cause};
 use crate::text_input::{InputColors, TextInput};
 
@@ -364,7 +364,7 @@ impl Shell {
     /// Locks the vault because the Mac slept, the screen locked or the session changed hands
     /// (Settings -> Vault), the same lock as Lock now: open sessions keep running.
     pub(crate) fn lock_vault_for(&mut self, cause: Cause, cx: &mut Context<Self>) {
-        if lock_on_sleep::lock(self.settings.vault_lock_on_sleep, cx) {
+        if lock_on_sleep::lock(Keeper::lock_rule(cx).on_sleep, cx) {
             if let Some(ui) = self.vault_ui.as_mut() {
                 ui.shown_key = None;
             }
@@ -374,18 +374,29 @@ impl Shell {
 
     // ---- idle lock ---------------------------------------------------------------------
 
-    /// Locks the vault after the configured idle time. Idle means no key or mouse input to
-    /// the window (`last_input`); sessions already open keep running.
+    /// Tells the keeper the lock rule in the settings: at launch, when they change, and after a
+    /// sync changed them.
+    pub(super) fn tell_lock_rule(&self, cx: &mut Context<Self>) {
+        let rule = LockRule {
+            minutes: self.settings.vault_lock_minutes,
+            on_sleep: self.settings.vault_lock_on_sleep,
+        };
+        Keeper::set_lock_rule(rule, cx);
+    }
+
+    /// A key or mouse input to the window: the person is here.
+    pub(super) fn note_input(&self, cx: &mut Context<Self>) {
+        Keeper::person_was_active(Instant::now(), cx);
+    }
+
+    /// Asks the keeper, every [`IDLE_CHECK`], whether the vault is due to lock after the idle
+    /// time; the keeper holds the rule and the last input. Sessions already open keep running.
     pub(super) fn watch_idle(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(IDLE_CHECK).await;
                 let alive = this.update(cx, |s, cx| {
-                    let minutes = s.settings.vault_lock_minutes;
-                    if Keeper::len(cx).is_some()
-                        && keeper::idle_expired(s.last_input.elapsed(), minutes)
-                    {
-                        Keeper::lock(cx);
+                    if let Some(minutes) = Keeper::lock_if_idle(Instant::now(), cx) {
                         s.activity(format!("Vault locked after {minutes} minutes idle"), cx);
                     }
                 });

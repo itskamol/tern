@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use gpui::{App, AppContext, Global, Task};
 use tern_ssh::SecretString;
@@ -26,6 +25,12 @@ use crate::vault_pin;
 // keeper's own fields, so they are its child.
 #[path = "keeper_ops.rs"]
 mod ops;
+
+// When the vault locks by itself: the lock rule, the person's last input, the idle question.
+#[path = "keeper_lock_rule.rs"]
+mod lock_rule;
+use lock_rule::IdleWatch;
+pub use lock_rule::LockRule;
 
 // The unlock attempt, which asks the keeper's gate and keeps what opens the vault.
 #[path = "keeper_attempt.rs"]
@@ -62,6 +67,8 @@ pub struct Keeper {
     /// How many times a lock was asked for, open vault or not: an open that began before one
     /// is stale and must not reopen the vault.
     locks: u64,
+    /// The lock rule and the person's last input: see [`Keeper::lock_if_idle`].
+    idle: IdleWatch,
 }
 
 impl Global for Keeper {}
@@ -130,6 +137,7 @@ impl Keeper {
             listeners: Vec::new(),
             pin: false,
             locks: 0,
+            idle: IdleWatch::default(),
         });
     }
 
@@ -177,6 +185,7 @@ impl Keeper {
             // From the local mark, not the Keychain item: reading that asks macOS first.
             pin: crate::settings::dir().is_some_and(|d| crate::vault_pin::marked(&d)),
             locks: 0,
+            idle: IdleWatch::default(),
         });
     }
 
@@ -512,11 +521,6 @@ impl Keeper {
     }
 }
 
-/// Whether a vault idle for `idle` should lock; `minutes` is the setting, 0 meaning never.
-pub fn idle_expired(idle: Duration, minutes: u32) -> bool {
-    minutes > 0 && idle >= Duration::from_secs(u64::from(minutes) * 60)
-}
-
 /// The idle-lock choice `delta` steps from `current` along the settings choices; stays at the
 /// ends.
 pub fn step_lock(current: u32, delta: isize) -> u32 {
@@ -533,16 +537,6 @@ pub fn step_lock(current: u32, delta: isize) -> u32 {
 mod tests {
     use super::*;
     use crate::keeper_store::MemoryStore;
-
-    #[test]
-    fn locks_only_after_the_whole_idle_period_and_never_when_off() {
-        let m = |n: u64| Duration::from_secs(n * 60);
-        assert!(!idle_expired(m(14), 15));
-        assert!(idle_expired(m(15), 15));
-        assert!(idle_expired(m(90), 5));
-        assert!(!idle_expired(m(10_000), 0));
-        assert!(!idle_expired(Duration::ZERO, 5));
-    }
 
     #[test]
     fn the_lock_stepper_walks_the_choices_and_stops_at_the_ends() {
@@ -590,6 +584,7 @@ mod tests {
                 listeners: Vec::new(),
                 pin: false,
                 locks: 0,
+                idle: IdleWatch::default(),
             })
         });
         (app, dir)
