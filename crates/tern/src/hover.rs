@@ -233,11 +233,11 @@ pub trait Accessible: StatefulInteractiveElement + Sized {
     /// An icon button whose tooltip follows the command's current shortcut.
     fn command_button(self, id: ShortcutId, t: &Theme) -> Self {
         let theme = *t;
-        let name = commands::by_id(id).map_or("", |command| command.label);
+        let name = command_name(id);
         self.role(Role::Button)
             .aria_label(name)
             .tooltip(move |_, cx: &mut App| -> AnyView {
-                let text = command_tip(id, cx.global::<Keymap>()).into();
+                let text = command_tip(name, id, cx.global::<Keymap>()).into();
                 cx.new(|_| Tip { text, theme }).into()
             })
     }
@@ -261,6 +261,21 @@ pub trait Accessible: StatefulInteractiveElement + Sized {
 }
 
 impl<T: StatefulInteractiveElement + Sized> Accessible for T {}
+
+/// A command's name in the Commands table.
+fn command_name(id: ShortcutId) -> &'static str {
+    commands::by_id(id).map_or("", |command| command.label)
+}
+
+/// A command's tip: its `name`, then its chord now, when it has one.
+fn command_tip(name: &str, id: ShortcutId, keymap: &Keymap) -> String {
+    let combo = keymap.combo(id);
+    if combo.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} {}", badge(combo))
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -351,16 +366,6 @@ mod tests {
         assert!((half.a - 0.05).abs() < 1e-5);
         // The wash keeps its own lightness while only the alpha rises.
         assert!((half.l - 0.92).abs() < 1e-3, "{}", half.l);
-    }
-}
-
-fn command_tip(id: ShortcutId, keymap: &Keymap) -> String {
-    let name = commands::by_id(id).map_or("", |command| command.label);
-    let combo = keymap.combo(id);
-    if combo.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{name} {}", badge(combo))
     }
 }
 

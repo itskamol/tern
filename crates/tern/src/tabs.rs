@@ -390,38 +390,10 @@ fn tab_pill(
         // The tab's other panes are still there, out of sight.
         .when(tab.zoomed, |el| el.child(badge("zoomed".into(), active, t)))
         .when(tab.broadcast, |el| {
-            let wash = Surface {
-                wash: Some(Wash::Broadcast),
-                ..tab_surface
-            };
-            el.child(
-                div()
-                    .flex_none()
-                    .px(px(5.))
-                    .py(px(1.))
-                    .rounded(px(3.))
-                    .bg(t.wash(Wash::Broadcast))
-                    .text_color(t.text_on(Text::Main, wash))
-                    .text_size(px(10.))
-                    .child("BCAST"),
-            )
+            el.child(state_badge("BCAST", Wash::Broadcast, tab_surface, t))
         })
         .when(tab.logging, |el| {
-            let wash = Surface {
-                wash: Some(Wash::Log),
-                ..tab_surface
-            };
-            el.child(
-                div()
-                    .flex_none()
-                    .px(px(5.))
-                    .py(px(1.))
-                    .rounded(px(3.))
-                    .bg(t.wash(Wash::Log))
-                    .text_color(t.text_on(Text::Main, wash))
-                    .text_size(px(10.))
-                    .child("LOG"),
-            )
+            el.child(state_badge("LOG", Wash::Log, tab_surface, t))
         })
         .child(
             div()
@@ -453,6 +425,23 @@ fn tab_pill(
                 }))
                 .child("×"),
         )
+}
+
+/// A Tab's state word (BCAST, LOG) on its wash over the Tab's surface `on`.
+fn state_badge(word: &'static str, wash: Wash, on: Surface, t: &Theme) -> impl IntoElement {
+    let washed = Surface {
+        wash: Some(wash),
+        ..on
+    };
+    div()
+        .flex_none()
+        .px(px(5.))
+        .py(px(1.))
+        .rounded(px(3.))
+        .bg(t.wash(wash))
+        .text_color(t.text_on(Text::Main, washed))
+        .text_size(px(10.))
+        .child(word)
 }
 
 /// How a dot is said aloud; a host that is not connected has nothing to add.

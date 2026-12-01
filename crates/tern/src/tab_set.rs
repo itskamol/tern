@@ -331,14 +331,24 @@ impl<P: Paned> TabSet<P> {
         if !tab.tree.can_split(target, side, floor) || !tab.tree.split(target, side, id) {
             return Err(pane);
         }
-        let host_changed = tab.untitled() != pane.host();
+        let before = tab.untitled().to_owned();
         tab.panes.push(pane);
         tab.focused = id;
         tab.zoomed = None;
-        if host_changed {
+        self.save_if_shown_host_left(&before);
+        Ok(())
+    }
+
+    /// Saves when the front Tab no longer shows `before`: a Tab is saved by the Host its
+    /// Focused pane is on.
+    fn save_if_shown_host_left(&mut self, before: &str) {
+        if self
+            .tabs
+            .get(self.active)
+            .is_some_and(|t| t.untitled() != before)
+        {
             self.changed();
         }
-        Ok(())
     }
 
     /// Zooms the front tab's focused pane, or ends the zoom. False when the tab has one pane.
@@ -399,12 +409,11 @@ impl<P: Paned> TabSet<P> {
         let tree = std::mem::replace(&mut tab.tree, Node::Leaf(tab.focused));
         tab.tree = tree.remove(tab.focused)?;
         let ix = tab.panes.iter().position(|p| p.pane_id() == tab.focused)?;
+        let before = tab.untitled().to_owned();
         tab.focused = next;
         tab.zoomed = None;
         let closed = tab.panes.remove(ix);
-        if closed.host() != tab.untitled() {
-            self.changed();
-        }
+        self.save_if_shown_host_left(&before);
         Some(closed)
     }
 
@@ -414,15 +423,13 @@ impl<P: Paned> TabSet<P> {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return false;
         };
-        let Some(pane) = tab.pane(id).filter(|_| tab.focused != id) else {
+        if tab.pane(id).is_none() || tab.focused == id {
             return false;
-        };
-        let host_changed = tab.untitled() != pane.host();
+        }
+        let before = tab.untitled().to_owned();
         tab.focused = id;
         tab.zoomed = None;
-        if host_changed {
-            self.changed();
-        }
+        self.save_if_shown_host_left(&before);
         true
     }
 

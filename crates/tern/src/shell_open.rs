@@ -6,10 +6,19 @@
 
 use crate::host_live::HostLive;
 use crate::split::{Direction, PaneId};
+use crate::tab_set::TabId;
 use gpui::{Context, Window};
 use tern_ssh::{ConnectSpec, HostEntry};
 
 use super::*;
+
+/// Where a Session's Pane is: its Tab's slot and id, its own id and its Host's name.
+struct PaneAt {
+    slot: usize,
+    tab: TabId,
+    pane: PaneId,
+    host: String,
+}
 
 impl Shell {
     /// Goes to the Pane the host's row takes its state from: its Tab is brought to the front, the
@@ -136,12 +145,21 @@ impl Shell {
         let repaint = cx.observe(&session, move |shell, session, cx| {
             let status = session.read(cx).status();
             if status == Status::Closed && last != Status::Closed {
-                let found = shell.tabs.iter().enumerate().find_map(|(ix, tab)| {
+                let found = shell.tabs.iter().enumerate().find_map(|(slot, tab)| {
                     let pane = tab.panes().iter().find(|p| p.session() == Some(&session))?;
-                    Some((ix, tab.id, pane.id, pane.host.clone()))
+                    Some(PaneAt {
+                        slot,
+                        tab: tab.id,
+                        pane: pane.id,
+                        host: pane.host.clone(),
+                    })
                 });
-                if let Some((_, tab_id, pane_id, host)) =
-                    found.filter(|(ix, _, _, _)| *ix != shell.tabs.active() || shell.in_settings())
+                if let Some(PaneAt {
+                    tab: tab_id,
+                    pane: pane_id,
+                    host,
+                    ..
+                }) = found.filter(|at| at.slot != shell.tabs.active() || shell.in_settings())
                 {
                     shell.alert(
                         Alert::failure(format!("{host} disconnected")).action(

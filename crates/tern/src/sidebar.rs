@@ -353,18 +353,18 @@ fn status_slot(ix: usize, status: Option<Dot>, t: &Theme) -> impl IntoElement + 
 /// selected host is filled, and its actions are in the menu a secondary click opens.
 fn row(
     scope: &'static str,
-    lit: &HostRow,
+    host_row: &HostRow,
     meta_size: f32,
     t: &Theme,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
-    let ix = lit.ix;
-    let host = &lit.host;
+    let ix = host_row.ix;
+    let host = &host_row.host;
     let status = host.state;
-    let active = lit.fill == RowFill::Keyboard;
-    let top = lit.fill == RowFill::Selected;
-    let filled = active || top;
-    let name = SharedString::from(lit.name.clone());
+    let active = host_row.fill == RowFill::Keyboard;
+    let selected = host_row.fill == RowFill::Selected;
+    let filled = active || selected;
+    let name = SharedString::from(host_row.name.clone());
     let dragged = DraggedHost {
         ix,
         label: SharedString::from(shorten(&host.name, NAME_MAX)),
@@ -435,7 +435,7 @@ fn row(
         )
         // The meta is only drawn whole: `fit_meta` already dropped what would not fit, so the
         // name is what is shortened, never an address cut mid-octet.
-        .when_some(lit.address.clone(), |el, text| {
+        .when_some(host_row.address.clone(), |el, text| {
             el.child(
                 div()
                     .flex_none()
@@ -444,7 +444,7 @@ fn row(
                     .child(SharedString::from(text)),
             )
         })
-        .when_some(lit.tip.clone(), |el, tip| el.hint(tip, t))
+        .when_some(host_row.tip.clone(), |el, tip| el.hint(tip, t))
 }
 
 /// zeron's footer: a pill on the left (here: sync) and the settings gear on the right.

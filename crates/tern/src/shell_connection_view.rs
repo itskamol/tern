@@ -282,7 +282,7 @@ pub(crate) fn button(
     button_on(Ground::Popup, id, label, primary, t)
 }
 
-/// A form's button drawn on `ground`: the Main area's start page, a Settings page.
+/// A form's button drawn on `ground`, the surface it sits on, which its words are asked on.
 pub(crate) fn button_on(
     ground: Ground,
     id: &'static str,

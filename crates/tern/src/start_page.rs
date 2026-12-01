@@ -14,12 +14,12 @@ pub struct StartPage {
     pub heading: Heading,
     /// Newest first, each with a Saved connection behind it.
     pub recent: Vec<HostDescription>,
-    /// Always the four commands that work with no Tab, in [`COMMANDS`] order.
+    /// Always the four commands that work with no Tab, in [`START_COMMANDS`] order.
     pub commands: Vec<CommandRow>,
 }
 
 /// The commands that work with no Tab open, in the order the page lists them.
-pub const COMMANDS: [ShortcutId; 4] = [
+pub const START_COMMANDS: [ShortcutId; 4] = [
     ShortcutId::HostPicker,
     ShortcutId::NewConnection,
     ShortcutId::BrowseFiles,
@@ -97,7 +97,7 @@ impl StartPage {
         Self {
             heading,
             recent,
-            commands: COMMANDS
+            commands: START_COMMANDS
                 .iter()
                 .map(|&id| CommandRow {
                     id,
@@ -151,7 +151,7 @@ fn recent_rows(height: f32, heading: &Heading, nothing_saved: bool) -> usize {
     } else {
         0.
     };
-    let rows = COMMANDS.len() as f32;
+    let rows = START_COMMANDS.len() as f32;
     let commands = size::GAP + rows * size::COMMAND_ROW + (rows - 1.) * size::COMMAND_GAP;
     let left = height - 2. * size::MARGIN - heading - buttons - commands - size::GAP;
     let rows = (left + size::RECENT_GAP) / (size::RECENT_ROW + size::RECENT_GAP);
