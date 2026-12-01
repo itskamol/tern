@@ -52,6 +52,8 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Row name | shortened once, in the middle, to what the row has beside its address and to 26 at most; never also cut at its end | `host_description.rs` `shorten`, `sidebar.rs` `fit_name` |
 | Unsaved Host | a Pane under a name no Saved connection has is described from its own name and the address its Session dialled: no group, never prod, no row lit | `host_description.rs` `HostDescription::unsaved` |
 | Grouping | flat or grouped (ssh config file / tag), persisted | §1.6 |
+| Row width budget | sidebar width less list padding (2×8), row padding (2×8), status dot slot (13) and row gaps (2×8) = 61 px, plus 12 px group indent = 73 px for a grouped row; address takes at most 55 % | `sidebar.rs` `row_inner_width` (`LIST_PAD_X`, `GROUP_INDENT`, `ROW_PAD_X`, `DOT_SLOT`, `ROW_GAP`, `META_SHARE`) |
+| Sidebar list | decided once outside drawing (ungrouped first, then groups A–Z with folded groups omitted, or ranked search matches); drawing and ↑/↓ movement read the same list | `chrome_list.rs` `SidebarList` |
 | Row menu | Connect, Open in new tab, Edit…, Theme…, Remove | §1.6 Rename/Archive/Delete, adapted |
 | Re-sort | rows glide to new position, 260ms cubic-bezier(0.22,1,0.36,1) | §1.6, `motion.rs` |
 | Edges | fade masks, no visible scrollbar | §1.6 |
