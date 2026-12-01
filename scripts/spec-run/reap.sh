@@ -6,6 +6,7 @@
 #   SPEC_RUN_DIR=<folder> scripts/spec-run/reap.sh T01 T02 ...
 #
 # A ticket's worktree is the `worktree` value in the run's state (state.py set T01 worktree=...).
+# The same command works for tickets added with either --issue or --ticket.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 state() { python3 "$here/state.py" "$@"; }
