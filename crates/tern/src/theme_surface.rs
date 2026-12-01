@@ -43,8 +43,9 @@ walked! {
         Window,
         Popup,
         /// The theme's own terminal background: the status line, the empty Main area, the
-        /// start page, and the Files panel of a Files tab. Beside a Session the Files panel is
-        /// painted on the Focused pane's Host's scheme, which this list does not reach.
+        /// start page, the Files tab, and the Files panel while a Files tab or no Tab is in
+        /// front. While a Session is in front the Files panel is painted on the Focused pane's
+        /// Host's scheme, where this list does not reach.
         Terminal,
     }
 }
