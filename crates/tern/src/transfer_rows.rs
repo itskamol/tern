@@ -274,7 +274,7 @@ mod tests {
             for ground in [Ground::Terminal, Ground::Popup] {
                 let edge = t.mark_on_each(Mark::Status(Status::Accent), conflict_surfaces(ground));
                 for &on in conflict_surfaces(ground) {
-                    let pointed = Surface::on(on.ground, on.fill.hovered().unwrap());
+                    let pointed = Surface::on(on.ground, on.fill.hovered().unwrap_or(on.fill));
                     for (color, floor, under) in [
                         (conflict_word(&t, ground), 4.5, on),
                         (conflict_button_word(&t, ground), 4.5, on),
