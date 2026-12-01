@@ -87,12 +87,26 @@ fn with_scope<R>(f: impl FnOnce(&mut Scope) -> R) -> Option<R> {
     SEARCH.with(|s| s.borrow_mut().as_mut().map(f))
 }
 
-/// The search's tint on matched words: the drop zone's accent wash (`shell_split.rs`).
-fn highlighted(text: SharedString, ranges: Vec<std::ops::Range<usize>>, t: &Theme) -> StyledText {
-    let surface = Surface::on(Ground::Window, Fill::SettingsSearchHit);
+/// The search's tint on matched words, over the row's `rest` and `pointed` surfaces: the drop
+/// zone's accent wash (`shell_split.rs`).
+fn highlighted(
+    text: SharedString,
+    ranges: Vec<std::ops::Range<usize>>,
+    t: &Theme,
+    rest: Surface,
+    pointed: Surface,
+) -> StyledText {
+    // A hit on a card, or on a card's row under the pointer.
+    let hit = |row: Surface| {
+        let fill = match row.fill {
+            Fill::CardField => Fill::CardFieldSearchHit,
+            _ => Fill::SettingsSearchHit,
+        };
+        Surface::on(Ground::Window, fill)
+    };
     let style = HighlightStyle {
-        background_color: Some(t.layer(surface.fill)),
-        color: Some(t.text_on(Text::Main, surface)),
+        background_color: Some(t.layer(Fill::SettingsSearchHit)),
+        color: Some(t.text_on_hover(Text::Main, hit(rest), hit(pointed))),
         ..Default::default()
     };
     StyledText::new(text).with_highlights(ranges.into_iter().map(|r| (r, style)))
@@ -175,10 +189,14 @@ pub fn card(t: &Theme) -> Div {
 /// The description under a row's title, on `on`: 12 pt, muted. Where else a line explains a
 /// field, it is drawn the same.
 pub fn description_text(t: &Theme, on: Surface, text: impl IntoElement) -> Div {
+    described(t.text_on(Text::Muted, on), text)
+}
+
+fn described(color: Hsla, text: impl IntoElement) -> Div {
     div()
         .text_size(px(12.))
         .line_height(px(16.))
-        .text_color(t.text_on(Text::Muted, on))
+        .text_color(color)
         .child(text)
 }
 
@@ -190,13 +208,15 @@ pub fn row(
     description: Option<SharedString>,
     control: impl IntoElement,
 ) -> Div {
-    row_on(t, CARD, first, title, description, control)
+    row_on(t, CARD, CARD, first, title, description, control)
 }
 
-/// [`row`] whose texts are asked on `on`: a row filled under the pointer asks on that fill.
+/// [`row`] drawn on `rest`, and on `pointed` under the pointer: a row filled under the pointer
+/// asks its texts on both.
 pub fn row_on(
     t: &Theme,
-    on: Surface,
+    rest: Surface,
+    pointed: Surface,
     first: bool,
     title: impl Into<SharedString>,
     description: Option<SharedString>,
@@ -217,8 +237,8 @@ pub fn row_on(
         Some(None) => return div(),
         Some(Some((hits, first_shown))) => (hits, first_shown),
     };
-    let title = highlighted(title, hits.title, t);
-    let description = description.map(|d| highlighted(d, hits.description, t));
+    let title = highlighted(title, hits.title, t, rest, pointed);
+    let description = description.map(|d| highlighted(d, hits.description, t, rest, pointed));
     div()
         .mx(px(16.))
         .py(px(12.))
@@ -240,11 +260,12 @@ pub fn row_on(
                         .text_size(px(13.))
                         .line_height(px(17.))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.text_on(Text::Main, on))
+                        .text_color(t.text_on_hover(Text::Main, rest, pointed))
                         .child(title),
                 )
                 .when_some(description, |el, d| {
-                    el.child(description_text(t, on, d).mt(px(1.)))
+                    let muted = t.text_on_hover(Text::Muted, rest, pointed);
+                    el.child(described(muted, d).mt(px(1.)))
                 }),
         )
         .child(div().flex_none().child(control))

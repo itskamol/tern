@@ -36,7 +36,8 @@ pub(crate) fn drag_ghost(text: String) -> gpui::Div {
         .child(SharedString::from(text))
 }
 
-/// A small text button; unavailable ones are dimmed and ignore clicks.
+/// A small text button on `on`, the surface it sits on; unavailable ones are dimmed and ignore
+/// clicks. A plain one lays the hover fill over `on` under the pointer, a stack the list names.
 pub(crate) fn action(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
@@ -58,8 +59,13 @@ pub(crate) fn action(
                 .text_color(t.text_on(Text::OnAccent, Surface::on(on.ground, Fill::Accent)))
         })
         .when(!primary, |el| {
-            el.text_color(t.text_on(Text::Main, Surface::on(on.ground, Fill::Hover)))
-                .hover(|s| s.bg(t.layer(Fill::Hover)))
+            debug_assert!(
+                on.fill.hovered().is_some(),
+                "no hover is listed over {on:?}"
+            );
+            let pointed = Surface::on(on.ground, on.fill.hovered().unwrap_or(on.fill));
+            el.text_color(t.text_on_hover(Text::Main, on, pointed))
+                .hover(move |s| s.bg(t.layer(pointed.fill)))
         })
         .child(label.into())
 }

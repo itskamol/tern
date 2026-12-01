@@ -72,10 +72,15 @@ walked! {
         /// A text field on a Settings card, or a card's row under the pointer: the hover fill
         /// over the card.
         CardField,
-        /// A Tab's badge on the active Tab: the active fill over the active fill.
+        /// The active fill over the active fill: a Tab's badge on the active Tab, the Send to…
+        /// button on a picked Files row.
         Badge,
-        /// A Tab's badge on a Tab under the pointer: the active fill over the hover fill.
+        /// The active fill over the hover fill: a Tab's badge on a Tab under the pointer, the
+        /// Send to… button under the pointer on a Files row.
         HoverBadge,
+        /// The hover fill over the hover fill: the Send to… button on a Files row under the
+        /// pointer.
+        DoubleHover,
         /// A titlebar control under the pointer: ink at 0.11.
         Control,
         /// A control under the pointer on the Files clipboard row: the hover fill over the row.
@@ -103,14 +108,54 @@ walked! {
         SettingsNav,
         /// A transfer whose name is taken where it goes: the warning colour at 0.08.
         TransferConflict,
+        /// A button of a name conflict under the pointer: the hover fill over the conflict.
+        ConflictControl,
         /// The Files panel's clipboard row: the accent at 0.08.
         ClipboardRow,
         /// The words a Settings search matched: the accent at 0.22 over the card.
         SettingsSearchHit,
+        /// The words a Settings search matched in a card's row under the pointer: the accent at
+        /// 0.22 over the card's field fill.
+        CardFieldSearchHit,
     }
 }
 
 impl Fill {
+    /// The fill a control's hover lays on this one: the hover fill on the bare ground, or the
+    /// stack the list names. `None`: no control with a hover sits on it.
+    pub fn hovered(self) -> Option<Fill> {
+        match self {
+            Fill::None => Some(Fill::Hover),
+            Fill::TransferConflict => Some(Fill::ConflictControl),
+            Fill::ClipboardRow => Some(Fill::ClipboardControl),
+            Fill::Field
+            | Fill::Hover
+            | Fill::Filled
+            | Fill::Danger
+            | Fill::Accent
+            | Fill::Active
+            | Fill::Card
+            | Fill::CardField
+            | Fill::Badge
+            | Fill::HoverBadge
+            | Fill::DoubleHover
+            | Fill::Control
+            | Fill::ClipboardControl
+            | Fill::Button
+            | Fill::ButtonHover
+            | Fill::ButtonSelected
+            | Fill::SegmentPicked
+            | Fill::DropTarget
+            | Fill::Upload
+            | Fill::UploadPicked
+            | Fill::SyncHover
+            | Fill::SettingsNav
+            | Fill::ConflictControl
+            | Fill::SettingsSearchHit
+            | Fill::CardFieldSearchHit => None,
+        }
+    }
+
     /// The fill this one's layer is laid on, when that is another fill and not the ground.
     fn beneath(self) -> Option<Fill> {
         match self {
@@ -125,6 +170,9 @@ impl Fill {
             Fill::ClipboardControl => Some(Fill::ClipboardRow),
             Fill::HoverBadge => Some(Fill::Hover),
             Fill::UploadPicked => Some(Fill::Upload),
+            Fill::DoubleHover => Some(Fill::Hover),
+            Fill::ConflictControl => Some(Fill::TransferConflict),
+            Fill::CardFieldSearchHit => Some(Fill::CardField),
             Fill::None
             | Fill::Field
             | Fill::Hover
@@ -322,7 +370,11 @@ impl Theme {
         match fill {
             Fill::None => gpui::transparent_black(),
             Fill::Field => self.ink(0.04),
-            Fill::Hover | Fill::CardField | Fill::ClipboardControl => self.row_hover,
+            Fill::Hover
+            | Fill::CardField
+            | Fill::ClipboardControl
+            | Fill::DoubleHover
+            | Fill::ConflictControl => self.row_hover,
             Fill::Filled => self.ink(if self.light { 0.09 } else { 0.11 }),
             Fill::Danger => self.danger,
             Fill::Accent => self.accent,
@@ -342,7 +394,7 @@ impl Theme {
             Fill::SettingsNav => self.ink(if self.light { 0.06 } else { 0.11 }),
             Fill::TransferConflict => self.warning.opacity(0.08),
             Fill::ClipboardRow => self.accent.opacity(0.08),
-            Fill::SettingsSearchHit => self.accent.opacity(0.22),
+            Fill::SettingsSearchHit | Fill::CardFieldSearchHit => self.accent.opacity(0.22),
         }
     }
 

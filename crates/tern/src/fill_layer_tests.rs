@@ -33,6 +33,9 @@ fn stacked(t: &Theme, fill: Fill) -> Option<Vec<Hsla>> {
         Fill::HoverBadge => vec![t.row_hover, t.row_active],
         Fill::ClipboardControl => vec![t.accent.opacity(0.08), t.row_hover],
         Fill::UploadPicked => vec![t.accent.opacity(0.08), t.row_active],
+        Fill::DoubleHover => vec![t.row_hover, t.row_hover],
+        Fill::ConflictControl => vec![t.warning.opacity(0.08), t.row_hover],
+        Fill::CardFieldSearchHit => vec![card, t.row_hover, t.accent.opacity(0.22)],
         _ => return None,
     })
 }
@@ -118,5 +121,23 @@ fn a_settings_button_at_rest_is_painted_as_ink_at_six_hundredths() {
         let mut button = crate::settings_widgets::button(&t, "fill-layer-button", "Go");
         let painted = solid(button.style());
         assert!(is_ink_at(&t, painted, 0.06), "{:?}: {painted:?}", t.look());
+    }
+}
+
+#[test]
+fn a_controls_hover_is_laid_on_the_fill_the_control_sits_on() {
+    for t in every_look() {
+        for s in Surface::all().filter(|s| s.wash.is_none()) {
+            let Some(hovered) = s.fill.hovered() else {
+                continue;
+            };
+            let pointed = Surface::on(s.ground, hovered);
+            assert_eq!(
+                rgb(t.fill(pointed)),
+                rgb(flatten(t.layer(hovered), t.fill(s))),
+                "{:?} {s:?}",
+                t.look()
+            );
+        }
     }
 }

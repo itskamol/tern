@@ -235,6 +235,7 @@ impl Shell {
                     )
                     .child(w::row_on(
                         &t,
+                        Surface::on(Ground::Window, Fill::Card),
                         Surface::on(Ground::Window, Fill::CardField),
                         ix == 0,
                         title,

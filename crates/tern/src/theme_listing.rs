@@ -131,6 +131,8 @@ pub(super) fn listed(surface: Surface) -> Listed {
         (Ground::Window, Fill::CardField) => both(&[Main, Muted, Placeholder], &[DANGER_MARK]),
         (Ground::Terminal, Fill::ClipboardControl) => marks(&[Icon]),
         (Ground::Window, Fill::Badge | Fill::HoverBadge) => texts(&[Main]),
+        // The Send to… button on a Files row: its icon.
+        (Ground::Terminal, Fill::Badge | Fill::HoverBadge | Fill::DoubleHover) => marks(&[Icon]),
         (Ground::Window, Fill::Control) => marks(&[Faint, Icon]),
         // Muted cannot hold on a button laid on a card: its texts are main.
         (Ground::Window, Fill::Button | Fill::ButtonHover) => texts(&[Main, DANGER]),
@@ -150,17 +152,17 @@ pub(super) fn listed(surface: Surface) -> Listed {
             both(&[Main, DANGER], &[Icon, ACCENT_MARK])
         }
         (Ground::Window, Fill::SettingsNav) => texts(&[Main, Muted]),
-        (Ground::Terminal | Ground::Popup, Fill::TransferConflict) => texts(&[Main]),
+        (Ground::Terminal | Ground::Popup, Fill::TransferConflict | Fill::ConflictControl) => {
+            texts(&[Main])
+        }
         (Ground::Terminal, Fill::ClipboardRow) => both(&[Main, Secondary], &[Faint, Icon]),
-        (Ground::Window, Fill::SettingsSearchHit) => texts(&[Main]),
+        (Ground::Window, Fill::SettingsSearchHit | Fill::CardFieldSearchHit) => texts(&[Main]),
         (Ground::Popup, Fill::Filled)
         | (
             Ground::Popup | Ground::Terminal,
             Fill::Field
             | Fill::Card
             | Fill::CardField
-            | Fill::Badge
-            | Fill::HoverBadge
             | Fill::Control
             | Fill::Button
             | Fill::ButtonHover
@@ -169,8 +171,16 @@ pub(super) fn listed(surface: Surface) -> Listed {
             | Fill::DropTarget
             | Fill::SyncHover,
         )
-        | (Ground::Popup | Ground::Terminal, Fill::SettingsNav | Fill::SettingsSearchHit)
-        | (Ground::Window, Fill::TransferConflict | Fill::ClipboardRow | Fill::Upload)
+        | (Ground::Popup, Fill::Badge | Fill::HoverBadge | Fill::DoubleHover)
+        | (Ground::Window, Fill::DoubleHover)
+        | (
+            Ground::Popup | Ground::Terminal,
+            Fill::SettingsNav | Fill::SettingsSearchHit | Fill::CardFieldSearchHit,
+        )
+        | (
+            Ground::Window,
+            Fill::TransferConflict | Fill::ConflictControl | Fill::ClipboardRow | Fill::Upload,
+        )
         | (Ground::Popup, Fill::Upload)
         | (Ground::Window | Ground::Popup, Fill::UploadPicked)
         | (Ground::Popup, Fill::ClipboardRow)
