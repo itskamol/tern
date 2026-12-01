@@ -58,8 +58,8 @@ mod tests {
     //! is painted as is `fill_layer_tests.rs`'.
 
     use super::*;
-    use crate::theme::tests::every_look;
-    use crate::theme::{contrast_ratio, flatten, rgb_u32 as rgb};
+    use crate::theme::tests::{every_look, rgb_u32 as rgb};
+    use crate::theme::{contrast_ratio, flatten};
 
     #[test]
     fn a_hosts_address_is_readable_on_the_filled_row_and_on_the_window() {

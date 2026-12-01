@@ -150,7 +150,7 @@ pub(super) fn listed(surface: Surface) -> Listed {
             &[Icon, DANGER_MARK, WARNING_MARK, SUCCESS_MARK, ACCENT_MARK],
         ),
         (Ground::Terminal, Fill::Upload) => both(
-            &[Main, Muted, Secondary, ACCENT],
+            &[Main, Muted, Secondary, DANGER, ACCENT],
             &[Faint, Icon, ACCENT_MARK],
         ),
         (Ground::Terminal, Fill::UploadPicked) => {

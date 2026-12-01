@@ -403,7 +403,7 @@ pub fn hex(value: u32) -> Hsla {
 }
 
 /// `c` as `0xRRGGBB`, alpha ignored.
-pub(crate) fn rgb_u32(c: Hsla) -> u32 {
+fn rgb_u32(c: Hsla) -> u32 {
     let c = gpui::Rgba::from(c);
     let ch = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u32;
     ch(c.r) << 16 | ch(c.g) << 8 | ch(c.b)

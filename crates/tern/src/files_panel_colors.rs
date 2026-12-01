@@ -74,8 +74,8 @@ impl Row {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::tests::every_look;
-    use crate::theme::{contrast_ratio, flatten, rgb_u32};
+    use crate::theme::tests::{every_look, rgb_u32};
+    use crate::theme::{contrast_ratio, flatten};
 
     fn ratio(t: &Theme, color: Hsla, on: Surface) -> f32 {
         let under = t.fill(on);
@@ -95,16 +95,25 @@ mod tests {
     }
 
     #[test]
-    fn a_picked_rows_icons_and_doomed_name_hold_under_an_upload() {
+    fn a_rows_icons_and_doomed_name_hold_on_every_surface_picked_or_not() {
         for t in every_look() {
-            let row = Row { picked: true };
-            let upload = on(Fill::UploadPicked);
-            for is_dir in [true, false] {
-                let r = ratio(&t, row.icon(&t, is_dir), upload);
-                assert!(r >= 3.0, "{:?} dir {is_dir}: {r:.2}", t.look());
+            for picked in [true, false] {
+                let row = Row { picked };
+                for on in row.surfaces() {
+                    for is_dir in [true, false] {
+                        let r = ratio(&t, row.icon(&t, is_dir), on);
+                        assert!(r >= 3.0, "{:?} {on:?} dir {is_dir}: {r:.2}", t.look());
+                    }
+                    let r = ratio(&t, row.doomed(&t), on);
+                    assert!(r >= 4.5, "{:?} {on:?}: {r:.2}", t.look());
+                    let r = ratio(&t, row.detail(&t), on);
+                    assert!(
+                        r >= 4.5 || on.fill == Fill::UploadPicked,
+                        "{:?} {on:?}: {r:.2}",
+                        t.look()
+                    );
+                }
             }
-            let r = ratio(&t, row.doomed(&t), upload);
-            assert!(r >= 4.5, "{:?}: {r:.2}", t.look());
         }
     }
 }

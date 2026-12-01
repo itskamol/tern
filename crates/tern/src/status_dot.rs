@@ -73,8 +73,8 @@ mod tests {
     use crate::shell::testing::TestShell;
     use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
     use crate::theme::surface::{Fill, Ground, Surface};
-    use crate::theme::tests::every_look;
-    use crate::theme::{contrast_ratio, flatten, rgb_u32};
+    use crate::theme::tests::{every_look, rgb_u32};
+    use crate::theme::{contrast_ratio, flatten};
 
     /// A window with one Saved connection, `web`, open in a Tab, its Session not yet dialled.
     fn window_on_web(dir: &std::path::Path) -> TestShell {

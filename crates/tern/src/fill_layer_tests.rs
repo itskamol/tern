@@ -7,8 +7,8 @@
 use gpui::{Hsla, Styled as _};
 
 use crate::theme::surface::{Fill, Ground, Surface};
-use crate::theme::tests::every_look;
-use crate::theme::{Theme, flatten, rgb_u32 as rgb};
+use crate::theme::tests::{every_look, rgb_u32 as rgb};
+use crate::theme::{Theme, flatten};
 
 fn ground(t: &Theme, g: Ground) -> Hsla {
     match g {

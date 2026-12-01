@@ -18,6 +18,11 @@ pub(crate) fn every_look() -> impl Iterator<Item = Theme> {
     })
 }
 
+/// `c` as `0xRRGGBB`, for the tests of colours outside the theme.
+pub(crate) fn rgb_u32(c: Hsla) -> u32 {
+    super::rgb_u32(c)
+}
+
 /// The light palette with nothing else on.
 pub(crate) fn light() -> Theme {
     Theme::resolve(Look {
