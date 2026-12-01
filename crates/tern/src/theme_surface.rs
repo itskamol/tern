@@ -302,7 +302,7 @@ impl Surface {
     pub const CARD_FIELD: Surface = Surface::on(Ground::Window, Fill::CardField);
     /// A text field in the Files tab: the hover fill on the terminal background.
     pub const TERMINAL_FIELD: Surface = Surface::on(Ground::Terminal, Fill::Hover);
-    /// A Tab's title being typed, on the active Tab.
+    /// The active Tab's title being typed.
     pub const TAB_FIELD: Surface = Surface::on(Ground::Window, Fill::Active);
 
     pub const fn on(ground: Ground, fill: Fill) -> Surface {
