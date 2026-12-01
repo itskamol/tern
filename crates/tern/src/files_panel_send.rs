@@ -378,7 +378,7 @@ impl FilesPanel {
                             cx.notify();
                         }
                     }))
-                    .child(tick_box(moving, 12., &t, Surface::POPUP))
+                    .child(tick_box(moving, 12., &t, &[Surface::POPUP]))
                     // Wraps rather than run past the menu's edge on a long host name.
                     .child(div().flex_1().min_w_0().child(SharedString::from(format!(
                         "Move (remove from {} after)",

@@ -202,6 +202,10 @@ pub(super) fn listed(surface: Surface) -> Listed {
         // A name conflict: its words, and "for the rest"'s picked box.
         (Ground::Terminal | Ground::Popup, Fill::TransferConflict) => both(&[Main], &[ACCENT_MARK]),
         (Ground::Terminal | Ground::Popup, Fill::ConflictControl) => texts(&[Main]),
+        // A name conflict in the Files panel under the upload tint, and a button on it under the
+        // pointer.
+        (Ground::Terminal, Fill::UploadConflict) => both(&[Main], &[ACCENT_MARK]),
+        (Ground::Terminal, Fill::UploadConflictControl) => texts(&[Main]),
         (Ground::Terminal, Fill::ClipboardRow) => both(&[Main, Secondary], &[Faint, Icon]),
         // The shell-folder line's box under an upload.
         (Ground::Terminal, Fill::UploadHover) => texts(&[Main]),
@@ -237,6 +241,7 @@ pub(super) fn listed(surface: Surface) -> Listed {
             Fill::Upload | Fill::UploadHover | Fill::UploadClipboard | Fill::UploadClipboardControl,
         )
         | (Ground::Window | Ground::Popup, Fill::UploadPicked)
+        | (Ground::Window | Ground::Popup, Fill::UploadConflict | Fill::UploadConflictControl)
         | (Ground::Popup, Fill::ClipboardRow)
         | (Ground::Window | Ground::Popup, Fill::ClipboardControl) => NOTHING,
     }

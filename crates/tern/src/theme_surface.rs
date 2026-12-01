@@ -130,6 +130,12 @@ walked! {
         TransferConflict,
         /// A button of a name conflict under the pointer: the hover fill over the conflict.
         ConflictControl,
+        /// A name conflict in the Files panel while files from Finder are dragged over it: the
+        /// warning colour at 0.08 over the upload tint.
+        UploadConflict,
+        /// A button of a name conflict under the pointer under the upload tint: the hover fill
+        /// over it.
+        UploadConflictControl,
         /// The Files panel's clipboard row: the accent at 0.08.
         ClipboardRow,
         /// The words a Settings search matched: the accent at 0.22 over the card.
@@ -149,6 +155,7 @@ impl Fill {
             Fill::TransferConflict => Some(Fill::ConflictControl),
             Fill::ClipboardRow => Some(Fill::ClipboardControl),
             Fill::UploadClipboard => Some(Fill::UploadClipboardControl),
+            Fill::UploadConflict => Some(Fill::UploadConflictControl),
             Fill::Field
             | Fill::Hover
             | Fill::Filled
@@ -178,6 +185,7 @@ impl Fill {
             | Fill::SyncHover
             | Fill::SettingsNav
             | Fill::ConflictControl
+            | Fill::UploadConflictControl
             | Fill::SettingsSearchHit
             | Fill::CardFieldSearchHit => None,
         }
@@ -203,6 +211,8 @@ impl Fill {
             Fill::HoverOnActive => Some(Fill::Active),
             Fill::ControlOnActive => Some(Fill::Active),
             Fill::ConflictControl => Some(Fill::TransferConflict),
+            Fill::UploadConflict => Some(Fill::Upload),
+            Fill::UploadConflictControl => Some(Fill::UploadConflict),
             Fill::CardFieldSearchHit | Fill::CardControl => Some(Fill::CardField),
             Fill::None
             | Fill::Field
@@ -425,6 +435,7 @@ impl Theme {
             | Fill::DoubleHover
             | Fill::HoverOnActive
             | Fill::ConflictControl
+            | Fill::UploadConflictControl
             | Fill::UploadHover
             | Fill::UploadClipboardControl => self.row_hover,
             Fill::Filled => self.ink(if self.light { 0.09 } else { 0.11 }),
@@ -447,7 +458,7 @@ impl Theme {
             Fill::Upload => self.accent.opacity(0.08),
             Fill::SyncHover => self.ink(0.09),
             Fill::SettingsNav => self.ink(if self.light { 0.06 } else { 0.11 }),
-            Fill::TransferConflict => self.warning.opacity(0.08),
+            Fill::TransferConflict | Fill::UploadConflict => self.warning.opacity(0.08),
             Fill::ClipboardRow | Fill::UploadClipboard => self.accent.opacity(0.08),
             Fill::SettingsSearchHit | Fill::CardFieldSearchHit => self.accent.opacity(0.22),
         }

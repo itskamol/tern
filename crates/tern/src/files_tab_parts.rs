@@ -70,22 +70,22 @@ pub(crate) fn action(
         .child(label.into())
 }
 
-/// A tick box `size` square on `surface`, filled with the accent when `on`: a mark, its edge
-/// the accent mark there when picked, a hairline when not.
-pub(crate) fn tick_box(on: bool, size: f32, t: &Theme, surface: Surface) -> gpui::Div {
+/// A tick box `size` square on each of `surfaces` in turn, filled with the accent when `on`: a
+/// mark, its edge the accent mark there when picked, a hairline when not.
+pub(crate) fn tick_box(on: bool, size: f32, t: &Theme, surfaces: &[Surface]) -> gpui::Div {
     div()
         .size(px(size))
         .flex_none()
         .rounded(px(if size > 12.0 { 4. } else { 3. }))
         .border_1()
-        .border_color(tick_edge(on, t, surface))
+        .border_color(tick_edge(on, t, surfaces))
         .when(on, |el| el.bg(t.layer(Fill::Accent)))
 }
 
-/// A tick box's edge on `surface`: the accent mark when picked, the hairline border when not.
-fn tick_edge(on: bool, t: &Theme, surface: Surface) -> gpui::Hsla {
+/// A tick box's edge on `surfaces`: the accent mark when picked, the hairline border when not.
+fn tick_edge(on: bool, t: &Theme, surfaces: &[Surface]) -> gpui::Hsla {
     if on {
-        t.mark_on(Mark::Status(Status::Accent), surface)
+        t.mark_on_each(Mark::Status(Status::Accent), surfaces)
     } else {
         t.border
     }
@@ -284,15 +284,16 @@ mod tests {
     #[test]
     fn a_picked_tick_boxs_edge_is_the_accent_mark_on_each_surface_it_is_drawn_on() {
         // The Send to… menu's Move row, and "for the rest" on a name conflict in the Files
-        // panel and in the Files tab.
+        // panel (under the upload tint too) and in the Files tab.
         let surfaces = [
             Surface::POPUP,
             Surface::on(Ground::Terminal, Fill::TransferConflict),
+            Surface::on(Ground::Terminal, Fill::UploadConflict),
             Surface::on(Ground::Popup, Fill::TransferConflict),
         ];
         for t in every_look() {
             for on in surfaces {
-                let edge = tick_edge(true, &t, on);
+                let edge = tick_edge(true, &t, &[on]);
                 assert_eq!(
                     edge,
                     t.mark_on(Mark::Status(Status::Accent), Surface::POPUP)
