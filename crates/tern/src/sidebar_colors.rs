@@ -1,5 +1,5 @@
 //! The colours the sidebar's drawing takes from the theme: each text asks for its colour on the
-//! surface it is drawn on, and the filled row is painted with the theme's fill for it.
+//! surface it is drawn on, and the filled row is painted with the theme's layer for it.
 
 use gpui::Hsla;
 
@@ -15,9 +15,9 @@ fn row_surface(filled: bool) -> Surface {
     if filled { FILLED } else { WINDOW }
 }
 
-/// The fill of the row the keyboard is on, or that ↑/↓ reached.
+/// The layer painted on the row the keyboard is on, or that ↑/↓ reached.
 pub(super) fn row_fill(t: &Theme) -> Hsla {
-    t.fill(FILLED)
+    t.layer(Fill::Filled)
 }
 
 /// "Hosts".

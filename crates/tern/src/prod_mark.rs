@@ -35,7 +35,7 @@ pub fn mark(t: &Theme) -> impl IntoElement + use<> {
         .px(px(PAD_X))
         .py(px(PAD_Y))
         .rounded(px(RADIUS))
-        .bg(t.fill(badge))
+        .bg(t.layer(badge.fill))
         .text_size(px(TEXT_SIZE))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.text_on(Text::OnDanger, badge))

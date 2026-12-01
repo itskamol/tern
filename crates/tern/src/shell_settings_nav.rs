@@ -114,12 +114,12 @@ fn selection_t(window: &mut Window, key: String, selected: bool, reduced: bool) 
 /// shifts the label.
 fn tab(th: &Theme, selected: bool, t: f32, id: &'static str, hover_key: String) -> Stateful<Div> {
     let surface = Surface::on(Ground::Window, Fill::SettingsNav);
-    let base_bg = hover::mix(gpui::transparent_black(), th.fill(surface), t);
+    let base_bg = hover::mix(gpui::transparent_black(), th.layer(surface.fill), t);
     let text = if selected { Text::Main } else { Text::Muted };
     let hover_bg = if selected {
         base_bg
     } else {
-        th.fill(Surface::on(Ground::Window, Fill::Hover))
+        th.layer(Fill::Hover)
     };
     div()
         .flex()

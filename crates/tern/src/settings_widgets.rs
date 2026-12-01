@@ -91,7 +91,7 @@ fn with_scope<R>(f: impl FnOnce(&mut Scope) -> R) -> Option<R> {
 fn highlighted(text: SharedString, ranges: Vec<std::ops::Range<usize>>, t: &Theme) -> StyledText {
     let surface = Surface::on(Ground::Window, Fill::SettingsSearchHit);
     let style = HighlightStyle {
-        background_color: Some(t.fill(surface)),
+        background_color: Some(t.layer(surface.fill)),
         color: Some(t.text_on(Text::Main, surface)),
         ..Default::default()
     };
@@ -163,7 +163,7 @@ pub fn card(t: &Theme) -> Div {
     with_scope(|s| s.in_card = 0);
     div()
         .rounded(px(12.))
-        .bg(t.fill(Surface::on(Ground::Window, Fill::Card)))
+        .bg(t.layer(Fill::Card))
         .overflow_hidden()
         .flex()
         .flex_col()
@@ -255,11 +255,7 @@ pub fn button(
         .py(px(5.))
         .text_size(crate::theme::crisp(12.5))
         .cursor_pointer()
-        .hover_fade(
-            key,
-            t.fill(Surface::on(Ground::Window, Fill::Button)),
-            t.fill(Surface::on(Ground::Window, Fill::ButtonHover)),
-        )
+        .hover_fade(key, t.layer(Fill::Button), t.layer(Fill::ButtonHover))
         .text_color(t.text_on(Text::Main, Surface::on(Ground::Window, Fill::Button)))
         .child(label.into())
 }

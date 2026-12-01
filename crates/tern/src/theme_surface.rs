@@ -63,6 +63,18 @@ pub enum Fill {
     SettingsSearchHit,
 }
 
+impl Fill {
+    /// The fill this one's layer is laid on, when that is another fill and not the ground.
+    fn beneath(self) -> Option<Fill> {
+        match self {
+            Fill::CardField | Fill::SettingsSearchHit => Some(Fill::Card),
+            Fill::Badge => Some(Fill::Active),
+            Fill::HoverBadge => Some(Fill::Hover),
+            _ => None,
+        }
+    }
+}
+
 /// A status colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -311,39 +323,45 @@ impl Shades {
 }
 
 impl Theme {
-    /// `surface` as the opaque colour text is drawn on.
+    /// `surface` as the opaque colour text is drawn on: its fill's layer laid on what is under
+    /// it. A draw site paints [`Theme::layer`], never this.
     pub fn fill(&self, surface: Surface) -> Hsla {
         let ground = match surface.ground {
             Ground::Window => self.shell,
             Ground::Popup => self.popup,
             Ground::Terminal => self.terminal_background,
         };
-        let filled = match surface.fill {
-            Fill::None => ground,
-            Fill::Field => flatten(self.ink(0.04), ground),
-            Fill::Hover => flatten(self.row_hover, ground),
-            Fill::Filled => flatten(self.ink(if self.light { 0.09 } else { 0.11 }), ground),
-            Fill::Danger => self.danger,
-            Fill::Active | Fill::ButtonHover => flatten(self.row_active, ground),
-            Fill::Card => flatten(self.ink(0.045), ground),
-            Fill::CardField => flatten(self.row_hover, flatten(self.ink(0.045), ground)),
-            Fill::Badge => flatten(self.row_active, flatten(self.row_active, ground)),
-            Fill::HoverBadge => flatten(self.row_active, flatten(self.row_hover, ground)),
-            Fill::Control => flatten(self.ink(0.11), ground),
-            Fill::Button => flatten(self.ink(0.06), ground),
-            Fill::ButtonSelected => flatten(self.ink(0.18), ground),
-            Fill::SyncHover => flatten(self.ink(0.09), ground),
-            Fill::SettingsNav => flatten(self.ink(if self.light { 0.06 } else { 0.11 }), ground),
-            Fill::TransferConflict => flatten(self.warning.opacity(0.08), ground),
-            Fill::ClipboardRow => flatten(self.accent.opacity(0.08), ground),
-            Fill::SettingsSearchHit => flatten(
-                self.accent.opacity(0.22),
-                self.fill(Surface::on(Ground::Window, Fill::Card)),
-            ),
-        };
+        let under = surface
+            .fill
+            .beneath()
+            .map_or(ground, |f| self.fill(Surface::on(surface.ground, f)));
+        let filled = flatten(self.layer(surface.fill), under);
         match surface.wash {
             None => filled,
             Some(wash) => flatten(self.wash(wash), filled),
+        }
+    }
+
+    /// The colour a draw site paints for `fill`: the translucent layer, laid on what is already
+    /// there. For a stacked fill it is the top layer only, the one below having been painted
+    /// first. A solid fill is its own layer and `Fill::None` paints nothing.
+    pub fn layer(&self, fill: Fill) -> Hsla {
+        match fill {
+            Fill::None => gpui::transparent_black(),
+            Fill::Field => self.ink(0.04),
+            Fill::Hover | Fill::CardField => self.row_hover,
+            Fill::Filled => self.ink(if self.light { 0.09 } else { 0.11 }),
+            Fill::Danger => self.danger,
+            Fill::Active | Fill::ButtonHover | Fill::Badge | Fill::HoverBadge => self.row_active,
+            Fill::Card => self.ink(0.045),
+            Fill::Control => self.ink(0.11),
+            Fill::Button => self.ink(0.06),
+            Fill::ButtonSelected => self.ink(0.18),
+            Fill::SyncHover => self.ink(0.09),
+            Fill::SettingsNav => self.ink(if self.light { 0.06 } else { 0.11 }),
+            Fill::TransferConflict => self.warning.opacity(0.08),
+            Fill::ClipboardRow => self.accent.opacity(0.08),
+            Fill::SettingsSearchHit => self.accent.opacity(0.22),
         }
     }
 

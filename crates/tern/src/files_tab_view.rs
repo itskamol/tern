@@ -470,10 +470,8 @@ impl FilesView {
                     .gap(px(8.))
                     .cursor_pointer()
                     .text_size(px(12.))
-                    .when(selected, |el| el.bg(t.fill(surface)))
-                    .when(!selected, |el| {
-                        el.hover(|s| s.bg(t.fill(Surface::on(Ground::Terminal, Fill::Hover))))
-                    })
+                    .when(selected, |el| el.bg(t.layer(Fill::Active)))
+                    .when(!selected, |el| el.hover(|s| s.bg(t.layer(Fill::Hover))))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         window.focus(&this.focus, cx);
                         if ev.click_count() >= 2 {

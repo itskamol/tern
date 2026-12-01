@@ -195,7 +195,7 @@ impl FilesPanel {
                 .items_center()
                 .gap(px(8.))
                 .rounded(px(7.))
-                .bg(t.fill(Surface::on(Ground::Terminal, Fill::ClipboardRow)))
+                .bg(t.layer(Fill::ClipboardRow))
                 .child(
                     icon(icons::COPY)
                         .size(px(14.))
