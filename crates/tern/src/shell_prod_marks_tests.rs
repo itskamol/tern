@@ -269,6 +269,7 @@ mod broadcast {
         // The Sessions these window tests open are idle, never connected, so the row is built by
         // hand: the value the list draws from.
         let row = |label: &str, prod: bool, live: bool| BroadcastRow {
+            id: 0,
             ix: 0,
             label: label.into(),
             prod,

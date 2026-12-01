@@ -40,6 +40,11 @@ impl Item {
         }
         self
     }
+
+    /// The chip only when `shown`: a chord acts on the Active tab, so only that Tab's menu names it.
+    fn with_command_when(self, shown: bool, id: ShortcutId) -> Self {
+        if shown { self.with_command(id) } else { self }
+    }
 }
 
 fn action(
@@ -136,11 +141,13 @@ impl Shell {
         };
         // The Focused pane's Host: what "New tab to this host" and "Theme…" act on.
         let host = tab.front().host().to_owned();
+        // A chord acts on the Active tab: a row names it in that Tab's menu only.
+        let active = ix == self.tabs.active();
         let rename = move || {
             action(icons::PEN, "Rename…", move |s, w, cx| {
                 s.start_rename(ix, w, cx)
             })
-            .with_command(ShortcutId::RenameTab)
+            .with_command_when(active, ShortcutId::RenameTab)
         };
         let Some(session) = tab.session() else {
             // A Files tab has nothing of a session's to offer: a name, and closing.
@@ -182,48 +189,48 @@ impl Shell {
                 action(icons::CLOSE, "Stop broadcasting", |s, _, cx| {
                     s.stop_broadcast(cx)
                 })
-                .with_command(ShortcutId::BroadcastInput),
+                .with_command_when(active, ShortcutId::BroadcastInput),
             );
         }
         items.push(
             action(icons::KEYBOARD, "Broadcast input to…", move |s, _, cx| {
                 s.open_broadcast_picker(ix, position, cx)
             })
-            .with_command(ShortcutId::BroadcastInput),
+            .with_command_when(active, ShortcutId::BroadcastInput),
         );
         if logging {
             items.push(
                 action(icons::INFO, "Stop logging", move |s, _, cx| {
                     s.stop_logging(ix, cx)
                 })
-                .with_command(ShortcutId::SessionLogging),
+                .with_command_when(active, ShortcutId::SessionLogging),
             );
         } else {
             items.push(
                 action(icons::INFO, "Start logging…", move |s, _, cx| {
                     s.start_logging(ix, cx)
                 })
-                .with_command(ShortcutId::SessionLogging),
+                .with_command_when(active, ShortcutId::SessionLogging),
             );
         }
         items.push(
             action(icons::FOLDER, "Open Files tab", move |s, w, cx| {
                 s.open_files_tab(Some(ix), w, cx)
             })
-            .with_command(ShortcutId::BrowseFiles),
+            .with_command_when(active, ShortcutId::BrowseFiles),
         );
         items.push(
             action(icons::GLOBE, "Port forwards…", move |s, w, cx| {
                 s.open_forwards_panel(ix, position, w, cx)
             })
-            .with_command(ShortcutId::PortForwards),
+            .with_command_when(active, ShortcutId::PortForwards),
         );
         let theme_alias = host;
         items.push(
             action(icons::PALETTE, "Theme…", move |s, w, cx| {
                 s.open_theme_picker(ThemeTarget::Host(theme_alias.clone()), w, cx)
             })
-            .with_command(ShortcutId::Theme),
+            .with_command_when(active, ShortcutId::Theme),
         );
         items.push(Item::Separator);
         items.push(destructive(icons::CLOSE, "Close tab", move |s, w, cx| {
@@ -321,6 +328,27 @@ impl Shell {
                     .filter_map(|item| match item {
                         Item::Action { label, .. } => Some(label.to_string()),
                         Item::Separator => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The labels of the open menu's actions that carry a command's chip, in order.
+    #[cfg(test)]
+    pub(super) fn menu_chipped_labels(&self) -> Vec<String> {
+        self.context_menu
+            .as_ref()
+            .map(|menu| {
+                menu.items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Action {
+                            label,
+                            command: Some(_),
+                            ..
+                        } => Some(label.to_string()),
+                        _ => None,
                     })
                     .collect()
             })

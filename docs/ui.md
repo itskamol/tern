@@ -183,7 +183,7 @@ update check found, show as one too) and a Decision card.
 | Customisable | click-to-record combo, conflict detection, per-row Reset, Restore defaults | §1.4 |
 | Tip width | a tip wraps at 340 pt at most; a short tip is as wide as its text; it hangs 6 pt below the pointer's control | the Agent Decision card's width (`shell_decision_card.rs`), `TIP_WIDTH` and `Tip` in `hover.rs` |
 | Command button tips | Commands table name followed by the current chord, e.g. New tab (pick a host) ⌘T and New connection ⌘N; the sidebar's gear is named Settings, not the table's Open settings: Settings ⌘, | the Commands table's name and the keymap's chord, `button_name`, `command_tip` and `command_button` in `command_button.rs`; the tip's look is `Tip` in `hover.rs` |
-| Tab context menu chords | 216 wide, with the host picker's key chip at the trailing edge for a bound command, 10 px after the truncating name; a chord in a Tab's menu acts on the Active tab, not on the Tab the menu belongs to | the context menu's 216 width, the host picker's key chip (`kbd` in `picker.rs`), `render_menu` in `shell_menu.rs` |
+| Tab context menu chords | 216 wide, with the host picker's key chip at the trailing edge for a bound command, 10 px after the truncating name; the chip is shown in the Active tab's menu only, the Files tab's included; another Tab's menu has the same rows with no chip | the context menu's 216 width, the host picker's key chip (`kbd` in `picker.rs`), `render_menu` in `shell_menu.rs` |
 | Fixed system chords | Quit, hide, minimise shows the three fixed chords from the Commands table | the Commands table's fixed rows, `system_command_chords` in `shell_settings.rs` |
 
 ## Later (not in the first version)

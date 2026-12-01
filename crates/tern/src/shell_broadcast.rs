@@ -65,7 +65,9 @@ impl Broadcast {
 /// One row of the receiver list: a Tab, and what is known of the Host its Focused pane is on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct BroadcastRow {
-    /// The Tab's slot.
+    /// The Tab's identity: what a click toggles, whatever the list has become since.
+    pub id: TabId,
+    /// The Tab's slot when the row was made; it names the row's element.
     pub ix: usize,
     pub label: String,
     /// The Focused pane's Host is prod.
@@ -163,10 +165,11 @@ impl Shell {
         }
     }
 
-    pub(crate) fn toggle_broadcast_target(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(id) = self.tabs.get(ix).map(|t| t.id) else {
+    pub(crate) fn toggle_broadcast_target(&mut self, id: TabId, cx: &mut Context<Self>) {
+        // A row drawn for a Tab that has closed since picks nothing.
+        if !self.tabs.iter().any(|t| t.id == id) {
             return;
-        };
+        }
         if let Some(broadcast) = self.broadcast.as_mut() {
             broadcast.toggle(id);
         }
@@ -247,6 +250,7 @@ impl Shell {
             .enumerate()
             .filter(|(_, tab)| tab.id != source)
             .map(|(ix, tab)| BroadcastRow {
+                id: tab.id,
                 ix,
                 label: tab.heading().text,
                 prod: list.is_prod(tab.front()),
@@ -306,7 +310,12 @@ impl Shell {
         let any = !rows.is_empty();
         for row in rows {
             let BroadcastRow {
-                ix, live, on, prod, ..
+                id,
+                ix,
+                live,
+                on,
+                prod,
+                ..
             } = row;
             let (spoken, title, shows_box) = (row.spoken(), row.title(), row.shows_tick_box());
             card = card.child(
@@ -335,7 +344,7 @@ impl Shell {
                             .text_color(t.text_on_each(Text::Main, &POINTED_ROW))
                             .hover(|s| s.bg(t.layer(Fill::Active)))
                             .on_click(
-                                cx.listener(move |s, _, _, cx| s.toggle_broadcast_target(ix, cx)),
+                                cx.listener(move |s, _, _, cx| s.toggle_broadcast_target(id, cx)),
                             )
                     })
                     .child(
@@ -434,6 +443,7 @@ mod tests {
 
     fn row(live: bool) -> BroadcastRow {
         BroadcastRow {
+            id: 0,
             ix: 0,
             label: "web".into(),
             prod: false,
