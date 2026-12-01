@@ -165,9 +165,11 @@ fn conflict_surfaces(ground: Ground) -> &'static [Surface] {
         Surface::on(Ground::Terminal, Fill::UploadConflict),
     ];
     const POPUP: [Surface; 1] = [Surface::on(Ground::Popup, Fill::TransferConflict)];
+    const WINDOW: [Surface; 1] = [Surface::on(Ground::Window, Fill::TransferConflict)];
     match ground {
         Ground::Terminal => &TERMINAL,
-        Ground::Popup | Ground::Window => &POPUP,
+        Ground::Popup => &POPUP,
+        Ground::Window => &WINDOW,
     }
 }
 
@@ -263,6 +265,7 @@ pub fn conflict_prompt(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::theme::surface::{Mark, Status};
@@ -274,7 +277,7 @@ mod tests {
             for ground in [Ground::Terminal, Ground::Popup] {
                 let edge = t.mark_on_each(Mark::Status(Status::Accent), conflict_surfaces(ground));
                 for &on in conflict_surfaces(ground) {
-                    let pointed = Surface::on(on.ground, on.fill.hovered().unwrap_or(on.fill));
+                    let pointed = Surface::on(on.ground, on.fill.hovered().unwrap());
                     for (color, floor, under) in [
                         (conflict_word(&t, ground), 4.5, on),
                         (conflict_button_word(&t, ground), 4.5, on),

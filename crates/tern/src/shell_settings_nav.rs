@@ -345,6 +345,7 @@ mod tests {
                 let r = ratio_on(&th, icon, on);
                 assert!(r >= 3.0, "{:?} icon on {on:?}: {r:.2}", th.look());
             }
+            assert_eq!(icon, th.mark_on(Mark::Icon, Surface::WINDOW));
         }
     }
 
