@@ -146,7 +146,11 @@ if [ "$as_push" = 1 ] && due mutants; then
       rc=$?
       rm -rf "$build"
       case $rc in
-        0) echo "mutants: pass ($(grep -E 'mutants tested' target/gate-mutants.log | tail -1))" ;;
+        0)
+          # Changed lines that hold nothing to mutate (a comment, an example) give no summary.
+          tested=$(grep -E 'mutants tested' target/gate-mutants.log | tail -1)
+          echo "mutants: pass (${tested:-nothing to mutate in the changed lines})"
+          ;;
         2)
           echo "mutants: FAIL (a changed line has no test that fails when it breaks; target/gate-mutants.log)"
           grep -E 'MISSED|TIMEOUT' target/gate-mutants.log | shown 20
