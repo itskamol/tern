@@ -64,7 +64,7 @@ fn forwards_popover_names_focused_pane_host_on_split_tab() {
     });
 
     assert_eq!(
-        shell.read(|s, _| s.forwards_panel_title()),
+        shell.read(|s, _| s.forwards_tab().map(super::Shell::forwards_title)),
         Some("Port forwards on db-01".to_owned())
     );
 }
@@ -81,7 +81,7 @@ fn forwards_popover_names_custom_title_when_set() {
     });
 
     assert_eq!(
-        shell.read(|s, _| s.forwards_panel_title()),
+        shell.read(|s, _| s.forwards_tab().map(super::Shell::forwards_title)),
         Some("Port forwards on deploy".to_owned())
     );
 }
@@ -219,7 +219,7 @@ fn saved_tabs_in_old_format_restore_and_keep_custom_title_everywhere() {
         s.open_forwards_panel(0, gpui::point(gpui::px(10.), gpui::px(10.)), window, cx);
     });
     assert_eq!(
-        shell.read(|s, _| s.forwards_panel_title()),
+        shell.read(|s, _| s.forwards_tab().map(super::Shell::forwards_title)),
         Some("Port forwards on primary".to_owned())
     );
 

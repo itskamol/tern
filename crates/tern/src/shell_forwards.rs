@@ -151,23 +151,24 @@ impl Shell {
         self.render_forwards_panel(cx).into_iter().collect()
     }
 
-    /// Title shown at the top of the open port forwards popover.
-    #[cfg(test)]
-    pub(super) fn forwards_panel_title(&self) -> Option<String> {
+    /// The Tab the open port forwards popover is drawn for: none when it is closed, or its Tab
+    /// is gone or has no Session.
+    pub(super) fn forwards_tab(&self) -> Option<&super::Tab> {
         let panel = self.panels.forwards.as_ref()?;
         let tab = self.tabs.iter().find(|tab| tab.id == panel.tab)?;
         tab.session()?;
-        Some(Self::forwards_title(tab))
+        Some(tab)
     }
 
-    fn forwards_title(tab: &super::Tab) -> String {
+    /// Title shown at the top of the port forwards popover drawn for `tab`.
+    pub(super) fn forwards_title(tab: &super::Tab) -> String {
         format!("Port forwards on {}", tab.heading().text)
     }
 
     fn render_forwards_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let panel = self.panels.forwards.as_ref()?;
         let t = self.theme;
-        let tab = self.tabs.iter().find(|tab| tab.id == panel.tab)?;
+        let tab = self.forwards_tab()?;
         let session = tab.session()?.clone();
         let title = Self::forwards_title(tab);
         let running = session.read(cx).active_forwards();
