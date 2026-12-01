@@ -119,6 +119,9 @@ pub(crate) mod connections_ui;
 mod hostlist;
 #[path = "shell_import.rs"]
 mod import_ui;
+#[cfg(test)]
+#[path = "shell_pane_host_tests.rs"]
+mod pane_host_tests;
 #[path = "shell_snippets.rs"]
 mod snippets_ui;
 #[cfg(test)]

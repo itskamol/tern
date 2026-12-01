@@ -55,6 +55,10 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Input coalescing | 12ms | §1.10 |
 | Resize debounce | 80ms | §1.10 |
 | Terminal bg | #090909 + full ANSI palette from the theme | §1.10 |
+| Pane theme | each Pane draws its own Host's terminal theme, whichever Host the Tab was opened on; applying themes again keeps that | spec #108, `restyle_tabs` in `shell_look.rs` |
+| Main area bg | the Focused pane's Host's terminal theme, so the background changes with the focus; the default behind a Files tab and with no Tab, so a Saved connection named Files lends nothing | spec #108, `panel_background` in `shell_look.rs` |
+| Tab menu, host | "New tab to this host" and "Theme…" act on the Focused pane's Host | spec #108, `open_tab_menu` in `shell_menu.rs` |
+| Host picker for a split | a pick opens in the new Pane whether made with ↩ or a click; a click does not open a Tab | spec #108, `pick_host` in `picker.rs` |
 | Reconnect | backoff, keeps scrollback | §1.10 |
 
 ## Overlays and motion
