@@ -3,11 +3,13 @@
 whether they did (docs/testing.md asks for this on risky logic; cargo-mutants covers only
 tern-vault and tern-sync at push).
 
-  scripts/mutate.py <file> '<old text>' '<new text>' <test filter>...
+  scripts/mutate.py [-p <crate>] <file> '<old text>' '<new text>' <test filter>...
   scripts/mutate.py --from mutations.json
 
-The old text must occur exactly once in the file. A JSON file holds a list of
-{"file": ..., "old": ..., "new": ..., "tests": [...], "why": ...} and runs them in turn.
+The old text must occur exactly once in the file. The tests run are those of the crate the
+file is in; `-p <crate>` names another one, for a rule whose test lives in a crate that uses
+it. A JSON file holds a list of {"file": ..., "old": ..., "new": ..., "tests": [...],
+"why": ..., "package": ...} (the last two optional) and runs them in turn.
 
 One line per mutation:
   caught     a test failed: the rule is tested (the failed tests are named)
@@ -51,14 +53,16 @@ def cargo_test(crate: str, *args: str) -> subprocess.CompletedProcess:
     )
 
 
-def mutate(file: str, old: str, new: str, tests: list[str]) -> tuple[str, str]:
+def mutate(
+    file: str, old: str, new: str, tests: list[str], package: str | None = None
+) -> tuple[str, str]:
     """Runs one mutation; returns the verdict and a detail for the same line."""
     src = pathlib.Path(file)
     if not src.is_absolute():
         src = ROOT / src
     if not src.is_file():
         return "skipped", f"no such file: {file}"
-    crate = crate_of(src)
+    crate = package or crate_of(src)
     if crate is None:
         return "skipped", f"{file} is not under crates/<name>/"
     if not tests:
@@ -97,6 +101,10 @@ def mutate(file: str, old: str, new: str, tests: list[str]) -> tuple[str, str]:
 def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[0] == "--from":
         todo = json.loads(pathlib.Path(argv[1]).read_text())
+    elif len(argv) >= 6 and argv[0] in ("-p", "--package"):
+        todo = [
+            {"package": argv[1], "file": argv[2], "old": argv[3], "new": argv[4], "tests": argv[5:]}
+        ]
     elif len(argv) >= 4 and not argv[0].startswith("-"):
         todo = [{"file": argv[0], "old": argv[1], "new": argv[2], "tests": argv[3:]}]
     else:
@@ -107,7 +115,9 @@ def main(argv: list[str]) -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(130))
     worst = 0
     for m in todo:
-        verdict, detail = mutate(m["file"], m["old"], m["new"], list(m.get("tests", [])))
+        verdict, detail = mutate(
+            m["file"], m["old"], m["new"], list(m.get("tests", [])), m.get("package")
+        )
         label = m.get("why") or m["old"].strip().splitlines()[0][:60]
         print(f"{verdict:8} {m['file']}: {label} ({detail})", flush=True)
         worst = max(worst, {"caught": 0, "MISSED": 1}.get(verdict, 2))

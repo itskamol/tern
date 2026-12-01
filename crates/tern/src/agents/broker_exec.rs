@@ -426,7 +426,6 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::agents::broker::AgentDecision;
 
     #[test]
     fn summarize_command_formats_single_and_multiline_and_strips_control_chars() {
@@ -458,7 +457,6 @@ mod tests {
         let ok_exit = AgentOutcome {
             caller: "Claude".into(),
             host: "prod".into(),
-            decision: AgentDecision::AllowOnce,
             kind: AgentOutcomeKind::Ran {
                 exit_code: Some(0),
                 signal: None,
@@ -472,7 +470,6 @@ mod tests {
         let denied = AgentOutcome {
             caller: "Claude".into(),
             host: "prod".into(),
-            decision: AgentDecision::Denied,
             kind: AgentOutcomeKind::Denied(DenyReason::Denied),
         };
         assert_eq!(format_activity(&denied), "Claude request denied on prod");
@@ -480,7 +477,6 @@ mod tests {
         let unknown_host = AgentOutcome {
             caller: "Claude".into(),
             host: "ghost".into(),
-            decision: AgentDecision::Denied,
             kind: AgentOutcomeKind::Denied(DenyReason::UnknownHost),
         };
         assert_eq!(format_activity(&unknown_host), "Claude unknown host ghost");
@@ -488,7 +484,6 @@ mod tests {
         let locked = AgentOutcome {
             caller: "Codex".into(),
             host: "alpha".into(),
-            decision: AgentDecision::AllowOnce,
             kind: AgentOutcomeKind::UserActionRequired(Some(UserActionReason::VaultLocked)),
         };
         assert_eq!(

@@ -111,6 +111,11 @@ fn scene_with(auth: LinkAuth) -> Scene {
     }
 }
 
+/// Whether a line of `screen` is `row` and nothing else.
+fn has_row(screen: &str, row: &str) -> bool {
+    screen.lines().any(|l| l.trim_end() == row)
+}
+
 impl Scene {
     /// Everything on the terminal's screen, one line per row.
     fn screen(&mut self) -> String {
@@ -127,15 +132,40 @@ impl Scene {
     /// Runs the app until the screen shows `text`, as the server and the vault answer on other
     /// threads.
     fn wait_for(&mut self, text: &str) {
+        self.wait_until(text, |screen| screen.contains(text));
+    }
+
+    /// [`Scene::wait_for`] for something the server prints as a line of its own (`ok`): the same
+    /// letters inside a fingerprint or a banner do not count.
+    fn wait_for_row(&mut self, row: &str) {
+        self.wait_until(row, |screen| has_row(screen, row));
+    }
+
+    /// [`Scene::wait_for`] for a question asked again: it counts only on the last line, where
+    /// the new one lands, not as the old one still above it.
+    fn wait_for_last_row(&mut self, text: &str) {
+        self.wait_until(text, |screen| {
+            screen
+                .lines()
+                .rfind(|l| !l.trim().is_empty())
+                .is_some_and(|l| l.contains(text))
+        });
+    }
+
+    fn wait_until(&mut self, what: &str, seen: impl Fn(&str) -> bool) {
         let until = Instant::now() + Duration::from_secs(15);
         while Instant::now() < until {
             self.app.run_until_parked();
-            if self.screen().contains(text) {
+            if seen(&self.screen()) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        panic!("never saw {text:?} on the screen:\n{}", self.screen());
+        panic!("never saw {what:?} on the screen:\n{}", self.screen());
+    }
+
+    fn shows_row(&mut self, row: &str) -> bool {
+        has_row(&self.screen(), row)
     }
 
     /// Typing, as the terminal hands it to the session.
@@ -329,13 +359,23 @@ fn one_fill_at_a_sudo_prompt_types_the_vault_password_once_and_the_server_accept
     s.wait_for(SUDO_PROMPT);
     assert!(s.waiting(), "the sudo prompt is waiting for a fill");
     s.fill();
-    s.wait_for("ok");
+    s.wait_for_row("ok");
     assert_eq!(s.typed.lines(), ["sudo true", PASSWORD]);
     assert!(!s.waiting(), "the answered prompt is not waiting");
     // Pressed again with no prompt on the line: nothing is typed.
     s.fill();
     s.settle();
     assert_eq!(s.typed.lines(), ["sudo true", PASSWORD]);
+}
+
+#[test]
+fn a_reply_is_waited_for_as_a_line_of_its_own_not_as_letters_inside_other_text() {
+    let mut s = scene();
+    // A host key's fingerprint is random base64, and "ok" turns up in one now and then.
+    s.remote_says("ED25519 key fingerprint is SHA256:aXokQ9.\r\n");
+    assert!(!s.shows_row("ok"));
+    s.remote_says("ok\r\n");
+    assert!(s.shows_row("ok"));
 }
 
 #[test]
@@ -356,14 +396,14 @@ fn a_locked_vault_asks_for_its_passphrase_before_the_fill_types_anything() {
         "a locked vault may hold the password, so it is offered"
     );
     s.fill();
-    s.wait_for("Vault passphrase (Enter to skip):");
+    s.wait_for_last_row("Vault passphrase (Enter to skip):");
     assert_eq!(
         s.typed.lines(),
         ["sudo true"],
         "nothing is typed while it is locked"
     );
     s.type_line("vp1");
-    s.wait_for("ok");
+    s.wait_for_row("ok");
     assert_eq!(s.typed.lines(), ["sudo true", PASSWORD]);
 }
 
@@ -386,7 +426,7 @@ fn nothing_typed_at_a_password_prompt_is_recorded_shown_or_not() {
     s.wait_for(SUDO_PROMPT);
     s.keys(PASSWORD);
     s.keys("\r");
-    s.wait_for("ok");
+    s.wait_for_row("ok");
     // A prompt that shows a star per key leaves text on the screen to read: still not kept.
     s.run("starpass");
     s.wait_for(STAR_PROMPT);

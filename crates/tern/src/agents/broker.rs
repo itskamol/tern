@@ -11,7 +11,6 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{AsyncApp, Context, Task, WeakEntity};
-use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use super::attention::AttentionCue;
@@ -62,26 +61,12 @@ pub struct BrokerSnapshot {
     pub connections: Vec<Connection>,
 }
 
-/// How authorization was resolved for a `run_command` request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentDecision {
-    AllowOnce,
-    AllowUntilLock,
-    GrantReused,
-    Denied,
-    Expired,
-    Cancelled,
-    Paused,
-}
-
 /// Summary of a completed `run_command` request, emitted by [`AgentCoordinator`] for quiet
 /// **Activity** entries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentOutcome {
     pub caller: String,
     pub host: String,
-    pub decision: AgentDecision,
     pub kind: AgentOutcomeKind,
 }
 
@@ -342,7 +327,7 @@ enum Postcheck {
 
 struct PostcheckStop {
     result: BrokerResult,
-    report: Option<(AgentDecision, AgentOutcomeKind)>,
+    report: Option<AgentOutcomeKind>,
 }
 
 enum PostcheckOutcome {
@@ -363,11 +348,10 @@ struct RunCommand<'a> {
 }
 
 impl RunCommand<'_> {
-    fn report(&self, decision: AgentDecision, kind: AgentOutcomeKind, cx: &mut AsyncApp) {
+    fn report(&self, kind: AgentOutcomeKind, cx: &mut AsyncApp) {
         let outcome = AgentOutcome {
             caller: self.caller.clone(),
             host: self.target_host.clone(),
-            decision,
             kind,
         };
         let _ = self
@@ -377,14 +361,13 @@ impl RunCommand<'_> {
 
     fn fail(
         &self,
-        decision: AgentDecision,
         code: AgentErrorCode,
         kind: AgentOutcomeKind,
         message: impl Into<String>,
         cx: &mut AsyncApp,
     ) -> BrokerResult {
         let res = BrokerResult::Error(AgentError::new(code, message));
-        self.report(decision, kind, cx);
+        self.report(kind, cx);
         res
     }
 
@@ -461,24 +444,18 @@ impl RunCommand<'_> {
                     AgentErrorCode::AgentsPaused,
                     "agents are paused in tern",
                 )),
-                Some((AgentDecision::Paused, AgentOutcomeKind::Paused)),
+                Some(AgentOutcomeKind::Paused),
             ),
             Postcheck::UnknownHost => stop(
                 BrokerResult::Error(AgentError::new(
                     AgentErrorCode::Denied,
                     "saved connection is no longer available in tern",
                 )),
-                Some((
-                    AgentDecision::Denied,
-                    AgentOutcomeKind::Denied(DenyReason::UnknownHost),
-                )),
+                Some(AgentOutcomeKind::Denied(DenyReason::UnknownHost)),
             ),
             Postcheck::Changed => stop(
                 BrokerResult::Error(AgentError::new(AgentErrorCode::Denied, changed_msg)),
-                Some((
-                    AgentDecision::Denied,
-                    AgentOutcomeKind::Denied(DenyReason::HostChanged),
-                )),
+                Some(AgentOutcomeKind::Denied(DenyReason::HostChanged)),
             ),
             Postcheck::Ready(ready) => PostcheckOutcome::Ready(ready),
         }
@@ -513,7 +490,6 @@ impl RunCommand<'_> {
         let (conn, fingerprint) = match precheck {
             Precheck::Paused => {
                 return self.fail(
-                    AgentDecision::Paused,
                     AgentErrorCode::AgentsPaused,
                     AgentOutcomeKind::Paused,
                     "agents are paused in tern",
@@ -522,7 +498,6 @@ impl RunCommand<'_> {
             }
             Precheck::InvalidCommand(msg) => {
                 return self.fail(
-                    AgentDecision::Denied,
                     AgentErrorCode::Denied,
                     AgentOutcomeKind::Denied(DenyReason::InvalidCommand),
                     msg,
@@ -535,7 +510,6 @@ impl RunCommand<'_> {
                     sanitize_display_text(&self.target_host),
                 );
                 return self.fail(
-                    AgentDecision::Denied,
                     AgentErrorCode::Denied,
                     AgentOutcomeKind::Denied(DenyReason::UnknownHost),
                     msg,
@@ -548,7 +522,7 @@ impl RunCommand<'_> {
                 }
                 let (res, kind) = self.execute_with_vault_wait(&conn, &snapshot, cx).await;
                 if let Some(kind) = kind {
-                    self.report(AgentDecision::GrantReused, kind, cx);
+                    self.report(kind, cx);
                 }
                 return res;
             }
@@ -567,7 +541,6 @@ impl RunCommand<'_> {
             Ok(Ok(pending)) => pending,
             Ok(Err(QueueFull)) => {
                 return self.fail(
-                    AgentDecision::Denied,
                     AgentErrorCode::Denied,
                     AgentOutcomeKind::Denied(DenyReason::QueueFull),
                     "too many pending approval decisions in tern",
@@ -577,22 +550,18 @@ impl RunCommand<'_> {
             Err(_) => return self.broker_gone(),
         };
 
-        let decision = match self
+        let allow_until_lock = match self
             .await_decision(pending, WAITING_FOR_APPROVAL_MESSAGE, cx)
             .await
         {
-            DecisionOutcome::Chosen(choice) if choice == CHOICE_ALLOW_ONCE => {
-                AgentDecision::AllowOnce
-            }
-            DecisionOutcome::Chosen(choice) if choice == CHOICE_ALLOW_UNTIL_LOCK => {
-                AgentDecision::AllowUntilLock
-            }
+            DecisionOutcome::Chosen(choice) if choice == CHOICE_ALLOW_ONCE => false,
+            DecisionOutcome::Chosen(choice) if choice == CHOICE_ALLOW_UNTIL_LOCK => true,
             DecisionOutcome::Expired => {
                 let res = BrokerResult::Error(AgentError::timed_out(
                     TimeoutPhase::NotDispatched,
                     "approval decision expired",
                 ));
-                self.report(AgentDecision::Expired, AgentOutcomeKind::Expired, cx);
+                self.report(AgentOutcomeKind::Expired, cx);
                 return res;
             }
             DecisionOutcome::Cancelled => {
@@ -608,7 +577,6 @@ impl RunCommand<'_> {
                 };
                 if paused {
                     return self.fail(
-                        AgentDecision::Paused,
                         AgentErrorCode::AgentsPaused,
                         AgentOutcomeKind::Paused,
                         "agents are paused in tern",
@@ -616,7 +584,6 @@ impl RunCommand<'_> {
                     );
                 }
                 return self.fail(
-                    AgentDecision::Cancelled,
                     AgentErrorCode::Denied,
                     AgentOutcomeKind::Cancelled,
                     "request cancelled in tern",
@@ -625,7 +592,6 @@ impl RunCommand<'_> {
             }
             DecisionOutcome::Chosen(_) => {
                 return self.fail(
-                    AgentDecision::Denied,
                     AgentErrorCode::Denied,
                     AgentOutcomeKind::Denied(DenyReason::Denied),
                     "request denied in tern",
@@ -636,14 +602,14 @@ impl RunCommand<'_> {
 
         let (fresh, conn) = match self.postcheck(
             fingerprint,
-            decision == AgentDecision::AllowUntilLock,
+            allow_until_lock,
             "saved connection changed before approval completed",
             cx,
         ) {
             PostcheckOutcome::Ready(ready) => *ready,
             PostcheckOutcome::Stopped(stop) => {
-                if let Some((dec, kind)) = stop.report {
-                    self.report(dec, kind, cx);
+                if let Some(kind) = stop.report {
+                    self.report(kind, cx);
                 }
                 return stop.result;
             }
@@ -651,7 +617,7 @@ impl RunCommand<'_> {
 
         let (res, kind) = self.execute_with_vault_wait(&conn, &fresh, cx).await;
         if let Some(kind) = kind {
-            self.report(decision, kind, cx);
+            self.report(kind, cx);
         }
         res
     }
@@ -753,7 +719,7 @@ impl RunCommand<'_> {
                         .await;
                         (res, Some(kind))
                     }
-                    PostcheckOutcome::Stopped(stop) => (stop.result, stop.report.map(|(_, k)| k)),
+                    PostcheckOutcome::Stopped(stop) => (stop.result, stop.report),
                 }
             }
             DecisionOutcome::Chosen(_) => (

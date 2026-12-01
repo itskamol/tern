@@ -149,12 +149,6 @@ does not. See `docs/ui.md` and the project memory on verifying by eye.
   binary): it refuses to start. Build the app on its own before running it,
   `cargo build -p tern`. The example that must write a real vault lives in `tern-vault`; built
   in one go with `tern`'s tests it gets the feature too, and refuses the same way.
-- **Slow under load.** Three Session scenario tests wait on real time and can fail while the
-  machine builds something else: `nothing_typed_at_a_password_prompt_is_recorded_shown_or_not`,
-  `fill_with_a_locked_vault_asks_the_pin_first_and_a_wrong_one_again` and
-  `a_locked_vault_asks_for_its_passphrase_before_the_fill_types_anything`. One that passes
-  alone twice is not a regression. When the gate stops at its limit on a busy machine, raise it
-  (`TERN_TEST_LIMIT=1800`).
 - **Parallel `tracing` capture.** A unit test that installs a scoped subscriber with
   `tracing::subscriber::set_default` must also keep a second `tracing::Dispatch` (such as
   `NoSubscriber`) alive so `tracing-core` leaves `has_just_one` mode and parallel test threads
