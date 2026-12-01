@@ -333,9 +333,13 @@ impl<P: Paned> TabSet<P> {
         if !tab.tree.can_split(target, side, floor) || !tab.tree.split(target, side, id) {
             return Err(pane);
         }
+        let host_changed = tab.untitled() != pane.host();
         tab.panes.push(pane);
         tab.focused = id;
         tab.zoomed = None;
+        if host_changed {
+            self.changed();
+        }
         Ok(())
     }
 
@@ -399,7 +403,11 @@ impl<P: Paned> TabSet<P> {
         let ix = tab.panes.iter().position(|p| p.pane_id() == tab.focused)?;
         tab.focused = next;
         tab.zoomed = None;
-        Some(tab.panes.remove(ix))
+        let closed = tab.panes.remove(ix);
+        if closed.host() != tab.untitled() {
+            self.changed();
+        }
+        Some(closed)
     }
 
     /// Gives pane `id` of the front tab the keyboard. False when it already has it or is not
@@ -408,11 +416,15 @@ impl<P: Paned> TabSet<P> {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return false;
         };
-        if tab.focused == id || !tab.tree.contains(id) {
+        let Some(pane) = tab.pane(id).filter(|_| tab.focused != id) else {
             return false;
-        }
+        };
+        let host_changed = tab.untitled() != pane.host();
         tab.focused = id;
         tab.zoomed = None;
+        if host_changed {
+            self.changed();
+        }
         true
     }
 
@@ -460,7 +472,7 @@ impl<P: Paned> TabSet<P> {
                 .iter()
                 .map(|tab| SavedTab {
                     kind: SavedKind::Ssh {
-                        alias: tab.alias.clone(),
+                        alias: tab.untitled().to_owned(),
                     },
                     title: tab.title.clone(),
                 })
