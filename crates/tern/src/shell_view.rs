@@ -72,15 +72,15 @@ impl Shell {
         )
     }
 
-    /// The main panel's content: the active tab's panes, or the Start page the frame's chrome
-    /// list worked out.
-    fn panel_content(&self, start_page: Option<StartPage>, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(tab) = self.tabs.active_tab() {
-            return self.render_panes(tab, cx);
-        }
+    /// The main panel's content: the Start page the frame's chrome list worked out, which it
+    /// does exactly when no Tab is open, else the active tab's panes.
+    fn panel_content(&self, start_page: Option<&StartPage>, cx: &mut Context<Self>) -> AnyElement {
         match start_page {
             Some(page) => self.render_start_page(page, cx),
-            None => div().into_any_element(),
+            None => self.tabs.active_tab().map_or_else(
+                || div().into_any_element(),
+                |tab| self.render_panes(tab, cx),
+            ),
         }
     }
 }
@@ -99,8 +99,7 @@ impl Render for Shell {
         self.sync_sample(window, cx);
         self.sync_frame(window);
         let t = self.theme;
-        let mut chrome_list = self.chrome_list(window, cx);
-        let start_page = chrome_list.start_page.take();
+        let chrome_list = self.chrome_list(window, cx);
         let infos = self.tab_infos(&chrome_list, cx);
         let strip = tabs::strip(&infos, self.tabs.active(), &self.tab_scroll, &t, cx);
         let sidebar = sidebar::render(
@@ -257,7 +256,7 @@ impl Render for Shell {
                                 div()
                                     .flex_1()
                                     .min_h_0()
-                                    .child(self.panel_content(start_page, cx)),
+                                    .child(self.panel_content(chrome_list.start_page.as_ref(), cx)),
                             )
                             .when_some(status_line, |el, line| el.child(line)),
                     )

@@ -679,7 +679,7 @@ fn a_pane_number_is_its_place_in_reading_order_both_ways() {
 
 /// What each Host shows, read the way the window reads a Pane's state.
 fn live(tabs: &TabSet<StandIn>) -> Vec<(Option<Dot>, bool)> {
-    let live = crate::host_live::HostLive::of(tabs, |p| Some(p.state));
+    let live = crate::host_live::tests::live_of(tabs);
     ["web", "db"]
         .map(|name| (live.host(name).dot(), live.host(name).has_keyboard()))
         .to_vec()
@@ -709,4 +709,20 @@ fn a_number_with_no_pane_names_none() {
     let tab = tabs.active_tab().unwrap();
     assert_eq!(tab.pane_numbered(3), None);
     assert_eq!(tab.pane_numbered(0), None);
+}
+
+#[test]
+fn a_pane_is_found_by_its_tab_and_its_id_and_by_nothing_else() {
+    let (mut tabs, _) = set(&["a", "b"]);
+    let id = tabs.new_pane_id();
+    let second_tab = tabs.get(1).unwrap().id;
+    tabs.split(2, Direction::Right, stand_in(id, "c"), floor())
+        .unwrap();
+
+    assert_eq!(tabs.pane_at(second_tab, id).map(Paned::host), Some("c"));
+    assert!(
+        tabs.pane_at(second_tab, 1).is_none(),
+        "1 is in the other Tab"
+    );
+    assert!(tabs.pane_at(99, id).is_none(), "no such Tab");
 }

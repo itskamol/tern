@@ -29,11 +29,10 @@ fn tab(name: &str) -> SavedTab {
 
 /// The sidebar's rows, each with its Host and why it is filled.
 fn rows(shell: &mut TestShell) -> Vec<(HostDescription, RowFill)> {
-    shell
-        .update(|s, window, cx| s.chrome_list(window, cx))
-        .sidebar
+    let list = shell.update(|s, window, cx| s.chrome_list(window, cx));
+    list.sidebar
         .rows()
-        .map(|row| (row.host.clone(), row.fill))
+        .map(|row| (list.host(row).clone(), row.fill))
         .collect()
 }
 
@@ -72,7 +71,7 @@ fn the_sidebar_lists_each_saved_connection_lit_by_its_own_sessions() {
     );
     let group = &list.sidebar.groups[0];
     assert_eq!((group.name.as_str(), group.rows.len()), ("ops", 1));
-    assert_eq!(group.rows[0].host.name, "cache");
+    assert_eq!(list.host(&group.rows[0]).name, "cache");
     assert_eq!(list.start_page, None, "a Tab is open, recent Hosts or not");
 }
 

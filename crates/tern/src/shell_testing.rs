@@ -7,8 +7,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Context, TestApp, Window, WindowHandle};
+use tern_ssh::ConnectSpec;
 
-use super::{Shell, open_main_window_in};
+use super::{Outside, Shell, open_main_window_with};
 use crate::activity_log::ActivityLog;
 use crate::agents::attention::{AgentAttention, AttentionCue};
 use crate::agents::coordinator::AgentCoordinator;
@@ -51,13 +52,55 @@ impl TestShell {
 
     /// Like [`Self::open`], over the update feed `updates` (a daily check that runs, say).
     pub fn open_with(dir: &Path, updates: Arc<Fake>) -> Self {
-        Self::open_over(dir, updates, false, Arc::new(MemoryStore::default()))
+        Self::open_over(
+            dir,
+            updates,
+            false,
+            Arc::new(MemoryStore::default()),
+            Self::outside(dir),
+        )
+    }
+
+    /// Like [`Self::open`], with `read_address` reading a name that is no Saved connection's,
+    /// the last run's Tabs included.
+    pub fn open_reading(
+        dir: &Path,
+        read_address: fn(&str) -> tern_ssh::Result<ConnectSpec>,
+    ) -> Self {
+        let outside = Outside {
+            read_address,
+            ..Self::outside(dir)
+        };
+        Self::open_over(
+            dir,
+            Fake::without_daily_check(),
+            false,
+            Arc::new(MemoryStore::default()),
+            outside,
+        )
+    }
+
+    /// What the window reads outside `dir`, put inside it: a typed address is read without the
+    /// person's SSH config, a log the person starts goes in `dir/sessions` and every server is
+    /// looked up in `dir/known_hosts`.
+    fn outside(dir: &Path) -> Outside {
+        Outside {
+            read_address: ConnectSpec::parse_without_config,
+            session_logs: Some(dir.join("sessions")),
+            known_hosts: Some(dir.join("known_hosts")),
+        }
     }
 
     /// [`Self::open`] with the Keychain opt-in `keychain` and the keeper over `store`, so a test
     /// can count what is read from it.
     pub fn open_with_keeper(dir: &Path, keychain: bool, store: Arc<dyn CredentialStore>) -> Self {
-        Self::open_over(dir, Fake::without_daily_check(), keychain, store)
+        Self::open_over(
+            dir,
+            Fake::without_daily_check(),
+            keychain,
+            store,
+            Self::outside(dir),
+        )
     }
 
     fn open_over(
@@ -65,6 +108,7 @@ impl TestShell {
         updates: Arc<Fake>,
         keychain: bool,
         store: Arc<dyn CredentialStore>,
+        outside: Outside,
     ) -> Self {
         let mut app = TestApp::new();
         let window = app.update(|cx| {
@@ -85,21 +129,13 @@ impl TestShell {
                 false,
                 cx,
             );
-            let window = open_main_window_in(
+            open_main_window_with(
                 cx,
                 Some(dir.to_path_buf()),
                 Box::new(DiskTabs::new(Some(dir.to_path_buf()))),
+                outside,
             )
-            .unwrap();
-            // A log the person starts goes in the test's folder, not the real log directory,
-            // and a typed address is read without the person's SSH config.
-            window
-                .update(cx, |s, _, _| {
-                    s.session_logs = Some(dir.join("sessions"));
-                    s.read_address = address;
-                })
-                .unwrap();
-            window
+            .unwrap()
         });
         app.run_until_parked();
         Self {
@@ -146,7 +182,8 @@ impl TestShell {
     }
 
     /// Draws a frame and says how many animation frames the window asks for next: how many
-    /// things on the screen are in motion. Nothing is asked for while the screen is still.
+    /// things on the screen are in motion. A window's first frame asks for one more on its own,
+    /// so a test of a still screen draws once before it counts.
     pub fn frames_asked(&mut self) -> usize {
         let handle: gpui::AnyWindowHandle = self.window.into();
         let asked = self.app.update(|cx| {
@@ -209,35 +246,7 @@ impl TestShell {
     }
 }
 
-/// `user@host:port` read as `ConnectSpec::parse` reads it when no `~/.ssh/config` names the
-/// host (the user and the port may be left out), and never reading the config: what a
-/// `TestShell` reads a typed address with.
-pub(crate) fn address(target: &str) -> tern_ssh::Result<tern_ssh::ConnectSpec> {
-    let (user, rest) = match target.split_once('@') {
-        Some((user, rest)) => (Some(user.to_owned()), rest),
-        None => (None, target),
-    };
-    let (host, port) = match rest.rsplit_once(':') {
-        Some((host, port)) => (
-            host,
-            port.parse()
-                .map_err(|_| tern_ssh::Error::InvalidPort(port.to_owned()))?,
-        ),
-        None => (rest, 22),
-    };
-    if host.is_empty() {
-        return Err(tern_ssh::Error::InvalidTarget(target.to_owned()));
-    }
-    tern_ssh::ConnectSpec::from_host_entry(&tern_ssh::HostEntry {
-        alias: target.to_owned(),
-        host_name: host.to_owned(),
-        port,
-        user,
-        ..tern_ssh::HostEntry::default()
-    })
-}
-
 /// The spec a Session on `target` (`user@host[:port]`) dials, read without the SSH config.
-pub(crate) fn spec(target: &str) -> tern_ssh::ConnectSpec {
-    address(target).unwrap()
+pub(crate) fn spec(target: &str) -> ConnectSpec {
+    ConnectSpec::parse_without_config(target).unwrap()
 }

@@ -108,8 +108,8 @@ impl Shell {
 }
 
 impl Shell {
-    /// Active tab's index when a session tab is in front in the Main area: none with no tab,
-    /// a Files tab in front, or Settings open.
+    /// The Active tab's index when a Tab with a Session is in front in the Main area: none with
+    /// no Tab, a Files tab in front, or Settings open.
     pub(super) fn active_session_tab(&self) -> Option<usize> {
         if self.in_settings() {
             return None;
@@ -120,9 +120,9 @@ impl Shell {
             .then(|| self.tabs.active())
     }
 
-    /// Anchor for a popover opened from the menu bar or a chord: top-left of the Main area,
-    /// kept off its edges by the margin a popover keeps from the window's
-    /// (`snap_to_window_with_margin`).
+    /// Where a popover opened from the menu bar or a chord is anchored: the Main area's top-left
+    /// corner, a popover margin in from its edges. The popover snaps to the window's own margin
+    /// where it is drawn.
     pub(super) fn main_area_popover_origin(&self) -> Point<Pixels> {
         let x = if self.settings.sidebar_collapsed {
             POPOVER_MARGIN

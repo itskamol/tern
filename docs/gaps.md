@@ -119,4 +119,4 @@ scoped by (spec #108).
 | ✓ C7 | Start page | An empty window says "No session open" and lists three shortcuts |
 | ✓ C8 | Commands within reach | Port forwards, Broadcast input, Session logging, Rename tab and Theme have no menu bar item and no row in Settings → Shortcuts; no tip names a chord |
 | ✓ C9 | Sync pill state | A sync that runs, waits for a choice or failed shows nothing on the pill |
-| C10 | The documents and the chords | The UI spec, the README, the site and the smoke script say ⌘K and ⌘S; the keyboard document is written by hand and no test reads it |
+| C10 | The documents and the chords | The README's screenshots show ⌘K and a wallpaper that was removed. The rest is done: the UI spec, the README's text, the site and the smoke script say ⌘T and ⌘B, and a test reads the keyboard document against the Commands table |

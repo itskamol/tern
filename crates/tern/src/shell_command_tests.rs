@@ -201,6 +201,7 @@ fn session_logging_starts_on_the_active_tab_only() {
 fn session_logging_while_logging_stops_it() {
     let (mut shell, _dir) = two_tabs();
     dispatch(&mut shell, ToggleSessionLogging);
+    assert!(shell.read(|s, cx| s.tabs[1].session().unwrap().read(cx).is_logging()));
 
     dispatch(&mut shell, ToggleSessionLogging);
 
@@ -225,6 +226,40 @@ fn theme_opens_the_theme_picker_for_the_active_tabs_host() {
     assert!(shell.read(|s, _| s.is_overlay_open(Overlay::Theme)));
     let target = shell.read(|s, cx| s.theme_picker().unwrap().read(cx).revert_state().0);
     assert_eq!(target, ThemeTarget::Host("beta".into()));
+}
+
+#[test]
+fn theme_on_a_split_tab_acts_on_the_host_of_its_focused_pane() {
+    let (mut shell, _dir) = two_tabs();
+    let beta = shell.read(|s, _| s.focused_pane().unwrap());
+    let spec = super::testing::spec("deploy@10.0.0.2");
+    shell.update(|s, window, cx| {
+        s.split_with(
+            beta,
+            crate::split::Direction::Right,
+            crate::session::Launch::SshIdle(spec),
+            "alpha",
+            window,
+            cx,
+        );
+    });
+    let target = |shell: &mut TestShell| {
+        dispatch(shell, OpenThemePicker);
+        let target = shell.read(|s, cx| s.theme_picker().unwrap().read(cx).revert_state().0);
+        shell.update(|s, _, cx| {
+            s.discard_theme_picker(cx);
+            s.close_overlay(Overlay::Theme);
+        });
+        target
+    };
+
+    assert_eq!(
+        target(&mut shell),
+        ThemeTarget::Host("alpha".into()),
+        "the new pane has the focus"
+    );
+    shell.update(|s, window, cx| s.focus_pane(beta, window, cx));
+    assert_eq!(target(&mut shell), ThemeTarget::Host("beta".into()));
 }
 
 #[test]

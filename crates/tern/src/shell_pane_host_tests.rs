@@ -1,6 +1,7 @@
 //! A Tab's menu, a Pane's terminal theme and the host picker opened for a split follow the
-//! Focused pane's Host, not the Host the Tab was opened on. Every test works in a Tab opened on
-//! `web-01` and split with `db-01`, the two Hosts having different terminal themes.
+//! Focused pane's Host, not the Host the Tab was opened on. Most tests work in a Tab opened on
+//! `web-01` and split with `db-01` (`split_across_two_hosts`), the two Hosts having different
+//! terminal themes; the picker's and the Files tab's tests start from one Tab on `web-01`.
 #![allow(clippy::unwrap_used, clippy::disallowed_methods)]
 
 use std::path::Path;

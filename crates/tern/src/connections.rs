@@ -297,6 +297,14 @@ pub fn parse_tags(text: &str) -> Vec<String> {
     tags
 }
 
+/// The group as typed: trimmed, none when blank. What the form saves and what it says of the
+/// Host while it is typed are read by this one rule.
+pub fn typed_group(text: &str) -> Option<String> {
+    Some(text.trim())
+        .filter(|g| !g.is_empty())
+        .map(str::to_owned)
+}
+
 /// Where a host dragged in the sidebar lands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Spot {
@@ -406,9 +414,7 @@ pub fn validate(draft: &Draft, others: &[&str], all: &[Connection]) -> Result<Co
         port,
         user: user.to_owned(),
         identity_file,
-        group: Some(draft.group.trim())
-            .filter(|g| !g.is_empty())
-            .map(str::to_owned),
+        group: typed_group(&draft.group),
         tags: parse_tags(&draft.tags),
         proxy_command: None,
         vault_key,

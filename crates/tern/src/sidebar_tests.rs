@@ -1,3 +1,6 @@
+//! The sidebar's layout of the Saved connections: which come first, how groups sort, and how a
+//! search ranks them.
+
 use super::*;
 
 fn conn(name: &str, group: Option<&str>, tags: &[&str]) -> Connection {

@@ -4,8 +4,8 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use super::{Shell, connections_ui};
@@ -13,7 +13,7 @@ use crate::commands::{self, ShortcutId};
 use crate::host_description::HostDescription;
 use crate::hover::HoverFade as _;
 use crate::keymap::Keymap;
-use crate::prod_mark;
+use crate::picker::{HostRowColors, host_row};
 use crate::start_page::{StartPage, size};
 use crate::theme::surface::{Fill, Ground};
 use crate::theme::{Surface, TITLEBAR_HEIGHT, Text};
@@ -38,18 +38,6 @@ impl Shell {
         ))
     }
 
-    /// A click on a recent row: the Host is connected to, as a click in the host picker does.
-    pub(super) fn connect_recent(
-        &mut self,
-        name: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(host) = self.hosts(cx).iter().find(|h| h.alias == name).cloned() {
-            self.pick_host(&host, window, cx);
-        }
-    }
-
     /// A click on a command row: the command runs as its chord runs it.
     pub(super) fn run_start_command(id: ShortcutId, window: &mut Window, cx: &mut App) {
         if let Some(action) = commands::by_id(id).and_then(|c| c.action) {
@@ -59,9 +47,9 @@ impl Shell {
 
     /// The Main area with no Tab open: the heading, the two buttons when nothing is saved, the
     /// recent Hosts and the commands.
-    pub(super) fn render_start_page(&self, page: StartPage, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_start_page(&self, page: &StartPage, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
-        let heading = page.heading;
+        let heading = &page.heading;
         let detail_lines = heading.detail_lines();
         let recent = page
             .recent
@@ -75,7 +63,7 @@ impl Shell {
         let command_surface = Surface::on(Ground::Terminal, Fill::Filled);
         let commands = page
             .commands
-            .into_iter()
+            .iter()
             .enumerate()
             .map(|(ix, row)| {
                 let id = row.id;
@@ -103,7 +91,7 @@ impl Shell {
                             .justify_end()
                             .text_sm()
                             .text_color(t.text_on(Text::Main, command_surface))
-                            .child(SharedString::from(row.chord)),
+                            .child(SharedString::from(row.chord.clone())),
                     )
                     .child(
                         div()
@@ -143,7 +131,7 @@ impl Shell {
                             .text_color(t.text_on(Text::Main, Surface::TERMINAL))
                             .child(heading.title),
                     )
-                    .when_some(heading.detail, |el, d| {
+                    .when_some(heading.detail.as_deref(), |el, d| {
                         el.child(
                             div()
                                 .text_sm()
@@ -151,7 +139,7 @@ impl Shell {
                                 .line_clamp(detail_lines)
                                 .text_ellipsis()
                                 .text_color(t.text_on(Text::Muted, Surface::TERMINAL))
-                                .child(SharedString::from(d)),
+                                .child(SharedString::from(d.to_owned())),
                         )
                     }),
             )
@@ -207,49 +195,21 @@ impl Shell {
         let t = self.theme;
         let under_pointer = Surface::on(Ground::Terminal, Fill::Active);
         let name = host.name.clone();
-        div()
-            .id(("start-recent", ix))
-            .role(Role::Button)
-            .aria_label(host.label())
-            .px(px(12.))
-            .py(px(size::RECENT_PAD_Y))
-            .min_h(px(size::RECENT_MIN))
-            .rounded(px(10.))
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(10.))
-            .cursor_pointer()
-            .hover_fade(
-                format!("start-recent-{ix}"),
-                gpui::transparent_black(),
-                t.row_active,
-            )
-            .on_click(cx.listener(move |s, _, w, cx| s.connect_recent(&name, w, cx)))
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(prod_mark::GAP))
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_on(Text::Main, under_pointer))
-                            .child(SharedString::from(host.name.clone())),
-                    )
-                    .when(host.prod, |el| el.child(prod_mark::mark(&t))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(t.text_on(Text::Muted, under_pointer))
-                    .child(SharedString::from(host.address.clone())),
-            )
+        let colors = HostRowColors {
+            name: t.text_on(Text::Main, under_pointer),
+            address: t.text_on(Text::Muted, under_pointer),
+            fill: t.row_active,
+        };
+        host_row(
+            ("start-recent", ix),
+            format!("start-recent-{ix}"),
+            host,
+            false,
+            colors,
+            &t,
+        )
+        .flex_shrink_0()
+        .on_click(cx.listener(move |s, _, w, cx| s.pick_host_named(&name, w, cx)))
     }
 }
 
@@ -371,39 +331,68 @@ mod tests {
         assert_eq!(page(&mut shell).unwrap().commands[0].chord, shown);
     }
 
-    /// The window on `seed`'s folder after the command of the row `id` ran, with the folder it
-    /// keeps its files in, which lives as long as the window.
-    fn after_command(id: ShortcutId) -> (TestShell, tempfile::TempDir) {
+    /// The window on `seed`'s folder after the command of the page's row `at` ran, with the folder
+    /// it keeps its files in, which lives as long as the window. The command is the one the row
+    /// carries, as a click on it runs it.
+    fn after_command(at: usize) -> (TestShell, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         seed(dir.path());
         let mut shell = TestShell::open(dir.path());
         shell.draw();
+        let id = page(&mut shell).unwrap().commands[at].id;
         shell.update(|_, window, cx| Shell::run_start_command(id, window, cx));
         (shell, dir)
     }
 
     #[test]
     fn the_new_tab_row_s_command_opens_the_host_picker() {
-        let (shell, _dir) = after_command(ShortcutId::HostPicker);
+        let (shell, _dir) = after_command(0);
         assert!(shell.read(|s, _| s.picker.is_some()));
     }
 
     #[test]
     fn the_new_connection_row_s_command_opens_the_connection_form() {
-        let (shell, _dir) = after_command(ShortcutId::NewConnection);
+        let (shell, _dir) = after_command(1);
         assert!(shell.read(|s, _| s.form.is_some()));
     }
 
     #[test]
     fn the_files_tab_row_s_command_opens_the_files_tab() {
-        let (shell, _dir) = after_command(ShortcutId::BrowseFiles);
+        let (shell, _dir) = after_command(2);
         assert!(shell.read(|s, _| s.tabs.active_tab().is_some_and(|t| !t.is_session())));
     }
 
     #[test]
     fn the_open_settings_row_s_command_opens_settings() {
-        let (shell, _dir) = after_command(ShortcutId::Settings);
+        let (shell, _dir) = after_command(3);
         assert!(shell.read(|s, _| s.in_settings()));
+    }
+
+    #[test]
+    fn a_prod_host_among_the_recent_ones_is_marked_and_read_as_production() {
+        let dir = tempfile::tempdir().unwrap();
+        let prod = Connection {
+            tags: vec!["prod".into()],
+            ..host("web")
+        };
+        connections::save(dir.path(), &[prod, host("db")]).unwrap();
+        let mut opened = Recent::default();
+        opened.touch("db", 1);
+        opened.touch("web", 2);
+        opened.save(dir.path()).unwrap();
+        let mut shell = TestShell::open(dir.path());
+        let page = page(&mut shell).unwrap();
+        assert_eq!(
+            page.recent.iter().map(|h| h.prod).collect::<Vec<_>>(),
+            [true, false]
+        );
+        assert_eq!(
+            recent(&page),
+            [
+                "web, production, deploy@127.0.0.1:1",
+                "db, deploy@127.0.0.1:1"
+            ]
+        );
     }
 
     #[test]
@@ -411,7 +400,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         seed(dir.path());
         let mut shell = TestShell::open(dir.path());
-        shell.update(|s, window, cx| s.connect_recent("db", window, cx));
+        shell.update(|s, window, cx| s.pick_host_named("db", window, cx));
         assert_eq!(
             shell.read(|s, _| s
                 .tabs
@@ -421,5 +410,21 @@ mod tests {
             ["db"]
         );
         assert_eq!(shell.read(|s, _| s.recent_aliases())[0], "db");
+    }
+
+    #[test]
+    fn a_row_finds_its_host_by_name_wherever_the_list_holds_it_by_the_time_of_the_click() {
+        let dir = tempfile::tempdir().unwrap();
+        seed(dir.path());
+        let mut shell = TestShell::open(dir.path());
+        let place = |shell: &mut TestShell, name: &str| {
+            shell.read(|s, cx| s.host_named(name, cx).map(|(ix, host)| (ix, host.alias)))
+        };
+        assert_eq!(place(&mut shell, "db"), Some((1, "db".into())));
+        // The first Host is dragged below the second between the frame and the click.
+        shell.update(|s, _, cx| s.move_host(0, &connections::Spot::EndOf(None), cx));
+        assert_eq!(place(&mut shell, "db"), Some((0, "db".into())));
+        assert_eq!(place(&mut shell, "web"), Some((1, "web".into())));
+        assert_eq!(place(&mut shell, "removed"), None);
     }
 }

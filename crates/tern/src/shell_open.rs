@@ -12,8 +12,10 @@ use tern_ssh::{ConnectSpec, HostEntry};
 
 use super::*;
 
-/// Where a Session's Pane is: its Tab's slot and id, its own id and its Host's name.
-struct PaneAt {
+/// Where the Pane of a Session that ended is: its Tab's slot and id, its own id and its Host's
+/// name.
+#[derive(Debug)]
+struct EndedAt {
     slot: usize,
     tab: TabId,
     pane: PaneId,
@@ -32,8 +34,8 @@ impl Shell {
         {
             let session = self
                 .tabs
-                .get(ix)
-                .and_then(|t| t.pane(pane)?.session().cloned());
+                .pane_at(tab, pane)
+                .and_then(|p| p.session().cloned());
             if let Some(session) = session {
                 session.update(cx, |s, cx| {
                     if s.status().is_dormant() {
@@ -52,19 +54,6 @@ impl Shell {
 
     /// `tern <target>`: a `~/.ssh/config` alias or `user@host:port`.
     pub fn connect_target(&mut self, target: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.connect_target_with(target, self.read_address, window, cx)
-    }
-
-    /// [`Self::connect_target`] with the way a name that is no Saved connection's is read
-    /// given. It stays for tests: a reader that captures (the spec of another Host, say) can be
-    /// handed in here, where `Shell::read_address`, a plain `fn`, cannot hold one.
-    pub(super) fn connect_target_with(
-        &mut self,
-        target: &str,
-        parse: impl FnOnce(&str) -> tern_ssh::Result<ConnectSpec>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
         // A saved connection's name wins, so `tern web-01` and the picker's typed name open the
         // same host (with its password command, jump host and group) as clicking it does.
         if let Some(host) = Self::saved(cx)
@@ -75,7 +64,7 @@ impl Shell {
         {
             return self.connect_host(&host, window, cx);
         }
-        match parse(target) {
+        match (self.read_address)(target) {
             Ok(spec) => self.open_tab(Launch::Ssh(spec), target, window, cx),
             Err(e) => self.fail(e.to_string(), cx),
         }
@@ -103,11 +92,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Pane {
-        // Debug builds: keep scripted logins out of the real known_hosts file.
-        #[cfg(debug_assertions)]
         let launch = match launch {
-            Launch::Ssh(spec) => Launch::Ssh(with_dev_known_hosts(spec)),
-            Launch::SshIdle(spec) => Launch::SshIdle(with_dev_known_hosts(spec)),
+            Launch::Ssh(spec) => Launch::Ssh(self.dialled(spec)),
+            Launch::SshIdle(spec) => Launch::SshIdle(self.dialled(spec)),
         };
         let theme = self.terminal_theme(alias);
         let auth = self.auth_for(alias, cx);
@@ -147,14 +134,14 @@ impl Shell {
             if status == Status::Closed && last != Status::Closed {
                 let found = shell.tabs.iter().enumerate().find_map(|(slot, tab)| {
                     let pane = tab.panes().iter().find(|p| p.session() == Some(&session))?;
-                    Some(PaneAt {
+                    Some(EndedAt {
                         slot,
                         tab: tab.id,
                         pane: pane.id,
                         host: pane.host.clone(),
                     })
                 });
-                if let Some(PaneAt {
+                if let Some(EndedAt {
                     tab: tab_id,
                     pane: pane_id,
                     host,
