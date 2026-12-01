@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Hand-mutation: breaks one rule in a source file, runs the tests that should notice, and says
+whether they did (docs/testing.md asks for this on risky logic; cargo-mutants covers only
+tern-vault and tern-sync at push).
+
+  scripts/mutate.py <file> '<old text>' '<new text>' <test filter>...
+  scripts/mutate.py --from mutations.json
+
+The old text must occur exactly once in the file. A JSON file holds a list of
+{"file": ..., "old": ..., "new": ..., "tests": [...], "why": ...} and runs them in turn.
+
+One line per mutation:
+  caught     a test failed: the rule is tested (the failed tests are named)
+  MISSED     every test passed with the rule broken: the test does not test it
+  no build   the mutant does not compile, which says nothing about the tests
+  no tests   no test matched the filters
+  skipped    the old text is absent or occurs more than once
+
+The file is put back from a saved copy whatever happens (a failed build, Ctrl-C), so
+uncommitted work in it stays. Only `kill -9` can leave a mutant behind: `git diff` shows it.
+Exit 0 when every mutation was caught, 1 when one was MISSED, 2 otherwise.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def crate_of(path: pathlib.Path) -> str | None:
+    parts = path.resolve().relative_to(ROOT).parts
+    return parts[1] if len(parts) > 2 and parts[0] == "crates" else None
+
+
+def cargo_test(crate: str, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["cargo", "test", "-q", "-p", crate, *args],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def mutate(file: str, old: str, new: str, tests: list[str]) -> tuple[str, str]:
+    """Runs one mutation; returns the verdict and a detail for the same line."""
+    src = pathlib.Path(file)
+    if not src.is_absolute():
+        src = ROOT / src
+    if not src.is_file():
+        return "skipped", f"no such file: {file}"
+    crate = crate_of(src)
+    if crate is None:
+        return "skipped", f"{file} is not under crates/<name>/"
+    if not tests:
+        return "skipped", "no test filter given: name the tests that should fail"
+    text = src.read_text()
+    found = text.count(old)
+    if found != 1 or old == new:
+        return "skipped", f"the old text occurs {found} times in {file}, and must occur once"
+
+    saved = tempfile.NamedTemporaryFile(prefix="mutate-", suffix=src.suffix, delete=False)
+    saved.write(text.encode())
+    saved.close()
+    try:
+        src.write_text(text.replace(old, new))
+        build = cargo_test(crate, "--no-run")
+        if build.returncode != 0:
+            error = next((ln for ln in build.stderr.splitlines() if ln.startswith("error")), "")
+            return "no build", error
+        run = cargo_test(crate, "--", *tests)
+        out = run.stdout + run.stderr
+        failed = re.findall(r"^test (\S+) \.\.\. FAILED$", out, re.M) or re.findall(
+            r"^---- (\S+) stdout ----$", out, re.M
+        )
+        passed = sum(int(n) for n in re.findall(r"test result: \w+\. (\d+) passed", out))
+        if run.returncode != 0:
+            return "caught", ", ".join(dict.fromkeys(t.split("::")[-1] for t in failed)) or "?"
+        if passed == 0:
+            return "no tests", "no test matched: " + " ".join(tests)
+        return "MISSED", f"{passed} passed with the rule broken"
+    finally:
+        # A plain copy, so the file's time moves on and cargo builds the real code again.
+        shutil.copyfile(saved.name, src)
+        os.unlink(saved.name)
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[0] == "--from":
+        todo = json.loads(pathlib.Path(argv[1]).read_text())
+    elif len(argv) >= 4 and not argv[0].startswith("-"):
+        todo = [{"file": argv[0], "old": argv[1], "new": argv[2], "tests": argv[3:]}]
+    else:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+
+    # Ctrl-C and a plain kill unwind through the `finally` that restores the file.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(130))
+    worst = 0
+    for m in todo:
+        verdict, detail = mutate(m["file"], m["old"], m["new"], list(m.get("tests", [])))
+        label = m.get("why") or m["old"].strip().splitlines()[0][:60]
+        print(f"{verdict:8} {m['file']}: {label} ({detail})", flush=True)
+        worst = max(worst, {"caught": 0, "MISSED": 1}.get(verdict, 2))
+    return worst
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
