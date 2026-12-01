@@ -157,6 +157,7 @@ mod tabs {
 mod broadcast {
     use super::*;
     use crate::connections;
+    use crate::shell::broadcast_ui::BroadcastRow;
     use crate::shell::testing::TestShell;
 
     fn open(dir: &std::path::Path, names: &[&str]) -> TestShell {
@@ -195,9 +196,9 @@ mod broadcast {
         assert_eq!(
             seen,
             [
-                ("web".into(), true, "web, production".into()),
-                ("staging".into(), false, "staging".into()),
-                ("other".into(), false, "other".into()),
+                ("web".into(), true, "web, production, not connected".into()),
+                ("staging".into(), false, "staging, not connected".into()),
+                ("other".into(), false, "other, not connected".into()),
             ]
         );
     }
@@ -216,7 +217,28 @@ mod broadcast {
             s.broadcast_rows(source, &list, cx)
         });
         let seen: Vec<String> = rows.iter().map(|r| r.spoken()).collect();
-        assert_eq!(seen, ["staging, production", "web"]);
+        assert_eq!(
+            seen,
+            ["staging, production, not connected", "web, not connected"]
+        );
+    }
+
+    #[test]
+    fn two_names_that_differ_only_at_their_end_stay_apart_in_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = open(dir.path(), &["scratch", "other", "another"]);
+        shell.update(|s, _, _| {
+            s.tabs.set_title(1, Some("production-database-01".into()));
+            s.tabs.set_title(2, Some("production-database-02".into()));
+        });
+        let rows = shell.update(|s, window, cx| {
+            let list = s.chrome_list(window, cx);
+            let source = s.tabs[0].id;
+            s.broadcast_rows(source, &list, cx)
+        });
+        let titles: Vec<String> = rows.iter().map(BroadcastRow::title).collect();
+        // Cut once, in the middle, as a Tab cuts it: the end the names differ at stays.
+        assert_eq!(titles, ["produ…-database-01", "produ…-database-02"]);
     }
 
     #[test]

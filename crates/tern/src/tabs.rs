@@ -102,7 +102,7 @@ const MIN_WIDTH: f32 = 72.;
 /// The widest a tab gets: room for the 18 characters a title keeps.
 const MAX_WIDTH: f32 = 200.;
 /// How many characters a title keeps before the middle is cut.
-const TITLE_CHARS: usize = 18;
+pub(crate) const TITLE_CHARS: usize = 18;
 
 /// A tab's dots from its panes, in order; a pane with no session (a Files tab) is idle.
 pub fn tab_dots(panes: impl IntoIterator<Item = Option<Dot>>) -> Vec<Dot> {
