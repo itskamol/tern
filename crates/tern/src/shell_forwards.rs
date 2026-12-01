@@ -152,20 +152,24 @@ impl Shell {
     }
 
     /// Title shown at the top of the open port forwards popover.
+    #[cfg(test)]
     pub(super) fn forwards_panel_title(&self) -> Option<String> {
         let panel = self.panels.forwards.as_ref()?;
         let tab = self.tabs.iter().find(|tab| tab.id == panel.tab)?;
-        let _ = tab.session()?;
-        let label = tab.heading().text;
-        Some(format!("Port forwards on {label}"))
+        tab.session()?;
+        Some(Self::forwards_title(tab))
+    }
+
+    fn forwards_title(tab: &super::Tab) -> String {
+        format!("Port forwards on {}", tab.heading().text)
     }
 
     fn render_forwards_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let panel = self.panels.forwards.as_ref()?;
         let t = self.theme;
         let tab = self.tabs.iter().find(|tab| tab.id == panel.tab)?;
-        let title = self.forwards_panel_title()?;
         let session = tab.session()?.clone();
+        let title = Self::forwards_title(tab);
         let running = session.read(cx).active_forwards();
         let mut card = div()
             .id("forwards-panel")

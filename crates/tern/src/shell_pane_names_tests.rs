@@ -1,13 +1,14 @@
-//! What the tabs menu, the port forwards popover and the disconnect Alert name, and a Tab's
-//! title after a relaunch: each is the Focused pane's Host or the person's title, never the
-//! Host the Tab was opened on.
+//! What the tabs menu, the port forwards popover, the disconnect Alert and a Tab's title after a
+//! relaunch name. The menu, the popover and the title are the Focused pane's Host or the
+//! person's title; the Alert is the Host of the Pane whose Session closed. None is the Host
+//! the Tab was opened on.
 #![allow(clippy::unwrap_used, clippy::disallowed_methods)]
 
 use super::testing::TestShell;
 use super::window_tests::{host, names};
 use crate::connections;
 
-/// using idle sessions so no network dial runs.
+/// A Tab opened on `first` and split with `second`, over Idle Sessions so no network dial runs.
 fn open_split_tab(shell: &mut TestShell, first: &str, second: &str) {
     let spec_a = crate::shell::testing::spec("deploy@10.0.0.1");
     let spec_b = crate::shell::testing::spec("deploy@10.0.0.2");
@@ -113,7 +114,12 @@ fn disconnect_alert_names_closed_panes_host_and_show_focuses_it() {
         shell.read(|s, _| s.snackbar_text().map(str::to_owned)),
         Some("db-01 disconnected".to_owned())
     );
+    assert!(!shell.update(|s, _, _| s.snackbar_is_leaving()), "on show");
     assert!(shell.update(|s, window, cx| s.trigger_snackbar_action(window, cx)));
+    assert!(
+        shell.update(|s, _, _| s.snackbar_is_leaving()),
+        "the press dismisses it, as a click does"
+    );
     assert_eq!(shell.read(|s, _| s.tabs.active()), 0);
     assert_eq!(shell.read(|s, _| s.focused_pane()), Some(second_pane));
 }

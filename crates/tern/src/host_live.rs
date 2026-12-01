@@ -2,11 +2,11 @@
 //! state comes from and whether the keyboard is on it, worked out from the tab set and each
 //! Pane's state alone. Generic over the Pane, so it is tested with stand-ins and no window.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::indicator::Dot;
 use crate::split::PaneId;
-use crate::tab_set::{Paned, TabId, TabSet};
+use crate::tab_set::{Paned, Tab, TabId, TabSet};
 
 /// Where a Pane is: its Tab and its id there.
 pub type PaneAt = (TabId, PaneId);
@@ -64,6 +64,38 @@ impl HostState {
     }
 }
 
+/// A Host's Session Panes with the id of their Tab, in strip order and each Tab's reading order.
+/// A Pane that is not a Session (the Files tab's) is on no Host.
+pub fn session_panes<'a, P: Paned>(
+    tabs: &'a TabSet<P>,
+    host: &'a str,
+) -> impl Iterator<Item = (TabId, &'a P)> {
+    tabs.iter().flat_map(move |tab| {
+        tab.in_reading_order()
+            .into_iter()
+            .filter(move |pane| pane.is_session() && pane.host() == host)
+            .map(move |pane| (tab.id, pane))
+    })
+}
+
+impl HostState {
+    /// What the Host `host` shows, `state` being a Pane's state.
+    pub fn of<P: Paned>(tabs: &TabSet<P>, host: &str, state: impl Fn(&P) -> Option<Dot>) -> Self {
+        let sessions = session_panes(tabs, host)
+            .filter_map(|(tab, pane)| Some(((tab, pane.pane_id()), state(pane)?)))
+            .collect();
+        let front = tabs.active_tab().map(|tab| (tab.id, tab.front().pane_id()));
+        let keyboard = tabs
+            .active_tab()
+            .is_some_and(|tab| tab.front().is_session() && tab.front().host() == host);
+        Self {
+            sessions,
+            keyboard,
+            front,
+        }
+    }
+}
+
 /// Every Host's live state, keyed by the name a Pane carries.
 #[derive(Debug, Default)]
 pub struct HostLive {
@@ -74,29 +106,16 @@ impl HostLive {
     /// `state` is a Pane's state. A Pane is on the Host whose name it carries; a Pane that is
     /// not a Session (the Files tab's) is on none.
     pub fn of<P: Paned>(tabs: &TabSet<P>, state: impl Fn(&P) -> Option<Dot>) -> Self {
-        let mut hosts: BTreeMap<String, HostState> = BTreeMap::new();
-        for tab in tabs {
-            for pane in tab.in_reading_order() {
-                let Some(dot) = state(pane).filter(|_| pane.is_session()) else {
-                    continue;
-                };
-                hosts
-                    .entry(pane.host().to_owned())
-                    .or_insert_with(|| NONE.clone())
-                    .sessions
-                    .push(((tab.id, pane.pane_id()), dot));
-            }
-        }
-        if let Some(tab) = tabs.active_tab() {
-            let front = tab.front();
-            let at = (tab.id, front.pane_id());
-            for host in hosts.values_mut() {
-                host.front = Some(at);
-            }
-            if let Some(host) = hosts.get_mut(front.host()) {
-                host.keyboard = front.is_session();
-            }
-        }
+        let names: BTreeSet<&str> = tabs
+            .iter()
+            .flat_map(Tab::panes)
+            .filter(|pane| pane.is_session())
+            .map(Paned::host)
+            .collect();
+        let hosts = names
+            .into_iter()
+            .map(|name| (name.to_owned(), HostState::of(tabs, name, &state)))
+            .collect();
         Self { hosts }
     }
 
@@ -120,18 +139,13 @@ fn rank(dot: Dot) -> u8 {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-pub(crate) mod tests {
+mod tests {
     //! Host live state over stand-in panes: which Host a Pane counts for, and what a Host with
     //! several Sessions shows.
 
     use super::*;
     use crate::split::{Direction, Floor};
-    use crate::tab_set::stand_in::{StandIn, stand_in, tab_set as tabs};
-
-    /// The Host live state of `tabs`, each Pane in the state it was given.
-    pub(crate) fn live_of(tabs: &TabSet<StandIn>) -> HostLive {
-        HostLive::of(tabs, |p| Some(p.state))
-    }
+    use crate::tab_set::stand_in::{StandIn, live_of, stand_in, tab_set as tabs};
 
     #[test]
     fn an_open_files_tab_does_not_light_a_saved_connection_named_files() {
@@ -147,6 +161,27 @@ pub(crate) mod tests {
             (None, false),
             "the Files tab is in front"
         );
+    }
+
+    #[test]
+    fn a_hosts_session_panes_are_in_strip_order_then_reading_order_and_no_files_pane() {
+        let mut tabs = tabs();
+        open_split(
+            &mut tabs,
+            &[
+                (1, "web", Dot::Idle),
+                (2, "db", Dot::Idle),
+                (3, "web", Dot::Idle),
+            ],
+        );
+        tabs.open(stand_in(1000, "web"));
+        tabs.open(stand_in(4, "web"));
+
+        let found: Vec<_> = session_panes(&tabs, "web")
+            .map(|(tab, pane)| (tab, pane.pane_id()))
+            .collect();
+
+        assert_eq!(found, [(1, 1), (1, 3), (3, 4)]);
     }
 
     #[test]

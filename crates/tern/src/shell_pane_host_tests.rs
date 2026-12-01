@@ -1,7 +1,8 @@
 //! A Tab's menu, a Pane's terminal theme and the host picker opened for a split follow the
 //! Focused pane's Host, not the Host the Tab was opened on. Most tests work in a Tab opened on
 //! `web-01` and split with `db-01` (`split_across_two_hosts`), the two Hosts having different
-//! terminal themes; the picker's and the Files tab's tests start from one Tab on `web-01`.
+//! terminal themes. The picker's tests and the Files tab's menu test start from one Tab on
+//! `web-01`; the main area's background behind a Files tab starts from a Host named `Files`.
 #![allow(clippy::unwrap_used, clippy::disallowed_methods)]
 
 use std::path::Path;
@@ -206,17 +207,11 @@ fn picking_a_host_in_the_picker_opened_for_a_split_opens_it_in_the_new_pane() {
     let dir = tempfile::tempdir().unwrap();
     seed(dir.path(), &[FIRST, SECOND]);
     let mut shell = TestShell::open(dir.path());
-    let picked = shell.read(|s, cx| {
-        s.hosts(cx)
-            .iter()
-            .find(|h| h.alias == SECOND)
-            .cloned()
-            .unwrap()
-    });
     shell.update(|s, window, cx| s.pick_host_for_split(Direction::Right, window, cx));
     assert!(shell.read(|s, _| s.picker.is_some()), "the picker is open");
 
-    shell.update(|s, window, cx| s.pick_host(&picked, window, cx));
+    // What a click on the Host's row calls.
+    shell.update(|s, window, cx| s.pick_host_named(SECOND, window, cx));
 
     assert!(
         shell.read(|s, _| !s.picker.is_some()),

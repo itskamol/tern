@@ -374,6 +374,10 @@ impl ConnectSpec {
     /// [`Self::parse`] with no `~/.ssh/config` read: the target is `[user@]host[:port]` and
     /// nothing else (a missing user is the local user name, as in `parse`).
     ///
+    /// Public, not `cfg(test)`, because the tests that use it are another crate's: a `cfg(test)`
+    /// item of this crate is not compiled for them (`tern`'s `TestShell` reads addresses with it,
+    /// so that no window test reads the person's SSH config).
+    ///
     /// # Errors
     ///
     /// The same as [`Self::parse`].
@@ -422,13 +426,17 @@ mod tests {
     }
 
     #[test]
-    fn a_target_read_without_the_ssh_config_is_read_as_the_real_parser_reads_it() {
-        for target in ["alice@example.com:2200", "u@[::1]:2200", "u@::1", "web"] {
-            let plain = ConnectSpec::parse_without_config(target).unwrap();
-            let by_parse = parse_target(target, None).unwrap();
+    fn a_target_read_without_the_ssh_config_is_a_user_a_host_and_a_port() {
+        for (target, user, host, port) in [
+            ("alice@example.com:2200", "alice", "example.com", 2200),
+            ("alice@example.com", "alice", "example.com", 22),
+            ("u@[::1]:2200", "u", "::1", 2200),
+            ("u@::1", "u", "::1", 22),
+        ] {
+            let spec = ConnectSpec::parse_without_config(target).unwrap();
             assert_eq!(
-                (plain.user, plain.host, plain.port),
-                (by_parse.user, by_parse.host, by_parse.port),
+                (spec.user.as_str(), spec.host.as_str(), spec.port),
+                (user, host, port),
                 "{target}"
             );
         }

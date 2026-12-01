@@ -83,7 +83,7 @@ impl TestShell {
     /// What the window reads outside `dir`, put inside it: a typed address is read without the
     /// person's SSH config, a log the person starts goes in `dir/sessions` and every server is
     /// looked up in `dir/known_hosts`.
-    fn outside(dir: &Path) -> Outside {
+    pub(crate) fn outside(dir: &Path) -> Outside {
         Outside {
             read_address: ConnectSpec::parse_without_config,
             session_logs: Some(dir.join("sessions")),
@@ -182,8 +182,9 @@ impl TestShell {
     }
 
     /// Draws a frame and says how many animation frames the window asks for next: how many
-    /// things on the screen are in motion. A window's first frame asks for one more on its own,
-    /// so a test of a still screen draws once before it counts.
+    /// things on the screen asked to be drawn again at once (a fade, a dot that breathes), none
+    /// for a screen that stays as it is. A window's first frame asks for one more on its own, so
+    /// a test of a still screen draws once before it counts.
     pub fn frames_asked(&mut self) -> usize {
         let handle: gpui::AnyWindowHandle = self.window.into();
         let asked = self.app.update(|cx| {
@@ -227,7 +228,11 @@ impl TestShell {
         self.app.run_until_parked();
     }
 
-    /// Types `text` a character at a time, each a keystroke that produces it.
+    /// Types `text` a character at a time, each a keystroke that produces it: `c->c` is the key
+    /// `c` and the character it types. For a hyphen that reads `-->-`, which gpui parses as the
+    /// key `-` with no character (its parser takes the first `-` as the separator and the last as
+    /// the key); `dispatch_keystroke` then fills the character in from the key, so the `-` is
+    /// typed, as `web-01` in the host picker shows.
     pub fn type_text(&mut self, text: &str) {
         for c in text.chars() {
             self.dispatch_keystroke(&format!("{c}->{c}"));

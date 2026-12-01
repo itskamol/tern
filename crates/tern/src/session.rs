@@ -14,7 +14,7 @@ use crate::login::Login;
 use crate::login_ladder::{KeeperVault, LoginDriver};
 use crate::password_command::{Approvals, Auth};
 use crate::platform::SshRuntime;
-use crate::session_log::{self, SessionLog};
+use crate::session_log::SessionLog;
 use tern_term::TerminalTheme;
 
 /// What a new session runs.
@@ -78,7 +78,8 @@ pub struct Session {
     /// Sessions that get a copy of what is typed here (broadcast input).
     mirrors: Vec<WeakEntity<Session>>,
     /// Every connection of this session is logged, as the settings ask.
-    auto_log: bool,
+    /// The folder "log every session" writes to; `None`: it is off.
+    auto_log: Option<std::path::PathBuf>,
     size: TermSize,
     /// The last folder the remote shell reported (OSC 7), with the host it named.
     shell_folder: Option<ShellFolder>,
@@ -95,7 +96,7 @@ impl Session {
         launch: Launch,
         auth: Auth,
         name: String,
-        auto_log: bool,
+        auto_log: Option<std::path::PathBuf>,
         theme: TerminalTheme,
         window: &mut Window,
         cx: &mut App,
@@ -162,9 +163,7 @@ impl Session {
             }
             let mut this = this;
             if !idle {
-                if auto_log {
-                    this.start_auto_log();
-                }
+                this.start_auto_log();
                 this.begin(cx);
             }
             this
@@ -194,7 +193,8 @@ impl Session {
         })
     }
 
-    /// How this session dials: what it was opened with, kept when its Saved connection changes.
+    /// How this session dials: what it was opened with plus the forwards added to it since
+    /// (`add_forward`), kept when its Saved connection changes.
     pub(super) fn spec(&self) -> &ConnectSpec {
         self.link.driver.spec()
     }
@@ -243,17 +243,6 @@ impl Session {
         self.log.is_some()
     }
 
-    /// Starts writing this session's output to a new file under `sessions` in the log directory.
-    ///
-    /// # Errors
-    ///
-    /// When the file cannot be created.
-    pub fn start_logging(&mut self) -> std::io::Result<std::path::PathBuf> {
-        let dir = session_log::directory()
-            .ok_or_else(|| std::io::Error::other("no home directory for the log"))?;
-        self.start_logging_in(&dir)
-    }
-
     /// Starts writing this session's output to a new file in `dir`.
     ///
     /// # Errors
@@ -270,9 +259,13 @@ impl Session {
         Ok(path)
     }
 
-    /// The settings' "log every session": a failure is logged, never in the way of the tab.
+    /// The settings' "log every session", in the folder the window was told: a failure is logged,
+    /// never in the way of the tab. Does nothing when the setting is off.
     fn start_auto_log(&mut self) {
-        if let Err(e) = self.start_logging() {
+        let Some(dir) = self.auto_log.clone() else {
+            return;
+        };
+        if let Err(e) = self.start_logging_in(&dir) {
             tracing::warn!(error = %e, "session_log_start_failed");
         }
     }
@@ -304,7 +297,7 @@ impl Session {
         } else {
             self.show(b"\r\n", cx);
         }
-        if self.auto_log && self.log.is_none() {
+        if self.log.is_none() {
             self.start_auto_log();
         }
         self.connected_at = None;
