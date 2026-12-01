@@ -107,15 +107,19 @@ pub fn render(
     let one = |scope: &'static str, ix: usize, cx: &mut Context<Shell>| {
         let host = &s.hosts[ix];
         let lit = s.list.rows.get(ix);
+        let name = lit.map_or(host.alias.as_str(), |r| r.name.as_str());
         let status = lit.and_then(|r| r.dot);
         let fill = lit.map_or(Fill::None, |r| r.fill);
         row(
             scope,
             ix,
             host,
-            status,
-            fill == Fill::Keyboard,
-            fill == Fill::Selected,
+            Lit {
+                name,
+                status,
+                active: fill == Fill::Keyboard,
+                top: fill == Fill::Selected,
+            },
             inner,
             t,
             cx,
@@ -365,21 +369,35 @@ fn status_dot(status: Option<Dot>, t: &Theme) -> impl IntoElement + use<> {
         })
 }
 
+/// How a row is drawn, from its entry in [`ChromeList`].
+#[derive(Clone, Copy)]
+struct Lit<'a> {
+    name: &'a str,
+    status: Option<Dot>,
+    /// The Host has the keyboard.
+    active: bool,
+    /// ↑/↓ reached it.
+    top: bool,
+}
+
 /// One host on one line: dot, name, the address faint at the end. As in Finder's and Mail's
 /// sidebars (HIG: Sidebars) pointing at a row changes nothing; only the active or keyboard-
 /// selected host is filled, and its actions are in the menu a secondary click opens.
-#[allow(clippy::too_many_arguments)]
 fn row(
     scope: &'static str,
     ix: usize,
     host: &HostEntry,
-    status: Option<Dot>,
-    active: bool,
-    top: bool,
+    lit: Lit<'_>,
     inner: f32,
     t: &Theme,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
+    let Lit {
+        name,
+        status,
+        active,
+        top,
+    } = lit;
     let target = host.clone();
     let menu_host = host.clone();
     let click_host = host.clone();
@@ -387,7 +405,7 @@ fn row(
     let meta = fit_meta(host, inner, meta_size);
     let dragged = DraggedHost {
         ix,
-        label: SharedString::from(tabs::middle_ellipsis(&host.alias, 26)),
+        label: SharedString::from(tabs::middle_ellipsis(name, 26)),
         background: t.popup,
         color: t.text,
     };
@@ -440,7 +458,7 @@ fn row(
                 } else {
                     t.text.opacity(crate::theme::by_dpi(0.8, 0.9))
                 })
-                .child(SharedString::from(tabs::middle_ellipsis(&host.alias, 26))),
+                .child(SharedString::from(tabs::middle_ellipsis(name, 26))),
         )
         // The meta is only drawn whole: `fit_meta` already dropped what would not fit, so the
         // name is what truncates, never an address cut mid-octet.
