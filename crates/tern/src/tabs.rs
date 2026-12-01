@@ -385,7 +385,8 @@ fn tab_pill(
         .child(
             div()
                 .id(("close", ix))
-                .command_button(crate::commands::ShortcutId::CloseTab, t)
+                // Not a command button: this closes the whole Tab, ⌘W closes one Pane of a split.
+                .icon_button("Close tab", t)
                 .size(px(20.))
                 .flex_none()
                 .flex()

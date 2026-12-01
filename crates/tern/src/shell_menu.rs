@@ -136,12 +136,11 @@ impl Shell {
         let host = tab.front().host().to_owned();
         let Some(session) = tab.session() else {
             // A Files tab has nothing of a session's to offer but closing.
-            let items = vec![
-                destructive(icons::CLOSE, "Close tab", move |s, w, cx| {
-                    s.close_tab_at(ix, w, cx)
-                })
-                .with_command(ShortcutId::CloseTab),
-            ];
+            // No chord on "Close tab": the row closes the whole Tab, ⌘W closes one Pane of a
+            // split.
+            let items = vec![destructive(icons::CLOSE, "Close tab", move |s, w, cx| {
+                s.close_tab_at(ix, w, cx)
+            })];
             self.open_context_menu(position, items, cx);
             return;
         };
@@ -221,12 +220,9 @@ impl Shell {
             .with_command(ShortcutId::Theme),
         );
         items.push(Item::Separator);
-        items.push(
-            destructive(icons::CLOSE, "Close tab", move |s, w, cx| {
-                s.close_tab_at(ix, w, cx)
-            })
-            .with_command(ShortcutId::CloseTab),
-        );
+        items.push(destructive(icons::CLOSE, "Close tab", move |s, w, cx| {
+            s.close_tab_at(ix, w, cx)
+        }));
         if self.tabs.len() > 1 {
             items.push(destructive(
                 icons::CLOSE,
