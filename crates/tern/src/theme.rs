@@ -575,3 +575,7 @@ pub mod themes {
 #[cfg(test)]
 #[path = "theme_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "theme_tabs_tests.rs"]
+mod tabs_tests;

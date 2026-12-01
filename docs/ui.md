@@ -60,6 +60,9 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 | Feature | Value | Source |
 | --- | --- | --- |
 | Tabs | in the titlebar strip; drag-reorder with 150ms sliding transforms (`TAB_SLIDE`) | §1.10, `motion.rs` |
+| Tab status badges | `LOG` (danger at 0.18) and `BCAST` (accent at 0.22) washes with `Main` text; count and `zoomed` badges use `Main` text on the active or hovered Tab and `Muted` on an inactive resting Tab; close mark `×` uses `Mark` (`faint` at full strength, `Main` on hover) | spec #108, `tab_pill` and `badge` in `tabs.rs`, `Theme::wash` in `theme_surface.rs` |
+| Context menu text | regular rows ask the theme for `MenuRow` (main at 0.9); destructive rows and their icons ask for `Plain(Danger)` on `(Popup, Active)`; row hover uses `row_active` (light ink 0.09, dark 0.10) | spec #108, `render_menu` in `shell_menu.rs`, `theme_surface.rs` |
+| Host picker text | active and hovered rows use `row_active` (light ink 0.09, dark 0.10); `Recent` asks for `Secondary` on `(Popup, Active)`; empty-query text asks for `Placeholder` on `(Popup, None)` | spec #108, `render` in `picker.rs`, `theme_surface.rs` |
 | Tab actions | middle-click close, titlebar `+` opens the host picker, Cmd+1…9, Cmd+Shift+[ / ] | §1.10, adapted |
 | Tab state | title from OSC title, status dot, "[disconnected: reason]" banner + Reconnect | §1.10 "[process exited N]", adapted |
 | Input coalescing | 12ms | §1.10 |

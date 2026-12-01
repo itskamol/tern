@@ -17,6 +17,8 @@ use crate::commands::ShortcutId;
 use crate::icons::{self, icon};
 use crate::keymap::{Keymap, badge};
 use crate::tab_set::Paned as _;
+use crate::theme::surface::{Fill, Ground, Status};
+use crate::theme::{Surface, Text};
 
 type Run = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 
@@ -353,6 +355,11 @@ impl Shell {
     pub(super) fn render_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.context_menu.as_ref()?;
         let t = self.theme;
+        let popup = Surface::on(Ground::Popup, Fill::None);
+        let row_hover = Surface::on(Ground::Popup, Fill::Active);
+        let row_text = t.text_on(Text::MenuRow, popup);
+        let danger_text = t.text_on(Text::Plain(Status::Danger), row_hover);
+        let muted_icon = t.text_on(Text::Muted, row_hover);
         let has_commands = menu.items.iter().any(|item| {
             matches!(
                 item,
@@ -380,7 +387,7 @@ impl Shell {
             .bg(t.popup)
             .shadow_lg()
             .text_size(px(13.))
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, popup))
             .on_mouse_down_out(cx.listener(|s, _, _, cx| s.close_menu(cx)));
         for (ix, item) in menu.items.iter().enumerate() {
             card = match item {
@@ -409,20 +416,20 @@ impl Shell {
                             .items_center()
                             .gap(px(10.))
                             .cursor_pointer()
-                            .text_color(t.text.opacity(0.9))
-                            .when(*destructive, |el| el.text_color(t.danger))
+                            .text_color(if *destructive { danger_text } else { row_text })
                             .hover_fade(
                                 format!("menu-item-{ix}"),
                                 gpui::transparent_black(),
                                 t.row_active,
                             )
                             .on_click(cx.listener(move |s, _, w, cx| s.run_menu_item(&run, w, cx)))
-                            .child(
-                                icon(glyph)
-                                    .size(px(16.))
-                                    .flex_none()
-                                    .text_color(if *destructive { t.danger } else { t.muted }),
-                            )
+                            .child(icon(glyph).size(px(16.)).flex_none().text_color(
+                                if *destructive {
+                                    danger_text
+                                } else {
+                                    muted_icon
+                                },
+                            ))
                             .child(
                                 div()
                                     .when(has_commands, |name| {

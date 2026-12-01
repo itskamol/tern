@@ -307,9 +307,16 @@ impl Theme {
         };
         match surface.wash {
             None => filled,
-            Some(Wash::Status(s)) => flatten(self.status(s).opacity(0.14), filled),
-            Some(Wash::Log) => flatten(self.danger.opacity(0.18), filled),
-            Some(Wash::Broadcast) => flatten(self.accent.opacity(0.22), filled),
+            Some(wash) => flatten(self.wash(wash), filled),
+        }
+    }
+
+    /// The translucent wash colour for `wash`, to paint over an already-painted surface.
+    pub fn wash(&self, wash: Wash) -> Hsla {
+        match wash {
+            Wash::Status(s) => self.status(s).opacity(0.14),
+            Wash::Log => self.danger.opacity(0.18),
+            Wash::Broadcast => self.accent.opacity(0.22),
         }
     }
 

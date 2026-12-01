@@ -18,7 +18,8 @@ use crate::empty_state;
 use crate::shell::Shell;
 use crate::shell::connections_ui::button;
 use crate::sidebar;
-use crate::theme::Theme;
+use crate::theme::surface::{Fill, Ground};
+use crate::theme::{Surface, Text, Theme};
 
 actions!(tern, [ToggleHostPicker]);
 
@@ -252,6 +253,8 @@ pub fn render(
     t: &Theme,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    let popup = Surface::on(Ground::Popup, Fill::None);
+    let active_row = Surface::on(Ground::Popup, Fill::Active);
     let active = picker.active.min(matches.len().saturating_sub(1));
     let rows =
         matches.iter().enumerate().map(|(row, &ix)| {
@@ -289,12 +292,19 @@ pub fn render(
                         .min_w_0()
                         .truncate()
                         .text_xs()
-                        .text_color(t.muted)
+                        .text_color(t.text_on(Text::Muted, active_row))
                         .child(SharedString::from(sidebar::address(host))),
                 )
                 .when(
                     picker.query.is_empty() && recent.contains(&host.alias),
-                    |el| el.child(div().text_xs().text_color(t.faint).child("Recent")),
+                    |el| {
+                        el.child(
+                            div()
+                                .text_xs()
+                                .text_color(t.text_on(Text::Secondary, active_row))
+                                .child("Recent"),
+                        )
+                    },
                 )
         });
     let query: SharedString = if picker.query.is_empty() {
@@ -312,7 +322,7 @@ pub fn render(
         .border_1()
         .border_color(t.border)
         .bg(t.popup)
-        .text_color(t.text)
+        .text_color(t.text_on(Text::Main, popup))
         .on_key_down(cx.listener(Shell::on_picker_key))
         .on_mouse_down_out(cx.listener(|shell, _, window, cx| shell.close_picker(window, cx)))
         .child(
@@ -331,7 +341,9 @@ pub fn render(
                         .min_w_0()
                         .truncate()
                         .text_size(px(14.))
-                        .when(picker.query.is_empty(), |el| el.text_color(t.faint))
+                        .when(picker.query.is_empty(), |el| {
+                            el.text_color(t.text_on(Text::Placeholder, popup))
+                        })
                         .child(query),
                 )
                 .child(kbd(
@@ -375,7 +387,7 @@ pub fn render(
                             .flex()
                             .justify_center()
                             .text_sm()
-                            .text_color(t.muted)
+                            .text_color(t.text_on(Text::Muted, popup))
                             .child(SharedString::from(format!(
                                 "No hosts match. Enter connects to \"{}\".",
                                 picker.query.trim()
@@ -419,7 +431,7 @@ pub(crate) fn kbd(keys: SharedString, t: &Theme) -> impl IntoElement + use<> {
         .rounded(px(4.))
         .bg(t.row_hover)
         .text_size(px(10.))
-        .text_color(t.muted)
+        .text_color(t.text_on(Text::Muted, Surface::on(Ground::Popup, Fill::Hover)))
         .child(keys)
 }
 
@@ -429,7 +441,12 @@ pub(crate) fn hint(keys: &'static str, label: &'static str, t: &Theme) -> impl I
         .items_center()
         .gap(px(5.))
         .child(kbd(keys.into(), t))
-        .child(div().text_size(px(10.)).text_color(t.muted).child(label))
+        .child(
+            div()
+                .text_size(px(10.))
+                .text_color(t.text_on(Text::Muted, Surface::on(Ground::Popup, Fill::None)))
+                .child(label),
+        )
 }
 
 #[cfg(test)]
