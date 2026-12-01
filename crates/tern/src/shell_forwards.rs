@@ -30,7 +30,7 @@ pub(super) struct Panels {
 }
 
 pub(super) struct ForwardsPanel {
-    tab: TabId,
+    pub(super) tab: TabId,
     position: Point<Pixels>,
     input: Entity<TextInput>,
     error: Option<String>,
@@ -52,6 +52,18 @@ fn describe(forward: &Forward, bound_port: u16) -> String {
 }
 
 impl Shell {
+    pub(super) fn open_active_forwards_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ix) = self.active_session_tab() else {
+            return;
+        };
+        let position = self.main_area_popover_origin();
+        self.open_forwards_panel(ix, position, window, cx);
+    }
+
     pub(crate) fn open_forwards_panel(
         &mut self,
         ix: usize,

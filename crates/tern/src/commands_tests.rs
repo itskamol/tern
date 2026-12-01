@@ -237,6 +237,46 @@ const EXPECTED_COMMANDS: &[(ShortcutId, &str, &str, &str, bool, &str)] = &[
         true,
         "tern::ZoomPane",
     ),
+    (
+        ShortcutId::PortForwards,
+        "Port forwards",
+        "",
+        "",
+        true,
+        "tern::OpenPortForwards",
+    ),
+    (
+        ShortcutId::BroadcastInput,
+        "Broadcast input",
+        "",
+        "",
+        true,
+        "tern::ToggleBroadcast",
+    ),
+    (
+        ShortcutId::SessionLogging,
+        "Session logging",
+        "",
+        "",
+        true,
+        "tern::ToggleSessionLogging",
+    ),
+    (
+        ShortcutId::RenameTab,
+        "Rename tab",
+        "",
+        "",
+        true,
+        "tern::RenameTab",
+    ),
+    (
+        ShortcutId::Theme,
+        "Theme",
+        "",
+        "",
+        true,
+        "tern::OpenThemePicker",
+    ),
 ];
 
 #[test]
