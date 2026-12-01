@@ -160,6 +160,8 @@ impl Render for ImportSheet {
                 r.host.port,
                 None,
             );
+            // A row's address is asked on each surface the row is drawn on; the name is the
+            // sheet's own main text, asked on the popup.
             let row_surfaces = import_row_surfaces(off);
             list = list.child(
                 div()

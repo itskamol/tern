@@ -12,7 +12,7 @@ use gpui::{
 
 use super::Shell;
 use crate::chrome_list::ChromeList;
-use crate::host_description::shorten;
+use crate::host_description::{said, shorten};
 use crate::prod_mark;
 use crate::session::Status;
 
@@ -84,10 +84,16 @@ impl BroadcastRow {
         shorten(&self.label, crate::tabs::TITLE_CHARS)
     }
 
+    /// A row that can be picked draws its tick box; one that cannot keeps the box's place empty,
+    /// so names start in one column.
+    pub fn shows_tick_box(&self) -> bool {
+        self.live
+    }
+
     /// What VoiceOver reads: the Tab's name, then "production" when marked, then "not connected"
     /// when the row cannot be picked.
     pub fn spoken(&self) -> String {
-        let name = prod_mark::said(&self.label, self.prod);
+        let name = said(&self.label, self.prod);
         if self.live {
             name
         } else {
@@ -103,6 +109,8 @@ pub(super) struct BroadcastPicker {
 }
 
 impl Shell {
+    /// Opens the receiver list for the Active tab, or ends the broadcast it is in, or closes the
+    /// list when it is open.
     pub(super) fn toggle_active_broadcast(&mut self, cx: &mut Context<Self>) {
         let Some(ix) = self.active_session_tab() else {
             return;
@@ -300,7 +308,7 @@ impl Shell {
             let BroadcastRow {
                 ix, live, on, prod, ..
             } = row;
-            let (spoken, title) = (row.spoken(), row.title());
+            let (spoken, title, shows_box) = (row.spoken(), row.title(), row.shows_tick_box());
             card = card.child(
                 div()
                     .id(("broadcast-target", ix))
@@ -334,10 +342,15 @@ impl Shell {
                         div()
                             .flex_none()
                             .size(px(14.))
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(if on { t.accent } else { t.muted })
-                            .when(on, |el| el.bg(t.layer(Fill::Accent)))
+                            // A row that cannot be picked keeps the place, not the box.
+                            .when(shows_box, |el| {
+                                el.rounded(px(4.)).border_1().border_color(if on {
+                                    t.accent
+                                } else {
+                                    t.muted
+                                })
+                            })
+                            .when(on && shows_box, |el| el.bg(t.layer(Fill::Accent)))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -345,7 +358,7 @@ impl Shell {
                             .text_color(
                                 t.text_on(Text::OnAccent, Surface::on(Ground::Popup, Fill::Accent)),
                             )
-                            .child(if on { "✓" } else { "" }),
+                            .child(if on && shows_box { "✓" } else { "" }),
                     )
                     .child(
                         div()
@@ -415,9 +428,28 @@ const POINTED_ROW: [Surface; 2] = [Surface::POPUP, Surface::on(Ground::Popup, Fi
 
 #[cfg(test)]
 mod tests {
-    use super::{Broadcast, TabId};
+    use super::{Broadcast, BroadcastRow, TabId};
     use super::{POINTED_ROW, Text, TextStatus};
     use crate::theme::tests::{every_look, ratio_on};
+
+    fn row(live: bool) -> BroadcastRow {
+        BroadcastRow {
+            ix: 0,
+            label: "web".into(),
+            prod: false,
+            live,
+            on: false,
+        }
+    }
+
+    #[test]
+    fn only_a_row_that_can_be_picked_draws_a_tick_box() {
+        assert!(row(true).shows_tick_box());
+        assert!(
+            !row(false).shows_tick_box(),
+            "its place is kept, not its box"
+        );
+    }
 
     #[test]
     fn a_live_row_and_stop_broadcasting_hold_at_rest_and_under_the_pointer() {

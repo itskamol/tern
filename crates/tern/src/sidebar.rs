@@ -7,9 +7,10 @@
 
 use crate::theme::surface::{Fill, Ground, Mark, Surface, Text};
 
+use crate::command_button::CommandButton as _;
 use crate::hover::Accessible as _;
 use crate::hover::HoverFade as _;
-use crate::keymap::{CommandButton as _, ShortcutId};
+use crate::keymap::ShortcutId;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
@@ -392,7 +393,7 @@ fn row(
     div()
         .id((scope, ix))
         .role(Role::Button)
-        .aria_label(a11y::host_label(host))
+        .aria_label(a11y::row_label(host))
         .relative()
         .h(px(29.))
         .px(px(ROW_PAD_X))

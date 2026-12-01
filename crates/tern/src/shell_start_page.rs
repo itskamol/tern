@@ -9,11 +9,12 @@ use gpui::{
 };
 
 use super::{Shell, connections_ui};
+use crate::chrome_list::StartInput;
 use crate::commands::{self, ShortcutId};
 use crate::host_description::HostDescription;
-use crate::hover::HoverFade as _;
+use crate::hover::{Accessible as _, HoverFade as _};
 use crate::keymap::Keymap;
-use crate::picker::{HostRowColors, host_row};
+use crate::picker::host_row;
 use crate::start_page::{StartPage, size};
 use crate::theme::surface::{Fill, Ground};
 use crate::theme::{Surface, TITLEBAR_HEIGHT, Text};
@@ -23,19 +24,23 @@ use crate::theme::{Surface, TITLEBAR_HEIGHT, Text};
 const LIST_WIDTH: f32 = 420.;
 
 impl Shell {
-    /// The Start page as it is drawn now; none while a Tab is open.
-    pub(super) fn start_page(&self, window: &Window, cx: &App) -> Option<StartPage> {
+    /// What the Start page is worked out from, besides the Host descriptions: none while a Tab
+    /// is open.
+    pub(super) fn start_input<'a>(
+        &'a self,
+        recent: &'a [&'a str],
+        window: &Window,
+        cx: &'a App,
+    ) -> Option<StartInput<'a>> {
         if self.tabs.active_tab().is_some() {
             return None;
         }
-        let recent: Vec<&str> = self.hostlist.recent.aliases().collect();
-        Some(StartPage::of(
-            Self::saved(cx).list(),
-            &recent,
-            cx.global::<Keymap>(),
-            f32::from(window.viewport_size().height) - TITLEBAR_HEIGHT,
-            self.error.as_deref(),
-        ))
+        Some(StartInput {
+            recent,
+            keymap: cx.global::<Keymap>(),
+            height: f32::from(window.viewport_size().height) - TITLEBAR_HEIGHT,
+            error: self.error.as_deref(),
+        })
     }
 
     /// A click on a command row: the command runs as its chord runs it.
@@ -45,7 +50,7 @@ impl Shell {
         }
     }
 
-    /// The Main area with no Tab open: the heading, the two buttons when nothing is saved, the
+    /// The Main area with no Tab open: the heading, the two buttons when the page says nothing is saved, the
     /// recent Hosts and the commands.
     pub(super) fn render_start_page(&self, page: &StartPage, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
@@ -120,9 +125,13 @@ impl Shell {
             .py(px(size::MARGIN))
             .child(
                 div()
+                    // Held to the lists' column, and centred in it, so a long reason wraps there.
+                    .w(px(LIST_WIDTH))
+                    .max_w_full()
                     .flex()
                     .flex_col()
                     .items_center()
+                    .text_center()
                     .gap(px(size::HEADING_GAP))
                     .child(
                         div()
@@ -134,16 +143,21 @@ impl Shell {
                     .when_some(heading.detail.as_deref(), |el, d| {
                         el.child(
                             div()
+                                .id("start-detail")
+                                .max_w_full()
                                 .text_sm()
                                 .line_height(px(size::DETAIL_LINE))
                                 .line_clamp(detail_lines)
                                 .text_ellipsis()
                                 .text_color(t.text_on(Text::Muted, Surface::TERMINAL))
+                                // The reason is cut to the lines counted for it; the tip has it
+                                // whole.
+                                .when_some(heading.tip(), |el, tip| el.hint(tip.to_owned(), &t))
                                 .child(SharedString::from(d.to_owned())),
                         )
                     }),
             )
-            .when(Self::saved(cx).hosts().is_empty(), |el| {
+            .when(page.nothing_saved, |el| {
                 el.child(
                     div()
                         .h(px(size::BUTTON))
@@ -194,17 +208,12 @@ impl Shell {
     ) -> impl IntoElement {
         let t = self.theme;
         let name = host.name.clone();
-        let colors = HostRowColors {
-            name: t.text_on_each(Text::Main, &RECENT_ROW),
-            address: t.text_on_each(Text::Muted, &RECENT_ROW),
-            fill: t.row_active,
-        };
         host_row(
             ("start-recent", ix),
             format!("start-recent-{ix}"),
             host,
             false,
-            colors,
+            Ground::Terminal,
             &t,
         )
         .flex_shrink_0()
@@ -217,27 +226,20 @@ const COMMAND_ROW: [Surface; 2] = [
     Surface::TERMINAL,
     Surface::on(Ground::Terminal, Fill::Filled),
 ];
-/// A recent Host's row: on the Main area's ground at rest, the active fill under the pointer.
-const RECENT_ROW: [Surface; 2] = [
-    Surface::TERMINAL,
-    Surface::on(Ground::Terminal, Fill::Active),
-];
 
 #[cfg(test)]
 mod colour_tests {
-    use super::{COMMAND_ROW, RECENT_ROW, Text};
+    use super::{COMMAND_ROW, Text};
     use crate::theme::tests::{every_look, ratio_on};
 
     #[test]
-    fn a_command_row_and_a_recent_row_hold_at_rest_and_under_the_pointer() {
+    fn a_command_rows_chord_and_name_hold_at_rest_and_under_the_pointer() {
         for t in every_look() {
-            for surfaces in [COMMAND_ROW, RECENT_ROW] {
-                for text in [Text::Main, Text::Muted] {
-                    let color = t.text_on_each(text, &surfaces);
-                    for on in surfaces {
-                        let r = ratio_on(&t, color, on);
-                        assert!(r >= 4.5, "{:?} {text:?} on {on:?}: {r:.2}", t.look());
-                    }
+            for text in [Text::Main, Text::Muted] {
+                let color = t.text_on_each(text, &COMMAND_ROW);
+                for on in COMMAND_ROW {
+                    let r = ratio_on(&t, color, on);
+                    assert!(r >= 4.5, "{:?} {text:?} on {on:?}: {r:.2}", t.look());
                 }
             }
         }

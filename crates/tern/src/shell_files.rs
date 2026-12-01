@@ -12,31 +12,26 @@ use tern_ssh::ConnectSpec;
 
 use super::{Alert, Content, Pane, Shell};
 use crate::files_tab::{FilesView, HostAccess};
-use crate::host_live::HostLive;
-use crate::indicator::Dot;
+use crate::host_live::session_panes;
 use crate::messages::Work;
 use crate::shell::connections_ui::button;
 use crate::statusline;
 use crate::tab_set::{Paned, TabSet};
 use crate::transfers::{self, Finished};
 
-/// The first live Session handle for `host` among all Panes of all Tabs, found by the Host's name
-/// through [`HostLive`], with the spec that Session dialled.
+/// The first live Session handle for `host` among all Panes of all Tabs, found by the Host's name,
+/// with the spec that Session dialled.
 fn live_session_for<P: Paned, T>(
     tabs: &TabSet<P>,
     host: &str,
-    state: impl Fn(&P) -> Option<Dot>,
     handle: impl Fn(&P) -> Option<(ConnectSpec, T)>,
 ) -> Option<(ConnectSpec, T)> {
-    HostLive::of(tabs, state)
-        .host(host)
-        .sessions()
-        .iter()
-        .find_map(|((tab, pane), _)| tabs.pane_at(*tab, *pane).and_then(&handle))
+    session_panes(tabs, host).find_map(|(_, pane)| handle(pane))
 }
 
 /// How the Files tab reaches a Host: the spec, the label that names it in the queue, and the
 /// Session's connection when there is one.
+#[derive(Debug)]
 struct Reach<T> {
     spec: ConnectSpec,
     label: String,
@@ -55,7 +50,7 @@ fn reach<T>(
         Some((spec, handle)) => (spec, Some(handle)),
         None => (saved().ok()?, None),
     };
-    let label = statusline::host_label(&spec.user, &spec.host, spec.port);
+    let label = statusline::dialled_address(&spec.user, &spec.host, spec.port);
     Some(Reach {
         spec,
         label,
@@ -110,25 +105,15 @@ impl Shell {
     /// What a host panel needs to open a connection to `alias`: how to dial it and log in, and
     /// the connection of the Host's live Session when there is one (found by name, see [`reach`]).
     pub(crate) fn host_access(&self, alias: &str, cx: &App) -> Option<HostAccess> {
-        let live = live_session_for(
-            &self.tabs,
-            alias,
-            |p| p.session().map(|s| s.read(cx).dot()),
-            |p| {
-                let session = p.session()?.read(cx);
-                Some((session.spec().clone(), session.ssh_handle()?))
-            },
-        );
+        let live = live_session_for(&self.tabs, alias, |p| {
+            let session = p.session()?.read(cx);
+            Some((session.spec().clone(), session.ssh_handle()?))
+        });
         let Reach {
             spec,
             label,
             session,
-        } = reach(live, || {
-            match Self::saved(cx).hosts().iter().find(|h| h.alias == alias) {
-                Some(host) => ConnectSpec::from_host_entry(host),
-                None => (self.read_address)(alias),
-            }
-        })?;
+        } = reach(live, || self.spec_for(alias, cx))?;
         Some(HostAccess {
             auth: self.auth_for(alias, cx),
             spec: self.dialled(spec),
@@ -427,6 +412,20 @@ mod tests {
         shell
     }
 
+    /// How the Files tab's right panel logs in.
+    fn right_login(shell: &TestShell) -> ConnectSpec {
+        shell.read(|s, cx| {
+            let Content::Files(view) = &s.tabs.active_tab().unwrap().front().content else {
+                panic!("expected the Files tab in front");
+            };
+            let login = view.read(cx).panels[1].login.clone();
+            let login = login.unwrap_or_else(|| {
+                panic!("a Host with no live Session is logged in to by the panel")
+            });
+            login.read(cx).spec().clone()
+        })
+    }
+
     fn right_target(shell: &TestShell) -> Target {
         shell.read(|s, cx| {
             let Content::Files(view) = &s.tabs.active_tab().unwrap().front().content else {
@@ -446,6 +445,18 @@ mod tests {
         assert_eq!(right_target(&shell), Target::Host(SECOND.into()));
     }
 
+    #[test]
+    fn the_files_tabs_login_looks_servers_up_in_the_windows_own_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        seed(dir.path(), &[FIRST]);
+        let mut shell = TestShell::open(dir.path());
+
+        shell.update(|s, window, cx| s.open_files_tab(None, window, cx));
+
+        let known_hosts = right_login(&shell).known_hosts;
+        assert_eq!(known_hosts, Some(dir.path().join("known_hosts")));
+    }
+
     /// The spec every stand-in dials.
     fn here() -> ConnectSpec {
         spec("deploy@127.0.0.1")
@@ -454,12 +465,9 @@ mod tests {
     /// The live Session `host` has among `tabs`' stand-ins: a connected one has a handle, which
     /// is its Pane's id.
     fn find_live(tabs: &TabSet<StandIn>, host: &str) -> Option<PaneId> {
-        live_session_for(
-            tabs,
-            host,
-            |p| Some(p.state),
-            |p| (p.state == Dot::Connected).then(|| (here(), p.pane_id())),
-        )
+        live_session_for(tabs, host, |p| {
+            (p.state == Dot::Connected).then(|| (here(), p.pane_id()))
+        })
         .map(|(_, handle)| handle)
     }
 
@@ -504,7 +512,7 @@ mod tests {
             Floor::cells(100.0, 20.0),
         )
         .unwrap();
-        // Focus stays on the first Pane so the second Pane is not focused.
+        // The new Pane has the keyboard; give it back to the first so the second is not focused.
         tabs.focus_pane(1);
         assert_eq!(tabs.active_tab().unwrap().front().host(), FIRST);
 
@@ -514,12 +522,12 @@ mod tests {
     #[test]
     fn two_saved_connections_on_one_address_never_share_a_session() {
         let mut tabs = tab_set();
-        // Both "prod-a" and "prod-b" point to the same address; only "prod-a" has a live Session.
+        // Both Saved connections dial `here()`, each Pane with a Session of its own.
         tabs.open(stand_in(1, "prod-a").at(Dot::Connected));
-        tabs.open(stand_in(2, "prod-b").at(Dot::Idle));
+        tabs.open(stand_in(2, "prod-b").at(Dot::Connected));
 
         assert_eq!(find_live(&tabs, "prod-a"), Some(1));
-        assert_eq!(find_live(&tabs, "prod-b"), None);
+        assert_eq!(find_live(&tabs, "prod-b"), Some(2));
     }
 
     #[test]
@@ -566,5 +574,10 @@ mod tests {
         shell.update(|s, window, cx| s.open_files_tab(None, window, cx));
 
         assert_eq!(right_target(&shell), Target::Host(address.into()));
+        assert_eq!(
+            right_login(&shell).port,
+            2222,
+            "dialled at the address its name reads as, not the Pane's Session's (port 1)"
+        );
     }
 }

@@ -183,6 +183,12 @@ impl Command {
         }
     }
 
+    /// Whether it has a default chord on macOS (`mac = true`) or on other platforms: a
+    /// rebindable row with none starts unbound.
+    pub fn has_default_on(&self, mac: bool) -> bool {
+        !self.default_combo_on(mac).is_empty()
+    }
+
     pub fn is_rebindable(&self) -> bool {
         self.chord == Chord::Rebindable
     }
@@ -222,10 +228,10 @@ pub fn fixed_bindings_on(mac: bool) -> Vec<KeyBinding> {
             let Chord::Fixed(context) = cmd.chord else {
                 return None;
             };
-            let combo = cmd.default_combo_on(mac);
-            if combo.is_empty() {
+            if !cmd.has_default_on(mac) {
                 return None;
             }
+            let combo = cmd.default_combo_on(mac);
             let context = match context {
                 Some(text) => Some(std::rc::Rc::new(
                     KeyBindingContextPredicate::parse(text).ok()?,

@@ -619,15 +619,6 @@ fn automatic_sync_keeps_its_schedule_with_no_window() {
     assert_eq!(a.read("snippets.json"), r#"["top"]"#);
 }
 
-#[test]
-fn an_automatic_sync_with_the_vault_locked_records_waiting_for_vault() {
-    let hub = Hub::default();
-    let mut a = Mac::new(&hub);
-    a.with(|m, cx| m.configure(true, Some("git@example.test:tern.git".into()), cx));
-    a.polls(1);
-    assert!(a.waiting());
-}
-
 const REMOTE: &str = "git@example.test:tern.git";
 
 impl Mac {

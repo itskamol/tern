@@ -300,7 +300,13 @@ impl Shell {
         self.activity.snackbars.showing_text()
     }
 
-    /// Runs the action of the snackbar on show; false when it has none.
+    /// The snackbar on show has started to leave.
+    #[cfg(test)]
+    pub(crate) fn snackbar_is_leaving(&mut self) -> bool {
+        self.activity.snackbars.showing_is_leaving()
+    }
+
+    /// Presses the action of the snackbar on show, as its click does; false when it has none.
     #[cfg(test)]
     pub(crate) fn trigger_snackbar_action(
         &mut self,
@@ -310,7 +316,7 @@ impl Shell {
         let Some(run) = self.activity.snackbars.showing_action() else {
             return false;
         };
-        run(self, window, cx);
+        self.press_snackbar_action(&run, window, cx);
         true
     }
 
@@ -451,7 +457,8 @@ mod tests {
     use crate::messages::Kind;
     use crate::platform::SshRuntime;
     use crate::saved_connections::SavedConnections;
-    use crate::shell::open_main_window_in;
+    use crate::shell::open_main_window_with;
+    use crate::shell::testing::TestShell;
     use crate::tabs_store::DiskTabs;
 
     #[derive(Debug)]
@@ -523,10 +530,11 @@ mod tests {
 
         // Open the main window afterwards: the Alert stays in the list and is not replayed.
         let window = app.update(|cx| {
-            open_main_window_in(
+            open_main_window_with(
                 cx,
                 Some(dir.path().to_path_buf()),
                 Box::new(DiskTabs::new(Some(dir.path().to_path_buf()))),
+                TestShell::outside(dir.path()),
             )
             .unwrap()
         });

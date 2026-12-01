@@ -363,7 +363,7 @@ fn failed_open_with_no_tab_says_why_on_the_start_page() {
     shell.update(|s, window, cx| s.connect_target("deploy@example.com:notaport", window, cx));
 
     let heading = shell
-        .update(|s, window, cx| s.start_page(window, cx))
+        .update(|s, window, cx| s.chrome_list(window, cx).start_page)
         .unwrap()
         .heading;
     assert_eq!(heading.title, "Could not open that");

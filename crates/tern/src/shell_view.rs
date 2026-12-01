@@ -18,7 +18,6 @@ use super::{
 };
 use crate::chrome::{self, SidebarResize};
 use crate::chrome_list::{ChromeList, SidebarInput, SyncPill};
-use crate::host_live::HostLive;
 use crate::picker::{self, ToggleHostPicker};
 use crate::settings;
 use crate::sidebar;
@@ -53,10 +52,11 @@ impl Shell {
 
     /// What the chrome lists, as it is drawn now.
     pub(super) fn chrome_list(&self, window: &Window, cx: &App) -> ChromeList {
-        let live = HostLive::of(&self.tabs, |p| p.session().map(|s| s.read(cx).dot()));
+        let live = self.host_live(cx);
         let query = self.search_query(cx);
         let sync = crate::sync_module::SyncModule::global(cx).read(cx);
         let sync_pill = SyncPill::of(sync.busy(), sync.state());
+        let recent: Vec<&str> = self.hostlist.recent.aliases().collect();
         ChromeList::of(
             Self::saved(cx).list(),
             &live,
@@ -68,7 +68,7 @@ impl Shell {
                 low_dpi: crate::theme::low_dpi(),
             },
             sync_pill,
-            self.start_page(window, cx),
+            self.start_input(&recent, window, cx),
         )
     }
 

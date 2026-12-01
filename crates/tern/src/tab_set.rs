@@ -210,11 +210,6 @@ impl<P: Paned> TabSet<P> {
         self.tabs.is_empty()
     }
 
-    /// The Pane `pane` of the Tab `tab`.
-    pub fn pane_at(&self, tab: TabId, pane: PaneId) -> Option<&P> {
-        self.tabs.iter().find(|t| t.id == tab)?.pane(pane)
-    }
-
     pub fn get(&self, ix: usize) -> Option<&Tab<P>> {
         self.tabs.get(ix)
     }
@@ -461,6 +456,18 @@ impl<P: Paned> TabSet<P> {
         }
     }
 
+    /// Puts `pane` in the place of the Pane of Tab `tab` that has its id, and returns that Pane:
+    /// the layout, the focus and the saved list stay as they are. `None`, and nothing changed,
+    /// when the Tab has no such Pane.
+    pub fn replace_pane(&mut self, tab: TabId, pane: P) -> Option<P> {
+        let tab = self.tabs.iter_mut().find(|t| t.id == tab)?;
+        let at = tab
+            .panes
+            .iter()
+            .position(|p| p.pane_id() == pane.pane_id())?;
+        Some(std::mem::replace(&mut tab.panes[at], pane))
+    }
+
     /// The "Reopen tabs" setting, as it is now; turned on, the list is saved at once.
     pub fn set_saving(&mut self, on: bool) {
         let was = std::mem::replace(&mut self.saving, on);
@@ -540,80 +547,9 @@ impl<'a, P> IntoIterator for &'a TabSet<P> {
     }
 }
 
-/// What tests of the Tab set and of what is worked out from it share: a stand-in Pane and a
-/// store that keeps nothing.
 #[cfg(test)]
-pub(crate) mod stand_in {
-    use super::{Paned, TabSet, TabStore};
-    use crate::indicator::Dot;
-    use crate::split::PaneId;
-    use crate::tabs_store::SavedTabs;
-
-    /// A stand-in Pane: an id, the Host it names and its state. Ids from 1000 up stand for a
-    /// Files tab's Pane.
-    #[derive(Debug)]
-    pub(crate) struct StandIn {
-        id: PaneId,
-        host: &'static str,
-        pub(crate) state: Dot,
-    }
-
-    /// An Idle stand-in Pane `id` on `host`.
-    pub(crate) fn stand_in(id: PaneId, host: &'static str) -> StandIn {
-        StandIn {
-            id,
-            host,
-            state: Dot::Idle,
-        }
-    }
-
-    impl StandIn {
-        pub(crate) fn at(self, state: Dot) -> StandIn {
-            StandIn { state, ..self }
-        }
-    }
-
-    impl PartialEq for StandIn {
-        fn eq(&self, other: &Self) -> bool {
-            self.id == other.id
-        }
-    }
-
-    impl Paned for StandIn {
-        fn pane_id(&self) -> PaneId {
-            self.id
-        }
-
-        fn host(&self) -> &str {
-            self.host
-        }
-
-        fn is_session(&self) -> bool {
-            self.id < 1000
-        }
-    }
-
-    /// A store that keeps nothing.
-    struct Nowhere;
-
-    impl TabStore for Nowhere {
-        fn save(&self, _: &SavedTabs) {}
-    }
-
-    /// An empty Tab set that saves nothing.
-    pub(crate) fn tab_set<P: Paned>() -> TabSet<P> {
-        TabSet::new(Box::new(Nowhere), false)
-    }
-
-    /// A Tab for each of `panes`, in order.
-    pub(crate) fn tabs_of(panes: impl IntoIterator<Item = StandIn>) -> TabSet<StandIn> {
-        let mut tabs = tab_set();
-        for pane in panes {
-            tabs.open(pane);
-        }
-        tabs
-    }
-}
+#[path = "tab_set_stand_in.rs"]
+pub(crate) mod stand_in;
 
 #[cfg(test)]
 #[path = "tab_set_tests.rs"]

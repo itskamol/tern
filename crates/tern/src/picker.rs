@@ -6,7 +6,7 @@
 use crate::hover::HoverFade as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, FocusHandle, FontWeight, Hsla, InteractiveElement,
+    AnyElement, App, Context, Div, ElementId, FocusHandle, FontWeight, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, Pixels, Role, ScrollHandle, SharedString, Size,
     Stateful, StatefulInteractiveElement, Styled, Window, actions, anchored, deferred, div, point,
     px,
@@ -256,25 +256,22 @@ pub(crate) mod row {
     pub const GAP: f32 = 10.;
 }
 
-/// The colours a Host row is asked for on the ground it sits on, and the fill it takes under the
-/// pointer, which the picker also lays on the row its arrows reached.
-#[derive(Clone, Copy)]
-pub(crate) struct HostRowColors {
-    pub name: Hsla,
-    pub address: Hsla,
-    pub fill: Hsla,
-}
-
-/// One Host's row: its name, then the `PROD` mark when it is prod, then its address. The caller
-/// sets the click, the margin and anything that follows the address.
+/// One Host's row: its name, then the `PROD` mark when it is prod, then its address. The row sits
+/// on `ground`: its texts are asked at rest and under the pointer, and it takes the active fill
+/// under the pointer, which the picker also lays on the row its arrows reached. A name too long
+/// for the row ends in an ellipsis; the mark keeps its width. The caller sets the click, the
+/// margin and anything that follows the address.
 pub(crate) fn host_row(
     id: impl Into<ElementId>,
     hover_key: String,
     host: &HostDescription,
     active: bool,
-    colors: HostRowColors,
+    ground: Ground,
     t: &Theme,
 ) -> Stateful<Div> {
+    let rest = Surface::on(ground, Fill::None);
+    let pointed = Surface::on(ground, Fill::Active);
+    let fill = t.layer(Fill::Active);
     div()
         .id(id)
         .role(Role::Button)
@@ -287,19 +284,21 @@ pub(crate) fn host_row(
         .items_center()
         .gap(px(row::GAP))
         .cursor_pointer()
-        .hover_fade(hover_key, gpui::transparent_black(), colors.fill)
-        .when(active, |el| el.bg(colors.fill))
+        .hover_fade(hover_key, gpui::transparent_black(), fill)
+        .when(active, |el| el.bg(fill))
         .child(
             div()
-                .flex_none()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .gap(px(prod_mark::GAP))
                 .child(
                     div()
+                        .min_w_0()
+                        .truncate()
                         .text_sm()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(colors.name)
+                        .text_color(t.text_on_hover(Text::Main, rest, pointed))
                         .child(SharedString::from(host.name.clone())),
                 )
                 .when(host.prod, |el| el.child(prod_mark::mark(t))),
@@ -310,7 +309,7 @@ pub(crate) fn host_row(
                 .min_w_0()
                 .truncate()
                 .text_xs()
-                .text_color(colors.address)
+                .text_color(t.text_on_hover(Text::Muted, rest, pointed))
                 .child(SharedString::from(host.address.clone())),
         )
 }
@@ -337,17 +336,12 @@ pub fn render(
         let host = &hosts[ix];
         // The row picks the Host it was drawn for, found by its name, not by its place.
         let name = host.name.clone();
-        let colors = HostRowColors {
-            name: t.text_on(Text::Main, popup),
-            address: t.text_on(Text::Muted, active_row),
-            fill: t.row_active,
-        };
         host_row(
             ("pick", row),
             format!("pick-{row}"),
             host,
             row == active,
-            colors,
+            Ground::Popup,
             t,
         )
         .mx(px(4.))
