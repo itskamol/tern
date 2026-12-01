@@ -211,15 +211,18 @@ pub enum Wash {
     Log,
     /// The BCAST badge on a Tab: accent at 0.22.
     Broadcast,
+    /// The text selected in a field: accent at 0.35.
+    Selection,
 }
 
 impl Wash {
-    /// Every wash: one for each status colour, then the Tab's two.
+    /// Every wash: one for each status colour, the Tab's two, and a field's selection.
     fn all() -> impl Iterator<Item = Wash> {
-        Status::ALL
-            .iter()
-            .map(|&s| Wash::Status(s))
-            .chain([Wash::Log, Wash::Broadcast])
+        Status::ALL.iter().map(|&s| Wash::Status(s)).chain([
+            Wash::Log,
+            Wash::Broadcast,
+            Wash::Selection,
+        ])
     }
 }
 
@@ -284,6 +287,14 @@ impl Surface {
     pub const TERMINAL: Surface = Surface::on(Ground::Terminal, Fill::None);
     /// The sidebar's and Settings' search field.
     pub const SEARCH_FIELD: Surface = Surface::on(Ground::Window, Fill::Field);
+    /// A text field on a popup or a sheet: the hover fill.
+    pub const POPUP_FIELD: Surface = Surface::on(Ground::Popup, Fill::Hover);
+    /// A text field on a Settings card.
+    pub const CARD_FIELD: Surface = Surface::on(Ground::Window, Fill::CardField);
+    /// A text field in the Files tab: the hover fill on the terminal background.
+    pub const TERMINAL_FIELD: Surface = Surface::on(Ground::Terminal, Fill::Hover);
+    /// A Tab's title being typed, on the active Tab.
+    pub const TAB_FIELD: Surface = Surface::on(Ground::Window, Fill::Active);
 
     pub const fn on(ground: Ground, fill: Fill) -> Surface {
         Surface {
@@ -404,6 +415,7 @@ impl Theme {
             Wash::Status(s) => self.status(s).opacity(0.14),
             Wash::Log => self.danger.opacity(0.18),
             Wash::Broadcast => self.accent.opacity(0.22),
+            Wash::Selection => self.accent.opacity(0.35),
         }
     }
 

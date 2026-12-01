@@ -132,7 +132,7 @@ impl Shell {
             return;
         }
         let t = self.theme;
-        let colors = t.input_colors();
+        let colors = t.input_colors_on(crate::theme::Surface::CARD_FIELD);
         let unlock = VaultUnlockFields::new(colors, cx);
         let mut input = |placeholder: &'static str, masked: bool| {
             cx.new(|cx| TextInput::new(placeholder, masked, colors, cx))

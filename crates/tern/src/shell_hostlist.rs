@@ -33,7 +33,7 @@ pub(super) struct HostList {
 
 impl HostList {
     pub fn new(t: &Theme, recent: Recent, cx: &mut Context<Shell>) -> Self {
-        let colors = t.input_colors();
+        let colors = t.input_colors_on(crate::theme::Surface::POPUP_FIELD);
         let search = cx.new(|cx| TextInput::new("Search hosts", false, colors, cx));
         // The list under the box re-filters on every keystroke.
         let repaint = cx.observe(&search, |shell: &mut Shell, search, cx| {

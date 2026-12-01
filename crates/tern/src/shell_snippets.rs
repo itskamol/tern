@@ -481,7 +481,7 @@ impl Shell {
             return;
         }
         let t = self.theme;
-        let colors = t.input_colors();
+        let colors = t.input_colors_on(crate::theme::Surface::POPUP_FIELD);
         let current = editing.and_then(|ix| self.snippets.items.get(ix).cloned());
         let mut field = |placeholder: &str, value: String| {
             cx.new(|cx| {

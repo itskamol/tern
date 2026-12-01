@@ -109,7 +109,7 @@ impl FilesView {
         cx: &mut Context<Self>,
     ) -> Self {
         let rt = crate::platform::SshRuntime::handle(cx);
-        let colors = theme.input_colors();
+        let colors = theme.input_colors_on(crate::theme::Surface::TERMINAL_FIELD);
         let panel = |target: Target, cx: &mut Context<Self>| {
             let path = cx.new(|cx| TextInput::new("/", false, colors, cx));
             cx.observe(&path, |_, _, cx| cx.notify()).detach();
@@ -238,7 +238,9 @@ impl FilesView {
 
     /// No open session to the host: the panel connects on its own.
     fn login(&mut self, side: usize, access: HostAccess, cx: &mut Context<Self>) {
-        let colors = self.theme.input_colors();
+        let colors = self
+            .theme
+            .input_colors_on(crate::theme::Surface::TERMINAL_FIELD);
         let spec = dev_spec(access.spec);
         let label = access.label;
         let login = cx.new(|cx| PanelLogin::start(spec, access.auth, colors, cx));

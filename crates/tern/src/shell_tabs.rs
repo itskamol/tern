@@ -33,7 +33,7 @@ impl Shell {
         let id = tab.id;
         let current = tab.heading().text;
         let t = self.theme;
-        let colors = t.input_colors();
+        let colors = t.input_colors_on(crate::theme::Surface::TAB_FIELD);
         let input = cx.new(|cx| {
             let mut input = TextInput::new(tab.untitled().to_owned(), false, colors, cx);
             input.set_text(current, cx);

@@ -206,18 +206,24 @@ impl Theme {
         }
     }
 
-    /// The colours a text field draws with, on the search field's surface.
+    /// The colours a text field draws with on the search field (`Surface::SEARCH_FIELD`).
     pub fn input_colors(&self) -> crate::text_input::InputColors {
         self.input_colors_on(Surface::SEARCH_FIELD)
     }
 
-    /// The colours a text field draws with on `on`, the surface it sits on.
+    /// The colours a text field draws with on `on`, the surface it sits on: its text there and
+    /// over its selection, its placeholder there.
     pub fn input_colors_on(&self, on: Surface) -> crate::text_input::InputColors {
+        let selected = Surface {
+            wash: Some(surface::Wash::Selection),
+            ..on
+        };
         crate::text_input::InputColors {
-            text: self.text_on(Text::Main, on),
+            text: self.text_on_each(Text::Main, &[on, selected]),
             placeholder: self.text_on(Text::Placeholder, on),
             cursor: self.accent,
-            selection: self.accent.opacity(0.35),
+            selection: self.wash(surface::Wash::Selection),
+            on,
         }
     }
 

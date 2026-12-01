@@ -47,7 +47,9 @@ impl FilesView {
         text: String,
         cx: &mut Context<Self>,
     ) -> Entity<TextInput> {
-        let colors = self.theme.input_colors();
+        let colors = self
+            .theme
+            .input_colors_on(crate::theme::Surface::POPUP_FIELD);
         let input = cx.new(|cx| {
             let mut input = TextInput::new(placeholder, false, colors, cx);
             input.set_text(text, cx);

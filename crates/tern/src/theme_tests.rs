@@ -276,12 +276,14 @@ fn the_walk_reaches_every_wash() {
     use surface::{Status, Wash};
     // Exhaustive: a new wash does not build here until the walk is shown to reach it.
     let reached = |w: Wash| match w {
-        Wash::Status(_) | Wash::Log | Wash::Broadcast => Surface::all().any(|s| s.wash == Some(w)),
+        Wash::Status(_) | Wash::Log | Wash::Broadcast | Wash::Selection => {
+            Surface::all().any(|s| s.wash == Some(w))
+        }
     };
     for &s in Status::ALL {
         assert!(reached(Wash::Status(s)), "{s:?}");
     }
-    assert!(reached(Wash::Log) && reached(Wash::Broadcast));
+    assert!(reached(Wash::Log) && reached(Wash::Broadcast) && reached(Wash::Selection));
 }
 
 /// Each channel of `a` within one 8-bit step of `b`: the palette's HSL round trip may land

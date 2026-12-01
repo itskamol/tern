@@ -99,7 +99,7 @@ impl Shell {
 
     /// Text fields read their colours from this global, so open ones follow the theme.
     pub(crate) fn install_input_colors(&self, cx: &mut Context<Self>) {
-        cx.set_global(self.theme.input_colors());
+        cx.set_global(crate::text_input::FieldTheme(self.theme));
     }
 
     pub(super) fn terminal_theme(&self, alias: &str) -> tern_term::TerminalTheme {

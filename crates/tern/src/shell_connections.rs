@@ -130,7 +130,7 @@ impl Shell {
             return;
         }
         let t = self.theme;
-        let colors = t.input_colors();
+        let colors = t.input_colors_on(crate::theme::Surface::POPUP_FIELD);
         let unlock = VaultUnlockFields::new(colors, cx);
         let mut field = |placeholder: &str, masked: bool, value: String| {
             cx.new(|cx| {

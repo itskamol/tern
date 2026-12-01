@@ -66,7 +66,7 @@ impl Focusable for CommandHistoryWindow {
 
 impl CommandHistoryWindow {
     pub fn new(alias: String, theme: Theme, cx: &mut Context<Self>) -> Self {
-        let colors = theme.input_colors();
+        let colors = theme.input_colors_on(crate::theme::Surface::POPUP);
         let input = cx.new(|cx| {
             TextInput::new("Search command history…", false, colors, cx).backspace_to_parent()
         });
