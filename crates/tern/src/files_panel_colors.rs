@@ -15,6 +15,15 @@ const fn on(fill: Fill) -> Surface {
     Surface::on(Ground::Terminal, fill)
 }
 
+/// A breadcrumb in the path bar: on the terminal background, and on the hover fill under the
+/// pointer.
+pub(super) const CRUMB: [Surface; 2] = [Surface::TERMINAL, on(Fill::Hover)];
+
+/// A breadcrumb's name: main for the folder shown, muted for the ones above it.
+pub(super) fn crumb(t: &Theme, last: bool) -> Hsla {
+    t.text_on_each(if last { Text::Main } else { Text::Muted }, &CRUMB)
+}
+
 /// The shell-folder line's box: the hover fill, and the hover fill over the upload tint.
 pub(super) const SNIPPET: [Surface; 2] = [on(Fill::Hover), on(Fill::UploadHover)];
 /// The clipboard row, at rest and under the upload tint.
@@ -95,6 +104,18 @@ mod tests {
     fn ratio(t: &Theme, color: Hsla, on: Surface) -> f32 {
         let under = t.fill(on);
         contrast_ratio(rgb_u32(flatten(color, under)), rgb_u32(under))
+    }
+
+    #[test]
+    fn a_breadcrumb_holds_at_rest_and_under_the_pointer() {
+        for t in every_look() {
+            for last in [true, false] {
+                for under in CRUMB {
+                    let r = ratio(&t, crumb(&t, last), under);
+                    assert!(r >= 4.5, "{:?} last {last} {under:?}: {r:.2}", t.look());
+                }
+            }
+        }
     }
 
     #[test]

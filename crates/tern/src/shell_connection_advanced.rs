@@ -1,11 +1,12 @@
 //! The connection form's collapsed "Advanced" section, and the rule for when it opens by itself.
 
-use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
+use crate::theme::Theme;
+use crate::theme::surface::{Fill, Status, Surface, Text};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    Transformation, div, percentage, px,
+    Context, Hsla, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled, Transformation, div, percentage, px,
 };
 
 use super::{ConnectionForm, FORWARD_HINT, row};
@@ -16,6 +17,15 @@ use crate::settings_widgets::toggle;
 use crate::shell::Shell;
 use crate::text_input::TextInput;
 use gpui::{AppContext as _, Focusable as _, Window};
+
+/// A control of the form that takes the hover fill under the pointer (the Advanced header,
+/// + Add, a forward's ×): on the popup at rest, and on the hover fill there.
+const CONTROL: [Surface; 2] = [Surface::POPUP, Surface::POPUP_FIELD];
+
+/// `text` on a control of the form, at rest and under the pointer.
+fn control_text(t: &Theme, text: Text) -> Hsla {
+    t.text_on_each(text, &CONTROL)
+}
 
 /// True when a connection has any advanced value set, so editing it never hides one.
 pub(super) fn in_use(c: &Connection) -> bool {
@@ -61,9 +71,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = &self.theme;
-        // The header's word and its chevron, on the popup and under the pointer alike.
-        // The header takes the hover fill under the pointer; its texts are asked there.
-        let faint = t.text_on(Text::Secondary, Surface::on(Ground::Popup, Fill::Hover));
+        // The header's word and its chevron, at rest and under the pointer's hover fill.
+        let faint = control_text(t, Text::Secondary);
         let open = form.advanced_open;
         let header = div()
             .id("form-advanced")
@@ -157,10 +166,7 @@ impl Shell {
                         .py(px(2.))
                         .rounded(px(6.))
                         .text_xs()
-                        .text_color(t.text_on(
-                            Text::Plain(Status::Accent),
-                            Surface::on(Ground::Popup, Fill::Hover),
-                        ))
+                        .text_color(control_text(t, Text::Plain(Status::Accent)))
                         .cursor_pointer()
                         .hover(|s| s.bg(t.layer(Fill::Hover)))
                         .on_click(
@@ -201,9 +207,7 @@ impl Shell {
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(6.))
-                                .text_color(
-                                    t.text_on(Text::Muted, Surface::on(Ground::Popup, Fill::Hover)),
-                                )
+                                .text_color(control_text(t, Text::Muted))
                                 .cursor_pointer()
                                 .hover(|s| s.bg(t.layer(Fill::Hover)))
                                 .on_click(cx.listener(move |shell, _, _, cx| {
@@ -220,6 +224,19 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::tests::{every_look, ratio_on};
+
+    #[test]
+    fn the_forms_controls_hold_at_rest_and_under_the_pointer() {
+        for t in every_look() {
+            for text in [Text::Secondary, Text::Plain(Status::Accent), Text::Muted] {
+                for on in CONTROL {
+                    let r = ratio_on(&t, control_text(&t, text), on);
+                    assert!(r >= 4.5, "{:?} {text:?} on {on:?}: {r:.2}", t.look());
+                }
+            }
+        }
+    }
 
     fn plain() -> Connection {
         Connection {

@@ -6,7 +6,7 @@
 #[path = "files_panel_colors.rs"]
 pub(crate) mod colors;
 
-use crate::theme::surface::{Fill, Ground, Mark, Status, Surface, Text};
+use crate::theme::surface::{Fill, Mark, Status, Surface, Text};
 
 use std::time::SystemTime;
 
@@ -150,10 +150,7 @@ impl FilesPanel {
                 .rounded(px(5.))
                 .cursor_pointer()
                 .text_size(px(12.))
-                .text_color(t.text_on(
-                    if ix == last { Text::Main } else { Text::Muted },
-                    Surface::on(Ground::Terminal, Fill::Hover),
-                ))
+                .text_color(colors::crumb(&t, ix == last))
                 .hover(|s| s.bg(t.layer(Fill::Hover)))
                 .child(SharedString::from(c.label))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_path(&path, cx)))

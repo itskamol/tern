@@ -3,7 +3,7 @@
 //! copy of the checked ones into `hosts.json` through [`SavedConnections`]. There is no link
 //! back: later edits to `~/.ssh/config` do not reach tern, and tern never writes that file.
 
-use crate::theme::surface::{Fill, Ground, Surface, Text};
+use crate::theme::surface::{Fill, Surface, Text};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -160,13 +160,7 @@ impl Render for ImportSheet {
                 r.host.port,
                 None,
             );
-            // A row that can be picked takes the hover fill under the pointer; its texts are
-            // asked there.
-            let row_surface = if off {
-                Surface::POPUP
-            } else {
-                Surface::on(Ground::Popup, Fill::Hover)
-            };
+            let row_surfaces = import_row_surfaces(off);
             list = list.child(
                 div()
                     .id(("import-row", ix))
@@ -210,7 +204,7 @@ impl Render for ImportSheet {
                             .min_w_0()
                             .truncate()
                             .text_xs()
-                            .text_color(t.text_on(Text::Muted, row_surface))
+                            .text_color(t.text_on_each(Text::Muted, row_surfaces))
                             .child(SharedString::from(if off {
                                 "Already in tern".to_owned()
                             } else {
@@ -317,6 +311,13 @@ fn to_import(rows: &[Row], local_user: &str) -> Vec<Connection> {
         .collect()
 }
 
+/// What an import row is drawn on: a row that can be picked, on the popup and on the hover fill
+/// under the pointer; a row already in tern, on the popup only.
+fn import_row_surfaces(off: bool) -> &'static [Surface] {
+    const PICKABLE: [Surface; 2] = [Surface::POPUP, Surface::POPUP_FIELD];
+    if off { &[Surface::POPUP] } else { &PICKABLE }
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
@@ -327,10 +328,25 @@ mod tests {
     use gpui::{AnyWindowHandle, Focusable as _, TestAppContext, VisualTestContext, WindowHandle};
     use tern_ssh::HostEntry;
 
-    use super::{ImportSheet, ImportSheetEvent};
+    use super::{ImportSheet, ImportSheetEvent, Text, import_row_surfaces};
     use crate::connections::Connection;
     use crate::saved_connections::{CatalogChanged, SavedConnections};
     use crate::theme::Theme;
+    use crate::theme::tests::{every_look, ratio_on};
+
+    #[test]
+    fn an_import_rows_address_holds_at_rest_and_under_the_pointer() {
+        for t in every_look() {
+            for off in [true, false] {
+                let surfaces = import_row_surfaces(off);
+                let address = t.text_on_each(Text::Muted, surfaces);
+                for &on in surfaces {
+                    let r = ratio_on(&t, address, on);
+                    assert!(r >= 4.5, "{:?} off {off} {on:?}: {r:.2}", t.look());
+                }
+            }
+        }
+    }
 
     fn entry(alias: &str, user: Option<&str>) -> HostEntry {
         HostEntry {

@@ -59,8 +59,8 @@ impl Shell {
             .collect::<Vec<_>>();
         let shown_recent = !page.recent.is_empty();
         // A command row is a sidebar row made a button: the filled row's layer under the
-        // pointer, so its texts are asked on that surface.
-        let command_surface = Surface::on(Ground::Terminal, Fill::Filled);
+        // pointer.
+        let command_surfaces = COMMAND_ROW;
         let commands = page
             .commands
             .iter()
@@ -90,13 +90,13 @@ impl Shell {
                             .flex()
                             .justify_end()
                             .text_sm()
-                            .text_color(t.text_on(Text::Main, command_surface))
+                            .text_color(t.text_on_each(Text::Main, &command_surfaces))
                             .child(SharedString::from(row.chord.clone())),
                     )
                     .child(
                         div()
                             .text_sm()
-                            .text_color(t.text_on(Text::Muted, command_surface))
+                            .text_color(t.text_on_each(Text::Muted, &command_surfaces))
                             .child(row.name),
                     )
             })
@@ -193,11 +193,10 @@ impl Shell {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let t = self.theme;
-        let under_pointer = Surface::on(Ground::Terminal, Fill::Active);
         let name = host.name.clone();
         let colors = HostRowColors {
-            name: t.text_on(Text::Main, under_pointer),
-            address: t.text_on(Text::Muted, under_pointer),
+            name: t.text_on_each(Text::Main, &RECENT_ROW),
+            address: t.text_on_each(Text::Muted, &RECENT_ROW),
             fill: t.row_active,
         };
         host_row(
@@ -210,6 +209,38 @@ impl Shell {
         )
         .flex_shrink_0()
         .on_click(cx.listener(move |s, _, w, cx| s.pick_host_named(&name, w, cx)))
+    }
+}
+
+/// A command row: on the Main area's ground at rest, the filled row's layer under the pointer.
+const COMMAND_ROW: [Surface; 2] = [
+    Surface::TERMINAL,
+    Surface::on(Ground::Terminal, Fill::Filled),
+];
+/// A recent Host's row: on the Main area's ground at rest, the active fill under the pointer.
+const RECENT_ROW: [Surface; 2] = [
+    Surface::TERMINAL,
+    Surface::on(Ground::Terminal, Fill::Active),
+];
+
+#[cfg(test)]
+mod colour_tests {
+    use super::{COMMAND_ROW, RECENT_ROW, Text};
+    use crate::theme::tests::{every_look, ratio_on};
+
+    #[test]
+    fn a_command_row_and_a_recent_row_hold_at_rest_and_under_the_pointer() {
+        for t in every_look() {
+            for surfaces in [COMMAND_ROW, RECENT_ROW] {
+                for text in [Text::Main, Text::Muted] {
+                    let color = t.text_on_each(text, &surfaces);
+                    for on in surfaces {
+                        let r = ratio_on(&t, color, on);
+                        assert!(r >= 4.5, "{:?} {text:?} on {on:?}: {r:.2}", t.look());
+                    }
+                }
+            }
+        }
     }
 }
 
