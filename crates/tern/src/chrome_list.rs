@@ -5,11 +5,14 @@
 use crate::connections::Connection;
 use crate::host_description::HostDescription;
 use crate::host_live::HostLive;
+use crate::start_page::StartPage;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChromeList {
     /// `rows[i]` is the row of the window's `hosts[i]`, the Saved connection `connections[i]`.
     pub rows: Vec<HostRow>,
+    /// What the Main area lists when no Tab is open; none while one is.
+    pub start_page: Option<StartPage>,
 }
 
 /// One sidebar row.
@@ -31,7 +34,12 @@ pub enum Fill {
 
 impl ChromeList {
     /// `selected` is the index into `connections` that ↑/↓ reached.
-    pub fn of(connections: &[Connection], live: &HostLive, selected: Option<usize>) -> Self {
+    pub fn of(
+        connections: &[Connection],
+        live: &HostLive,
+        selected: Option<usize>,
+        start_page: Option<StartPage>,
+    ) -> Self {
         let rows = connections
             .iter()
             .enumerate()
@@ -49,7 +57,7 @@ impl ChromeList {
                 }
             })
             .collect();
-        Self { rows }
+        Self { rows, start_page }
     }
 }
 
@@ -86,7 +94,7 @@ mod tests {
             tabs.open(String::new(), pane);
         }
         let live = HostLive::of(&tabs, |p| Some(p.state));
-        ChromeList::of(&[saved("web"), saved("db")], &live, selected)
+        ChromeList::of(&[saved("web"), saved("db")], &live, selected, None)
             .rows
             .into_iter()
             .map(|row| (row.host.state, row.fill))
