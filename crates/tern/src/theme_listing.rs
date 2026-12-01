@@ -2,7 +2,7 @@
 //! The match is exhaustive, so a new ground or fill does not build until what it carries is
 //! listed here, and `Surface::all` walks every variant there is.
 
-use super::{Fill, Ground, Mark, Status, Surface, Text};
+use super::{Fill, Ground, Mark, Status, Surface, Text, Wash};
 
 use Mark::{Faint, Icon};
 use Text::{Main, MenuRow, Muted, Placeholder, RowName, Secondary, SyncWord, Title};
@@ -11,7 +11,7 @@ const DANGER: Text = Text::Plain(Status::Danger);
 const WARNING: Text = Text::Plain(Status::Warning);
 const SUCCESS: Text = Text::Plain(Status::Success);
 const ACCENT: Text = Text::Plain(Status::Accent);
-/// The status colours on a mark: a connection's dot, a folder's icon, a picked box.
+/// The status colours on a mark: a connection's dot, a folder's icon, a picked tick box's edge.
 const DANGER_MARK: Mark = Mark::Status(Status::Danger);
 const WARNING_MARK: Mark = Mark::Status(Status::Warning);
 const SUCCESS_MARK: Mark = Mark::Status(Status::Success);
@@ -54,12 +54,44 @@ const ALL_MARKS: &[Mark] = &[
     ACCENT_MARK,
 ];
 
+/// A Tab at rest, under the pointer, active, and under a drag that would land on it: where its
+/// LOG and BCAST badges are drawn.
+const TAB: &[(Ground, Fill)] = &[
+    (Ground::Window, Fill::None),
+    (Ground::Window, Fill::Hover),
+    (Ground::Window, Fill::Active),
+    (Ground::Window, Fill::DropTarget),
+];
+
+/// Every surface a text field is built on (`Theme::input_colors_on`): where a selection is drawn.
+const FIELD: &[(Ground, Fill)] = &[
+    (Ground::Window, Fill::None),
+    (Ground::Popup, Fill::None),
+    (Ground::Window, Fill::Field),
+    (Ground::Popup, Fill::Hover),
+    (Ground::Window, Fill::CardField),
+    (Ground::Terminal, Fill::Hover),
+    (Ground::Window, Fill::Active),
+    (Ground::Terminal, Fill::Active),
+    (Ground::Terminal, Fill::UploadPicked),
+];
+
 /// What `surface` carries. A washed surface carries main only, and only over a fill that
-/// carries text: a solid fill takes no wash.
+/// carries text: a solid fill takes no wash. A status wash may lie on any such fill; a Tab's
+/// washes lie on a Tab, a selection in a text field.
 pub(super) fn listed(surface: Surface) -> Listed {
-    if surface.wash.is_some() {
+    if let Some(wash) = surface.wash {
+        let at = (surface.ground, surface.fill);
+        let reaches = match wash {
+            Wash::Status(_) => true,
+            Wash::Log | Wash::Broadcast => TAB.contains(&at),
+            Wash::Selection => FIELD.contains(&at),
+        };
         let base = listed(Surface::on(surface.ground, surface.fill));
-        return if matches!(surface.fill, Fill::Danger | Fill::Accent) || base.texts.is_empty() {
+        return if !reaches
+            || matches!(surface.fill, Fill::Danger | Fill::Accent)
+            || base.texts.is_empty()
+        {
             NOTHING
         } else {
             texts(&[Main])
@@ -102,7 +134,7 @@ pub(super) fn listed(surface: Surface) -> Listed {
         ),
         (Ground::Window, Fill::Field) => both(&[Main, Muted, Placeholder], &[Faint, Icon]),
         (Ground::Window, Fill::Hover) => {
-            both(&[Main, Muted, Secondary, Placeholder, RowName], DOTS)
+            both(&[Main, Muted, Secondary, Placeholder, RowName], ALL_MARKS)
         }
         (Ground::Popup, Fill::Hover) => both(
             &[Main, Muted, Secondary, Placeholder, DANGER, ACCENT],
@@ -129,16 +161,22 @@ pub(super) fn listed(surface: Surface) -> Listed {
             &[Faint],
         ),
         (Ground::Window, Fill::CardField) => both(&[Main, Muted, Placeholder], &[DANGER_MARK]),
-        // The danger mark holds 2.98:1 here in light: the Delete control's mark is the icon's.
-        (Ground::Window, Fill::CardControl) => marks(&[Icon]),
+        // The vault's Delete under its own pointer: its trash mark.
+        (Ground::Window, Fill::CardControl) => marks(&[DANGER_MARK]),
         (Ground::Terminal, Fill::ClipboardControl) => marks(&[Icon]),
         // A Tab's badge; its close mark under the pointer is main.
         (
             Ground::Window,
-            Fill::Badge | Fill::HoverBadge | Fill::DoubleHover | Fill::HoverOnActive,
+            Fill::Badge
+            | Fill::HoverBadge
+            | Fill::DropBadge
+            | Fill::DoubleHover
+            | Fill::HoverOnActive,
         ) => texts(&[Main]),
         // The Send to… button on a Files row: its icon.
         (Ground::Terminal, Fill::Badge | Fill::HoverBadge | Fill::DoubleHover) => marks(&[Icon]),
+        // A menu row's key chip under the pointer: the chip's hover fill on the row's.
+        (Ground::Popup, Fill::HoverOnActive) => texts(&[Muted]),
         (Ground::Window, Fill::Control) => marks(&[Faint, Icon]),
         // Muted cannot hold on a button laid on a card: its texts are main.
         (Ground::Window, Fill::Button | Fill::ButtonHover) => texts(&[Main, DANGER]),
@@ -157,11 +195,15 @@ pub(super) fn listed(surface: Surface) -> Listed {
             // Muted cannot hold on the two tints in light: a picked row's size and date are main.
             both(&[Main, DANGER], &[Icon, ACCENT_MARK])
         }
-        (Ground::Window, Fill::SettingsNav) => texts(&[Main, Muted]),
-        (Ground::Terminal | Ground::Popup, Fill::TransferConflict | Fill::ConflictControl) => {
-            texts(&[Main])
-        }
+        (Ground::Window, Fill::SettingsNav) => both(&[Main, Muted], &[Icon]),
+        // A name conflict: its words, and "for the rest"'s picked box.
+        (Ground::Terminal | Ground::Popup, Fill::TransferConflict) => both(&[Main], &[ACCENT_MARK]),
+        (Ground::Terminal | Ground::Popup, Fill::ConflictControl) => texts(&[Main]),
         (Ground::Terminal, Fill::ClipboardRow) => both(&[Main, Secondary], &[Faint, Icon]),
+        // The shell-folder line's box under an upload.
+        (Ground::Terminal, Fill::UploadHover) => texts(&[Main]),
+        (Ground::Terminal, Fill::UploadClipboard) => both(&[Main, Secondary], &[Icon]),
+        (Ground::Terminal, Fill::UploadClipboardControl) => marks(&[Icon]),
         (Ground::Window, Fill::SettingsSearchHit | Fill::CardFieldSearchHit) => texts(&[Main]),
         (Ground::Popup, Fill::Filled)
         | (
@@ -178,16 +220,18 @@ pub(super) fn listed(surface: Surface) -> Listed {
             | Fill::SyncHover,
         )
         | (Ground::Popup, Fill::Badge | Fill::HoverBadge | Fill::DoubleHover)
-        | (Ground::Popup | Ground::Terminal, Fill::HoverOnActive | Fill::CardControl)
+        | (Ground::Popup | Ground::Terminal, Fill::DropBadge)
+        | (Ground::Terminal, Fill::HoverOnActive)
+        | (Ground::Popup | Ground::Terminal, Fill::CardControl)
         | (
             Ground::Popup | Ground::Terminal,
             Fill::SettingsNav | Fill::SettingsSearchHit | Fill::CardFieldSearchHit,
         )
+        | (Ground::Window, Fill::TransferConflict | Fill::ConflictControl | Fill::ClipboardRow)
         | (
-            Ground::Window,
-            Fill::TransferConflict | Fill::ConflictControl | Fill::ClipboardRow | Fill::Upload,
+            Ground::Window | Ground::Popup,
+            Fill::Upload | Fill::UploadHover | Fill::UploadClipboard | Fill::UploadClipboardControl,
         )
-        | (Ground::Popup, Fill::Upload)
         | (Ground::Window | Ground::Popup, Fill::UploadPicked)
         | (Ground::Popup, Fill::ClipboardRow)
         | (Ground::Window | Ground::Popup, Fill::ClipboardControl) => NOTHING,

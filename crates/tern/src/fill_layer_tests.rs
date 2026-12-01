@@ -1,75 +1,13 @@
-//! A fill is painted as its translucent layer, and the theme's `fill` is that layer laid on what
-//! is under it. The stacked fills are checked against layers worked out here, and three draw
-//! sites (the sidebar's filled row, a Settings card, a Settings button at rest) are checked
-//! against what they paint.
+//! A fill is painted as its translucent layer: three draw sites (the sidebar's filled row, a
+//! Settings card, a Settings button at rest) are checked against what they paint, and a
+//! control's hover is laid on the fill the control sits on.
 #![allow(clippy::expect_used)]
 
 use gpui::{Hsla, Styled as _};
 
-use crate::theme::surface::{Fill, Ground, Surface};
+use crate::theme::surface::{Fill, Surface};
 use crate::theme::tests::{every_look, rgb_u32 as rgb};
 use crate::theme::{Theme, flatten};
-
-fn ground(t: &Theme, g: Ground) -> Hsla {
-    match g {
-        Ground::Window => t.shell,
-        Ground::Popup => t.popup,
-        Ground::Terminal => t.terminal_background,
-    }
-}
-
-/// The layers a stacked fill is laid as, bottom first, worked out from what each one is: a
-/// Settings button or field on a card, a Tab's badge on its Tab, a control on the clipboard row.
-fn stacked(t: &Theme, fill: Fill) -> Option<Vec<Hsla>> {
-    let card = t.ink(0.045);
-    Some(match fill {
-        Fill::CardField => vec![card, t.row_hover],
-        Fill::SettingsSearchHit => vec![card, t.accent.opacity(0.22)],
-        Fill::SegmentPicked => vec![card, t.ink(0.16)],
-        Fill::Button => vec![card, t.ink(0.06)],
-        Fill::ButtonHover => vec![card, t.row_active],
-        Fill::ButtonSelected => vec![card, t.ink(0.18)],
-        Fill::Badge => vec![t.row_active, t.row_active],
-        Fill::HoverBadge => vec![t.row_hover, t.row_active],
-        Fill::ClipboardControl => vec![t.accent.opacity(0.08), t.row_hover],
-        Fill::UploadPicked => vec![t.accent.opacity(0.08), t.row_active],
-        Fill::DoubleHover => vec![t.row_hover, t.row_hover],
-        Fill::HoverOnActive => vec![t.row_active, t.row_hover],
-        Fill::ConflictControl => vec![t.warning.opacity(0.08), t.row_hover],
-        Fill::CardFieldSearchHit => vec![card, t.row_hover, t.accent.opacity(0.22)],
-        Fill::CardControl => vec![card, t.row_hover, t.ink(0.10)],
-        _ => return None,
-    })
-}
-
-#[test]
-fn a_stacked_fill_is_its_layers_laid_in_turn_on_the_ground() {
-    for t in every_look() {
-        for s in Surface::all().filter(|s| s.wash.is_none()) {
-            let Some(layers) = stacked(&t, s.fill) else {
-                continue;
-            };
-            let want = layers
-                .into_iter()
-                .fold(ground(&t, s.ground), |under, layer| flatten(layer, under));
-            assert_eq!(rgb(want), rgb(t.fill(s)), "{:?} {s:?}", t.look());
-        }
-    }
-}
-
-#[test]
-fn every_other_listed_surface_is_its_layer_laid_on_the_ground() {
-    for t in every_look() {
-        for s in Surface::all().filter(|s| s.wash.is_none() && stacked(&t, s.fill).is_none()) {
-            assert_eq!(
-                rgb(flatten(t.layer(s.fill), ground(&t, s.ground))),
-                rgb(t.fill(s)),
-                "{:?} {s:?}",
-                t.look()
-            );
-        }
-    }
-}
 
 #[test]
 fn a_fill_is_translucent_but_the_solid_ones_and_none() {

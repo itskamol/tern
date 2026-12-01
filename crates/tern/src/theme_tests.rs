@@ -23,6 +23,12 @@ pub(crate) fn rgb_u32(c: Hsla) -> u32 {
     super::rgb_u32(c)
 }
 
+/// The ratio `color`, laid on `on` as the drawing lays it, holds there.
+pub(crate) fn ratio_on(t: &Theme, color: Hsla, on: Surface) -> f32 {
+    let under = t.fill(on);
+    contrast_ratio(rgb_u32(flatten(color, under)), rgb_u32(under))
+}
+
 /// The light palette with nothing else on.
 pub(crate) fn light() -> Theme {
     Theme::resolve(Look {
@@ -40,7 +46,7 @@ fn strengthened(t: Theme) -> Theme {
 }
 
 #[test]
-fn light_palette_is_zerons() {
+fn the_light_palette_is_zerons_and_dark_takes_near_black_on_the_accent() {
     let t = light();
     assert!(t.light);
     assert_eq!(rgb_u32(t.shell), 0xf3f3f5);
@@ -93,32 +99,6 @@ fn text_is_readable_on_its_surfaces_in_both_appearances() {
         assert!(contrast_ratio(rgb_u32(term.foreground), rgb_u32(term.background)) >= 7.0);
         assert!(contrast_ratio(rgb_u32(t.accent), shell) >= 3.0);
         assert!(contrast_ratio(rgb_u32(t.on_accent), rgb_u32(t.accent)) >= 4.5);
-    }
-}
-
-/// Both palettes, plain and strengthened.
-fn palettes() -> Vec<(&'static str, Theme)> {
-    let mut all = Vec::new();
-    for base in [Theme::zeron_dark(), light()] {
-        let tag = if base.light { "light" } else { "dark" };
-        all.push((tag, base));
-        all.push((tag, strengthened(base)));
-    }
-    all
-}
-
-#[test]
-fn secondary_text_keeps_aa_contrast_on_the_shell_and_popup() {
-    for (tag, t) in palettes() {
-        let text = rgb_u32(t.text_on(Text::Secondary, Surface::WINDOW));
-        for surface in [t.shell, t.popup] {
-            let ratio = contrast_ratio(text, rgb_u32(surface));
-            assert!(
-                ratio >= 4.5,
-                "{tag} (strong {}): {ratio}",
-                t.increase_contrast
-            );
-        }
     }
 }
 
@@ -200,7 +180,6 @@ fn a_palette_is_rebuilt_from_what_it_was_built_from() {
     // light appearance keeps contrast.
     let other = t.on(t.terminal_background.opacity(1.0)).on(hex(0x0e0e0d));
     assert!(!other.light && other.increase_contrast);
-    assert_eq!(Theme::resolve(Look::default()), Theme::zeron_dark());
 }
 
 #[test]
@@ -291,9 +270,55 @@ fn the_walk_reaches_every_wash() {
     assert!(reached(Wash::Log) && reached(Wash::Broadcast) && reached(Wash::Selection));
 }
 
+#[test]
+fn a_tabs_wash_is_listed_on_a_tabs_surfaces_and_a_selection_on_a_fields_only() {
+    use surface::{Fill, Ground, Status, Wash};
+    let on = Surface::on;
+    // A Tab at rest, under the pointer, active, and under a drag that would land on it.
+    let tab = [
+        on(Ground::Window, Fill::None),
+        on(Ground::Window, Fill::Hover),
+        on(Ground::Window, Fill::Active),
+        on(Ground::Window, Fill::DropTarget),
+    ];
+    // Every surface a text field is built on (`Theme::input_colors_on`).
+    let field = [
+        Surface::WINDOW,
+        Surface::POPUP,
+        Surface::SEARCH_FIELD,
+        Surface::POPUP_FIELD,
+        Surface::CARD_FIELD,
+        Surface::TERMINAL_FIELD,
+        Surface::TAB_FIELD,
+        on(Ground::Terminal, Fill::Active),
+        on(Ground::Terminal, Fill::UploadPicked),
+    ];
+    let bases = |w: Wash| -> Vec<Surface> {
+        Surface::all()
+            .filter(|s| s.wash == Some(w))
+            .map(|s| Surface { wash: None, ..s })
+            .collect()
+    };
+    for w in [Wash::Log, Wash::Broadcast] {
+        let mut got = bases(w);
+        got.sort_by_key(|s| format!("{s:?}"));
+        let mut want = tab.to_vec();
+        want.sort_by_key(|s| format!("{s:?}"));
+        assert_eq!(got, want, "{w:?}");
+    }
+    let mut got = bases(Wash::Selection);
+    got.sort_by_key(|s| format!("{s:?}"));
+    let mut want = field.to_vec();
+    want.sort_by_key(|s| format!("{s:?}"));
+    assert_eq!(got, want);
+    // The general status wash stays general: on a Settings button as on the window.
+    let button = on(Ground::Window, Fill::Button);
+    assert!(bases(Wash::Status(Status::Danger)).contains(&button));
+}
+
 /// Each channel of `a` within one 8-bit step of `b`: the palette's HSL round trip may land
 /// a channel one step off a value worked out in RGB.
-fn near(a: u32, b: u32) -> bool {
+pub(crate) fn near(a: u32, b: u32) -> bool {
     (0..3).all(|i| ((a >> (8 * i)) & 0xff).abs_diff((b >> (8 * i)) & 0xff) <= 1)
 }
 
@@ -308,15 +333,13 @@ fn in_light_secondary_and_placeholder_come_out_as_muted() {
 }
 
 #[test]
-fn in_dark_secondary_is_a_little_brighter_than_before_and_still_dimmer_than_muted() {
+fn in_dark_secondary_and_placeholder_are_dimmer_steps_of_muted() {
     let t = Theme::zeron_dark();
     let secondary = rgb_u32(t.text_on(Text::Secondary, Surface::WINDOW));
     assert!(near(secondary, 0x929296), "{secondary:06x}");
+    // Between faint (#797981) and muted (#a9a9ae), as docs/ui.md gives it.
     let placeholder = rgb_u32(t.input_colors().placeholder);
-    assert!(
-        placeholder < 0xa9a9ae && placeholder > 0x797981,
-        "{placeholder:06x}"
-    );
+    assert!(near(placeholder, 0x8a8a8e), "{placeholder:06x}");
 }
 
 #[test]

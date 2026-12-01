@@ -578,7 +578,10 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), colors.placeholder)
+            (
+                input.placeholder.clone(),
+                colors.placeholder_shown(cx.has_active_drag()),
+            )
         } else if input.masked {
             (DOT.repeat(content.chars().count()).into(), colors.text)
         } else {

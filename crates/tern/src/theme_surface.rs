@@ -42,10 +42,10 @@ walked! {
         /// The window colour (`Theme::shell`).
         Window,
         Popup,
-        /// The theme's own terminal background: the status line, the empty Main area, the
-        /// start page, the Files tab, and the Files panel while a Files tab or no Tab is in
-        /// front. While a Session is in front the Files panel is painted on the Focused pane's
-        /// Host's scheme, where this list does not reach.
+        /// The theme's own terminal background: the empty Main area, the Start page and the
+        /// Files tab. The Files panel and the status line are drawn on the Focused pane's
+        /// Host's scheme, which is this colour while the Host has none and otherwise outside
+        /// this list.
         Terminal,
     }
 }
@@ -82,10 +82,13 @@ walked! {
         /// The active fill over the hover fill: a Tab's badge on a Tab under the pointer, the
         /// Send to… button under the pointer on a Files row.
         HoverBadge,
+        /// The active fill over the drop target: a Tab's badge on a Tab a drag would land on.
+        DropBadge,
         /// The hover fill over the hover fill: the Send to… button on a Files row under the
         /// pointer, a Tab's close button under the pointer on a Tab under it too.
         DoubleHover,
-        /// The hover fill over the active fill: the active Tab's close button under the pointer.
+        /// The hover fill over the active fill: the active Tab's close button under the pointer, a
+        /// menu row's key chip under the pointer.
         HoverOnActive,
         /// A titlebar control under the pointer: ink at 0.11.
         Control,
@@ -108,6 +111,14 @@ walked! {
         /// A picked Files row while files from Finder are dragged over the panel: the active
         /// fill over the upload tint.
         UploadPicked,
+        /// The shell-folder line's box while files from Finder are dragged over the panel: the
+        /// hover fill over the upload tint.
+        UploadHover,
+        /// The Files panel's clipboard row under the upload tint.
+        UploadClipboard,
+        /// A control under the pointer on the clipboard row under the upload tint: the hover
+        /// fill over it.
+        UploadClipboardControl,
         /// The Sync pill under the pointer.
         SyncHover,
         /// The Settings sidebar's picked page.
@@ -134,6 +145,7 @@ impl Fill {
             Fill::None => Some(Fill::Hover),
             Fill::TransferConflict => Some(Fill::ConflictControl),
             Fill::ClipboardRow => Some(Fill::ClipboardControl),
+            Fill::UploadClipboard => Some(Fill::UploadClipboardControl),
             Fill::Field
             | Fill::Hover
             | Fill::Filled
@@ -145,6 +157,7 @@ impl Fill {
             | Fill::CardControl
             | Fill::Badge
             | Fill::HoverBadge
+            | Fill::DropBadge
             | Fill::DoubleHover
             | Fill::HoverOnActive
             | Fill::Control
@@ -156,6 +169,8 @@ impl Fill {
             | Fill::DropTarget
             | Fill::Upload
             | Fill::UploadPicked
+            | Fill::UploadHover
+            | Fill::UploadClipboardControl
             | Fill::SyncHover
             | Fill::SettingsNav
             | Fill::ConflictControl
@@ -177,7 +192,9 @@ impl Fill {
             Fill::Badge => Some(Fill::Active),
             Fill::ClipboardControl => Some(Fill::ClipboardRow),
             Fill::HoverBadge => Some(Fill::Hover),
-            Fill::UploadPicked => Some(Fill::Upload),
+            Fill::DropBadge => Some(Fill::DropTarget),
+            Fill::UploadPicked | Fill::UploadHover | Fill::UploadClipboard => Some(Fill::Upload),
+            Fill::UploadClipboardControl => Some(Fill::UploadClipboard),
             Fill::DoubleHover => Some(Fill::Hover),
             Fill::HoverOnActive => Some(Fill::Active),
             Fill::ConflictControl => Some(Fill::TransferConflict),
@@ -277,10 +294,13 @@ pub enum Mark {
     Faint,
     /// An icon: muted at full strength.
     Icon,
-    /// A status colour on a mark (a dot, a status icon, a picked box's edge): the palette
-    /// colour itself, not its text shade.
+    /// A status colour on a mark (a dot, a status icon, a picked box's edge): its mark shade,
+    /// not its text shade.
     Status(Status),
 }
+
+/// The ratio every mark holds on every surface it is listed for.
+pub const MARK_FLOOR: f32 = 3.0;
 
 /// A named surface: a fill on a ground, maybe under a status wash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -340,7 +360,8 @@ impl Surface {
     }
 }
 
-/// The colours searched over the list once per palette.
+/// The colours searched over the list once per palette: the dim texts, and each status
+/// colour's text shade and mark shade, mixed toward main in 5 % steps by the fewest that hold.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Shades {
     pub(super) secondary: Hsla,
@@ -349,6 +370,8 @@ pub(super) struct Shades {
     pub(super) warning: Hsla,
     pub(super) success: Hsla,
     pub(super) accent: Hsla,
+    /// Each status colour as a mark, in `Status::ALL`'s order.
+    pub(super) marks: [Hsla; 4],
 }
 
 impl Shades {
@@ -360,6 +383,7 @@ impl Shades {
         warning: Hsla::transparent_black(),
         success: Hsla::transparent_black(),
         accent: Hsla::transparent_black(),
+        marks: [Hsla::transparent_black(); 4],
     };
 }
 
@@ -395,7 +419,9 @@ impl Theme {
             | Fill::ClipboardControl
             | Fill::DoubleHover
             | Fill::HoverOnActive
-            | Fill::ConflictControl => self.row_hover,
+            | Fill::ConflictControl
+            | Fill::UploadHover
+            | Fill::UploadClipboardControl => self.row_hover,
             Fill::Filled => self.ink(if self.light { 0.09 } else { 0.11 }),
             Fill::Danger => self.danger,
             Fill::Accent => self.accent,
@@ -403,6 +429,7 @@ impl Theme {
             | Fill::ButtonHover
             | Fill::Badge
             | Fill::HoverBadge
+            | Fill::DropBadge
             | Fill::UploadPicked => self.row_active,
             Fill::Card => self.ink(0.045),
             Fill::Control => self.ink(0.11),
@@ -415,7 +442,7 @@ impl Theme {
             Fill::SyncHover => self.ink(0.09),
             Fill::SettingsNav => self.ink(if self.light { 0.06 } else { 0.11 }),
             Fill::TransferConflict => self.warning.opacity(0.08),
-            Fill::ClipboardRow => self.accent.opacity(0.08),
+            Fill::ClipboardRow | Fill::UploadClipboard => self.accent.opacity(0.08),
             Fill::SettingsSearchHit | Fill::CardFieldSearchHit => self.accent.opacity(0.22),
         }
     }
@@ -480,7 +507,7 @@ impl Theme {
         match mark {
             Mark::Faint => self.faint,
             Mark::Icon => self.muted,
-            Mark::Status(s) => self.status(s),
+            Mark::Status(s) => self.shades.marks[s as usize],
         }
     }
 
@@ -524,13 +551,15 @@ impl Theme {
                 .find(|c| self.holds(*c, text))
                 .unwrap_or(self.muted)
         };
-        let shade = |s: Status| {
+        let toward_main = |s: Status, holds: &dyn Fn(Hsla) -> bool| {
             let base = self.status(s);
             (0..=20)
                 .map(|step| flatten(self.text.opacity(step as f32 * 0.05), base))
-                .find(|c| self.holds(*c, Text::Plain(s)))
+                .find(|c| holds(*c))
                 .unwrap_or(self.text)
         };
+        let shade = |s: Status| toward_main(s, &|c| self.holds(c, Text::Plain(s)));
+        let mark = |s: Status| toward_main(s, &|c| self.mark_holds(c, Mark::Status(s)));
         Shades {
             secondary: dim(
                 Text::Secondary,
@@ -541,6 +570,13 @@ impl Theme {
             warning: shade(Status::Warning),
             success: shade(Status::Success),
             accent: shade(Status::Accent),
+            marks: [
+                Status::Danger,
+                Status::Warning,
+                Status::Success,
+                Status::Accent,
+            ]
+            .map(mark),
         }
     }
 
@@ -548,5 +584,13 @@ impl Theme {
     fn holds(&self, color: Hsla, text: Text) -> bool {
         let c = rgb_u32(color);
         Surface::listing(text).all(|s| contrast_ratio(c, rgb_u32(self.fill(s))) >= text.floor(s))
+    }
+
+    /// Whether `color` keeps a mark's 3:1 on every surface listing `mark`.
+    fn mark_holds(&self, color: Hsla, mark: Mark) -> bool {
+        let c = rgb_u32(color);
+        Surface::all()
+            .filter(|s| s.marks().contains(&mark))
+            .all(|s| contrast_ratio(c, rgb_u32(self.fill(s))) >= MARK_FLOOR)
     }
 }

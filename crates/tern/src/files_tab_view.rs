@@ -358,11 +358,7 @@ impl FilesView {
         targets.extend(self.hosts.iter().map(|h| Target::Host(h.alias.clone())));
         let item = |ix: usize, target: Target| {
             let picked = self.panels[side].target == target;
-            // Asked on the fill the row has when picked or under the pointer.
-            let surface = Surface::on(
-                Ground::Popup,
-                if picked { Fill::Active } else { Fill::Hover },
-            );
+            let surfaces = source_row_surfaces(picked);
             div()
                 .id(("files-source-item", side * 1000 + ix))
                 .h(px(26.))
@@ -372,7 +368,7 @@ impl FilesView {
                 .gap(px(8.))
                 .cursor_pointer()
                 .text_size(px(12.))
-                .text_color(t.text_on(Text::Main, surface))
+                .text_color(t.text_on_each(Text::Main, &surfaces))
                 .hover(|s| s.bg(t.layer(Fill::Hover)))
                 .when(picked, |el| el.bg(t.layer(Fill::Active)))
                 .child(
@@ -381,7 +377,7 @@ impl FilesView {
                         Target::Host(_) => icons::SERVER,
                     })
                     .size(px(14.))
-                    .text_color(t.mark_on(Mark::Icon, surface)),
+                    .text_color(t.mark_on_each(Mark::Icon, &surfaces)),
                 )
                 .child(div().truncate().child(SharedString::from(target.label())))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -622,9 +618,39 @@ fn pick_step(key: &str, m: &gpui::Modifiers) -> Option<isize> {
     }
 }
 
+/// What a row of the source menu is drawn on: the popup, or the active fill when picked, and
+/// the hover fill that takes its place under the pointer.
+fn source_row_surfaces(picked: bool) -> [Surface; 2] {
+    let rest = if picked {
+        Surface::on(Ground::Popup, Fill::Active)
+    } else {
+        Surface::POPUP
+    };
+    [rest, Surface::on(Ground::Popup, Fill::Hover)]
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{Mark, Text, source_row_surfaces};
     use super::{footer_text, pick_step};
+    use crate::theme::tests::{every_look, ratio_on};
+
+    #[test]
+    fn a_source_menu_row_holds_picked_or_not_at_rest_and_under_the_pointer() {
+        for t in every_look() {
+            for picked in [true, false] {
+                let surfaces = source_row_surfaces(picked);
+                let (name, mark) = (
+                    t.text_on_each(Text::Main, &surfaces),
+                    t.mark_on_each(Mark::Icon, &surfaces),
+                );
+                for on in surfaces {
+                    let (r, m) = (ratio_on(&t, name, on), ratio_on(&t, mark, on));
+                    assert!(r >= 4.5 && m >= 3.0, "{:?} {on:?}: {r:.2} {m:.2}", t.look());
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_arrow_keys_move_the_pick_with_or_without_alt_or_shift_but_not_with_command() {

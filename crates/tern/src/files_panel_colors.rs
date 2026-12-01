@@ -4,6 +4,7 @@
 
 use gpui::Hsla;
 
+use crate::text_input::InputColors;
 use crate::theme::Theme;
 use crate::theme::surface::{Fill, Ground, Mark, Status, Surface, Text};
 
@@ -12,6 +13,29 @@ pub(super) const PANEL: &str = "files-panel";
 
 const fn on(fill: Fill) -> Surface {
     Surface::on(Ground::Terminal, fill)
+}
+
+/// A breadcrumb in the path bar: on the terminal background, and on the hover fill under the
+/// pointer.
+pub(super) const CRUMB: [Surface; 2] = [Surface::TERMINAL, on(Fill::Hover)];
+
+/// A breadcrumb's name: main for the folder shown, muted for the ones above it.
+pub(super) fn crumb(t: &Theme, last: bool) -> Hsla {
+    t.text_on_each(if last { Text::Main } else { Text::Muted }, &CRUMB)
+}
+
+/// The shell-folder line's box: the hover fill, and the hover fill over the upload tint.
+pub(super) const SNIPPET: [Surface; 2] = [on(Fill::Hover), on(Fill::UploadHover)];
+/// The clipboard row, at rest and under the upload tint.
+pub(crate) const CLIP: [Surface; 2] = [on(Fill::ClipboardRow), on(Fill::UploadClipboard)];
+/// A control on the clipboard row under the pointer, at rest and under the upload tint.
+pub(crate) const CLIP_CONTROL: [Surface; 2] =
+    [on(Fill::ClipboardControl), on(Fill::UploadClipboardControl)];
+
+/// A name being typed (a picked row renamed, or the new-folder row): on the active fill, and on
+/// the active fill over the upload tint while files from Finder are dragged over the panel.
+pub(crate) fn edit_field(t: &Theme) -> InputColors {
+    t.input_colors_tinted(on(Fill::Active), on(Fill::UploadPicked))
 }
 
 /// What a row is drawn on, picked or not.
@@ -80,6 +104,55 @@ mod tests {
     fn ratio(t: &Theme, color: Hsla, on: Surface) -> f32 {
         let under = t.fill(on);
         contrast_ratio(rgb_u32(flatten(color, under)), rgb_u32(under))
+    }
+
+    #[test]
+    fn a_breadcrumb_holds_at_rest_and_under_the_pointer() {
+        for t in every_look() {
+            for last in [true, false] {
+                for under in CRUMB {
+                    let r = ratio(&t, crumb(&t, last), under);
+                    assert!(r >= 4.5, "{:?} last {last} {under:?}: {r:.2}", t.look());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_shell_folder_line_and_the_clipboard_row_hold_at_rest_and_under_an_upload() {
+        for t in every_look() {
+            let main = t.text_on_each(Text::Main, &SNIPPET);
+            let route = t.text_on_each(Text::Secondary, &CLIP);
+            let (icon, forget) = (
+                t.mark_on_each(Mark::Icon, &CLIP),
+                t.mark_on_each(Mark::Icon, &CLIP_CONTROL),
+            );
+            for (color, floor, surfaces) in [
+                (main, 4.5, SNIPPET),
+                (t.text_on_each(Text::Main, &CLIP), 4.5, CLIP),
+                (route, 4.5, CLIP),
+                (icon, 3.0, CLIP),
+                (forget, 3.0, CLIP_CONTROL),
+            ] {
+                for under in surfaces {
+                    let r = ratio(&t, color, under);
+                    assert!(r >= floor, "{:?} {under:?}: {r:.2}", t.look());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_fields_text_and_placeholder_hold_at_rest_and_under_an_upload() {
+        for t in every_look() {
+            let c = edit_field(&t);
+            for (dragging, under) in [(false, on(Fill::Active)), (true, on(Fill::UploadPicked))] {
+                let r = ratio(&t, c.placeholder_shown(dragging), under);
+                assert!(r >= 4.5, "{:?} placeholder on {under:?}: {r:.2}", t.look());
+                let r = ratio(&t, c.text, under);
+                assert!(r >= 4.5, "{:?} text on {under:?}: {r:.2}", t.look());
+            }
+        }
     }
 
     #[test]

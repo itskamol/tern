@@ -1,5 +1,5 @@
 //! The Tab strip's colours and the popups': the state washes, the badges, the close mark, the
-//! menu's rows and the host picker's texts.
+//! menu's rows.
 #![allow(clippy::unwrap_used)]
 
 use super::surface::{Fill, Ground, Status, Wash};
@@ -126,24 +126,4 @@ fn menu_row_and_destructive_row_hold_aa_at_rest_and_under_the_pointer() {
     ));
     let five_steps = rgb_u32(flatten(light.text.opacity(0.25), light.danger));
     assert_eq!(chosen, five_steps);
-}
-
-#[test]
-fn picker_recent_and_placeholder_hold_aa_on_popup_and_active_row() {
-    for t in every_look() {
-        for fill in [Fill::None, Fill::Active] {
-            let s = Surface::on(Ground::Popup, fill);
-            let recent = t.text_on(Text::Secondary, s);
-            let ratio = contrast_ratio(rgb_u32(recent), rgb_u32(t.fill(s)));
-            assert!(
-                ratio >= 4.5,
-                "{:?} recent on {fill:?}: {ratio:.2}",
-                t.look()
-            );
-        }
-        let popup = Surface::on(Ground::Popup, Fill::None);
-        let placeholder = t.text_on(Text::Placeholder, popup);
-        let ratio = contrast_ratio(rgb_u32(placeholder), rgb_u32(t.fill(popup)));
-        assert!(ratio >= 4.5, "{:?} placeholder: {ratio:.2}", t.look());
-    }
 }

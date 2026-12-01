@@ -307,6 +307,7 @@ impl Shell {
                                 .combo(crate::keymap::ShortcutId::Snippets),
                         )),
                         t,
+                        &[picker::KEY_CHIP],
                     )),
             )
             .child(

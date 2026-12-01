@@ -329,12 +329,10 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    // A live row takes the active fill under the pointer: its name is asked there.
+                    // A live row takes the active fill under the pointer.
                     .when(live, |el| {
                         el.cursor_pointer()
-                            .text_color(
-                                t.text_on(Text::Main, Surface::on(Ground::Popup, Fill::Active)),
-                            )
+                            .text_color(t.text_on_each(Text::Main, &POINTED_ROW))
                             .hover(|s| s.bg(t.layer(Fill::Active)))
                             .on_click(
                                 cx.listener(move |s, _, _, cx| s.toggle_broadcast_target(ix, cx)),
@@ -404,11 +402,8 @@ impl Shell {
                     .py(px(6.))
                     .rounded(px(7.))
                     .cursor_pointer()
-                    // Asked on the active fill it is painted on under the pointer.
-                    .text_color(t.text_on(
-                        Text::Plain(TextStatus::Danger),
-                        Surface::on(Ground::Popup, Fill::Active),
-                    ))
+                    // The active fill under the pointer.
+                    .text_color(t.text_on_each(Text::Plain(TextStatus::Danger), &POINTED_ROW))
                     .hover(|s| s.bg(t.layer(Fill::Active)))
                     .on_click(cx.listener(|s, _, _, cx| s.stop_broadcast(cx)))
                     .child("Stop broadcasting"),
@@ -427,9 +422,15 @@ impl Shell {
     }
 }
 
+/// A row of the picker that can be clicked: on the popup at rest, on the active fill under the
+/// pointer.
+const POINTED_ROW: [Surface; 2] = [Surface::POPUP, Surface::on(Ground::Popup, Fill::Active)];
+
 #[cfg(test)]
 mod tests {
     use super::{Broadcast, BroadcastRow, TabId};
+    use super::{POINTED_ROW, Text, TextStatus};
+    use crate::theme::tests::{every_look, ratio_on};
 
     fn row(live: bool) -> BroadcastRow {
         BroadcastRow {
@@ -448,6 +449,19 @@ mod tests {
             !row(false).shows_tick_box(),
             "its place is kept, not its box"
         );
+    }
+
+    #[test]
+    fn a_live_row_and_stop_broadcasting_hold_at_rest_and_under_the_pointer() {
+        for t in every_look() {
+            for text in [Text::Main, Text::Plain(TextStatus::Danger)] {
+                let color = t.text_on_each(text, &POINTED_ROW);
+                for on in POINTED_ROW {
+                    let r = ratio_on(&t, color, on);
+                    assert!(r >= 4.5, "{:?} {text:?} on {on:?}: {r:.2}", t.look());
+                }
+            }
+        }
     }
 
     fn id(n: u64) -> TabId {

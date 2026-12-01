@@ -306,6 +306,7 @@ impl Render for CommandHistoryWindow {
                     .child(picker::kbd(
                         SharedString::from(crate::keymap::badge(&combo)),
                         t,
+                        &[picker::KEY_CHIP],
                     )),
             )
             .child(

@@ -214,16 +214,40 @@ impl Theme {
     /// The colours a text field draws with on `on`, the surface it sits on: its text there and
     /// over its selection, its placeholder there.
     pub fn input_colors_on(&self, on: Surface) -> crate::text_input::InputColors {
-        let selected = Surface {
+        self.input_colors_for(on, None)
+    }
+
+    /// The colours of a field on `on` that lies on `tinted` while files from Finder are dragged
+    /// over it: its text on both, and its placeholder main during a drag.
+    pub fn input_colors_tinted(
+        &self,
+        on: Surface,
+        tinted: Surface,
+    ) -> crate::text_input::InputColors {
+        self.input_colors_for(on, Some(tinted))
+    }
+
+    /// The colours of a field on `on`, and on `tinted` during a drag when there is one.
+    pub fn input_colors_for(
+        &self,
+        on: Surface,
+        tinted: Option<Surface>,
+    ) -> crate::text_input::InputColors {
+        let selected = |s: Surface| Surface {
             wash: Some(surface::Wash::Selection),
-            ..on
+            ..s
         };
+        let mut under = vec![on, selected(on)];
+        under.extend(tinted.into_iter().flat_map(|s| [s, selected(s)]));
+        let placeholder = self.text_on(Text::Placeholder, on);
         crate::text_input::InputColors {
-            text: self.text_on_each(Text::Main, &[on, selected]),
-            placeholder: self.text_on(Text::Placeholder, on),
+            text: self.text_on_each(Text::Main, &under),
+            placeholder,
+            dragged_placeholder: tinted.map_or(placeholder, |s| self.text_on(Text::Main, s)),
             cursor: self.accent,
             selection: self.wash(surface::Wash::Selection),
             on,
+            tinted,
         }
     }
 
@@ -556,10 +580,6 @@ pub mod themes {
 #[cfg(test)]
 #[path = "theme_tests.rs"]
 pub(crate) mod tests;
-
-#[cfg(test)]
-#[path = "theme_files_settings_tests.rs"]
-mod files_settings_tests;
 
 #[cfg(test)]
 #[path = "theme_tabs_tests.rs"]

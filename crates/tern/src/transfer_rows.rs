@@ -204,7 +204,7 @@ pub fn conflict_prompt(
             .text_color(t.text_on(Text::Main, surface))
             .switch("For the rest", on)
             .on_click(move |_, _, cx| transfers.update(cx, |t, cx| t.toggle_rest(batch, cx)))
-            .child(tick_box(on, 12., &t))
+            .child(tick_box(on, 12., &t, surface))
             .child("for the rest")
     });
     div()

@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
+    AnyElement, Context, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
     SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div, px,
 };
 use tern_ssh::{ConnectSpec, HostEntry};
@@ -17,8 +17,8 @@ use crate::commands::ShortcutId;
 use crate::icons::{self, icon};
 use crate::keymap::{Keymap, badge};
 use crate::tab_set::Paned as _;
-use crate::theme::surface::{Fill, Ground, Status};
-use crate::theme::{Surface, Text};
+use crate::theme::surface::{Fill, Ground, Mark, Status};
+use crate::theme::{Surface, Text, Theme};
 
 type Run = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 
@@ -361,11 +361,7 @@ impl Shell {
         let menu = self.context_menu.as_ref()?;
         let t = self.theme;
         let popup = Surface::on(Ground::Popup, Fill::None);
-        // A row takes the active fill under the pointer: its texts hold at rest and there.
-        let row_surface = Surface::on(Ground::Popup, Fill::Active);
-        let row_text = t.text_on_hover(Text::MenuRow, popup, row_surface);
-        let danger_text = t.text_on_hover(Text::Plain(Status::Danger), popup, row_surface);
-        let muted_icon = t.text_on_hover(Text::Muted, popup, row_surface);
+        let colors = MenuRowColors::of(&t);
         let has_commands = menu.items.iter().any(|item| {
             matches!(
                 item,
@@ -422,7 +418,11 @@ impl Shell {
                             .items_center()
                             .gap(px(10.))
                             .cursor_pointer()
-                            .text_color(if *destructive { danger_text } else { row_text })
+                            .text_color(if *destructive {
+                                colors.destructive
+                            } else {
+                                colors.row
+                            })
                             .hover_fade(
                                 format!("menu-item-{ix}"),
                                 gpui::transparent_black(),
@@ -431,9 +431,9 @@ impl Shell {
                             .on_click(cx.listener(move |s, _, w, cx| s.run_menu_item(&run, w, cx)))
                             .child(icon(glyph).size(px(16.)).flex_none().text_color(
                                 if *destructive {
-                                    danger_text
+                                    colors.destructive_icon
                                 } else {
-                                    muted_icon
+                                    colors.icon
                                 },
                             ))
                             .child(
@@ -444,9 +444,11 @@ impl Shell {
                                     .child(label.clone()),
                             )
                             .when_some(keys, |row, keys| {
-                                row.child(
-                                    div().flex_none().child(crate::picker::kbd(keys.into(), &t)),
-                                )
+                                row.child(div().flex_none().child(crate::picker::kbd(
+                                    keys.into(),
+                                    &t,
+                                    &MenuRowColors::KEY,
+                                )))
                             }),
                     )
                 }
@@ -512,6 +514,73 @@ fn monospace_families(all: Vec<String>) -> Vec<String> {
     names.dedup();
     names.truncate(30);
     names
+}
+
+/// A context menu row's colours: on the popup at rest, and on the active fill it takes under
+/// the pointer.
+struct MenuRowColors {
+    row: Hsla,
+    destructive: Hsla,
+    icon: Hsla,
+    destructive_icon: Hsla,
+}
+
+impl MenuRowColors {
+    /// A row at rest, and under the pointer.
+    const ROW: [Surface; 2] = [
+        Surface::on(Ground::Popup, Fill::None),
+        Surface::on(Ground::Popup, Fill::Active),
+    ];
+    /// A row's key chip: the hover fill on the row at rest, and on its active fill under the
+    /// pointer.
+    const KEY: [Surface; 2] = [
+        Surface::on(Ground::Popup, Fill::Hover),
+        Surface::on(Ground::Popup, Fill::HoverOnActive),
+    ];
+
+    fn of(t: &Theme) -> Self {
+        let [rest, pointed] = Self::ROW;
+        MenuRowColors {
+            row: t.text_on_hover(Text::MenuRow, rest, pointed),
+            destructive: t.text_on_hover(Text::Plain(Status::Danger), rest, pointed),
+            icon: t.mark_on_hover(Mark::Icon, rest, pointed),
+            destructive_icon: t.mark_on_hover(Mark::Status(Status::Danger), rest, pointed),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::tests::{every_look, ratio_on};
+
+    #[test]
+    fn a_menu_rows_words_icons_and_key_chip_hold_at_rest_and_under_the_pointer() {
+        for t in every_look() {
+            let c = MenuRowColors::of(&t);
+            for on in MenuRowColors::ROW {
+                for (what, color, floor) in [
+                    ("row", c.row, 4.5),
+                    ("destructive", c.destructive, 4.5),
+                    ("icon", c.icon, 3.0),
+                    ("destructive icon", c.destructive_icon, 3.0),
+                ] {
+                    let r = ratio_on(&t, color, on);
+                    assert!(r >= floor, "{:?} {what} on {on:?}: {r:.2}", t.look());
+                }
+            }
+            let key = crate::picker::kbd_color(&t, &MenuRowColors::KEY);
+            for on in MenuRowColors::KEY {
+                let r = ratio_on(&t, key, on);
+                assert!(r >= 4.5, "{:?} key on {on:?}: {r:.2}", t.look());
+            }
+            // An icon is a mark: the icon colour, and the danger mark on a destructive row.
+            let [rest, _] = MenuRowColors::ROW;
+            assert_eq!(c.icon, t.mark_on(Mark::Icon, rest), "{:?}", t.look());
+            let red = t.mark_on(Mark::Status(Status::Danger), rest);
+            assert_eq!(c.destructive_icon, red, "{:?}", t.look());
+        }
+    }
 }
 
 #[cfg(test)]

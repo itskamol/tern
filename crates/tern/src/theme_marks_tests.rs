@@ -3,11 +3,11 @@
 //! theme listed it, and the debug build that refuses a pairing the list does not name.
 
 use super::surface::{Fill, Ground, Mark, Status, Surface, Text};
-use super::tests::{every_look, light};
+use super::tests::{every_look, light, near};
 use super::{Theme, rgb_u32};
 
 #[test]
-fn an_icon_is_muted_at_full_strength_and_held_to_three_to_one() {
+fn an_icon_is_muted_at_full_strength_on_every_surface_listing_it() {
     for t in every_look() {
         let mut listed = 0;
         for s in Surface::all().filter(|s| s.marks().contains(&Mark::Icon)) {
@@ -25,17 +25,35 @@ fn an_icon_is_muted_at_full_strength_and_held_to_three_to_one() {
 }
 
 #[test]
-fn a_status_mark_is_its_palette_colour_and_not_its_text_shade() {
+fn a_status_mark_takes_the_fewest_five_percent_steps_toward_main_that_hold_three_to_one() {
+    use Status::{Accent, Danger, Success, Warning};
+    let mark = |t: &Theme, s| rgb_u32(t.mark_on(Mark::Status(s), Surface::WINDOW));
+    // Worked out apart from the theme: light danger needs 1 step (the vault's Delete under its
+    // own pointer, ink 0.10 over a card's row under the pointer: 2.98 at 0 steps, 3.18 at 1);
+    // every other colour, in light and in dark, is the palette's own.
     let light = light();
-    for (status, palette) in [
-        (Status::Danger, 0xdc2626),
-        (Status::Warning, 0xb45309),
-        (Status::Success, 0x15803d),
-        (Status::Accent, 0x5b43e8),
-    ] {
-        let mark = Mark::Status(status);
-        assert_eq!(rgb_u32(light.mark_on(mark, Surface::WINDOW)), palette);
+    assert!(
+        near(mark(&light, Danger), 0xd32627),
+        "{:06x}",
+        mark(&light, Danger)
+    );
+    for (s, palette) in [(Warning, 0xb45309), (Success, 0x15803d), (Accent, 0x5b43e8)] {
+        assert_eq!(mark(&light, s), palette, "{s:?}");
     }
+    let dark = Theme::zeron_dark();
+    for (s, palette) in [
+        (Danger, 0xf87171),
+        (Warning, 0xfbbf24),
+        (Success, 0x34d399),
+        (Accent, 0x8b7cf6),
+    ] {
+        assert_eq!(mark(&dark, s), palette, "{s:?}");
+    }
+    // Not its text shade: light danger as text takes 5 steps.
+    assert_ne!(
+        mark(&light, Danger),
+        rgb_u32(light.text_on(Text::Plain(Danger), Surface::WINDOW))
+    );
 }
 
 #[test]
