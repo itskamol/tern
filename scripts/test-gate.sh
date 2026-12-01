@@ -4,10 +4,20 @@
 #
 #   scripts/test-gate.sh                 the workspace's tests
 #   TERN_TEST_LIMIT=300 scripts/...      stop the run after 300 seconds (default 600)
+#   TERN_TEST_TIMES=1 scripts/...        every test says how long it took (scripts/slow-tests.sh)
 #
-# The build is not timed, only the run. The full output is in target/test-gate.log.
+# The build is not timed, only the run. The full output is in target/test-gate.log. A run that
+# passes says how many tests ran and how long they took.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Two Session scenario tests wait for a question that names a file under TMPDIR, and a long
+# TMPDIR (a sandboxed agent session has one) wraps it across terminal lines. The per-user temp
+# folder is short.
+tmp=${TMPDIR:-}
+if [ "$(uname -s)" = Darwin ] && [ "${#tmp}" -gt 64 ]; then
+  TMPDIR=$(getconf DARWIN_USER_TEMP_DIR)
+  export TMPDIR
+fi
 mkdir -p target
 log=target/test-gate.log
 limit=${TERN_TEST_LIMIT:-600}
@@ -16,9 +26,23 @@ rm -f "$late"
 
 cargo test -q --workspace --no-run 2>/dev/null
 
+# Per-test times are an unstable libtest flag. A test binary takes it when RUSTC_BOOTSTRAP is
+# set for it alone, through cargo's runner, so the build stays the ordinary one. Doc-tests do
+# not take it and are left out of a timed run.
+what="--workspace"
+flags=""
+if [ -n "${TERN_TEST_TIMES:-}" ]; then
+  host=$(rustc -vV | sed -n 's/^host: //p')
+  export "CARGO_TARGET_$(echo "$host" | tr 'a-z-' 'A-Z_')_RUNNER=env RUSTC_BOOTSTRAP=1"
+  what="--workspace --lib --bins --tests"
+  flags="-- -Z unstable-options --report-time"
+fi
+
 # Each job gets its own process group, so the limit stops cargo and every test binary under it.
 set -m
-cargo test --workspace >"$log" 2>&1 &
+began=$SECONDS
+# shellcheck disable=SC2086  # two lists of words, split on purpose
+cargo test $what $flags >"$log" 2>&1 &
 run=$!
 ( sleep "$limit" && : > "$late" && kill -TERM -- -"$run" ) 2>/dev/null &
 watch=$!
@@ -38,3 +62,5 @@ if [ "$rc" != 0 ]; then
   grep -E '^test .* \.\.\. FAILED$|^error' "$log" | sed 's/^/  /' || true
   exit 1
 fi
+awk -v took=$((SECONDS - began)) '/^test result: / { passed += $4; ignored += $8 }
+  END { printf "tests: %d passed, %d ignored, %d s\n", passed, ignored, took }' "$log"
