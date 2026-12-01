@@ -679,7 +679,7 @@ fn a_pane_number_is_its_place_in_reading_order_both_ways() {
 
 /// What each Host shows, read the way the window reads a Pane's state.
 fn live(tabs: &TabSet<StandIn>) -> Vec<(Option<Dot>, bool)> {
-    let live = crate::host_live::HostLive::of(tabs, |p| Some(p.state));
+    let live = crate::host_live::tests::live_of(tabs);
     ["web", "db"]
         .map(|name| (live.host(name).dot(), live.host(name).has_keyboard()))
         .to_vec()

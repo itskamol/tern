@@ -363,6 +363,7 @@ mod tests {
     use crate::indicator::Dot;
     use crate::shell::testing::spec;
     use crate::split::{Direction, Floor, PaneId};
+    use crate::tab_set::stand_in::{StandIn, stand_in, tab_set};
     use crate::tab_set::{Paned, TabSet};
     use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
 
@@ -445,71 +446,19 @@ mod tests {
         assert_eq!(right_target(&shell), Target::Host(SECOND.into()));
     }
 
-    /// Stand-in Pane with a Host name, a Session state, a handle id, the spec it dialled, and
-    /// whether it is a Session.
-    #[derive(Debug)]
-    struct StandIn {
-        id: PaneId,
-        host: &'static str,
-        state: Dot,
-        session: bool,
-        handle: Option<u32>,
-        dialled: ConnectSpec,
-    }
-
     /// The spec every stand-in dials.
     fn here() -> ConnectSpec {
         spec("deploy@127.0.0.1")
     }
 
-    impl StandIn {
-        fn session(id: PaneId, host: &'static str, state: Dot, handle: Option<u32>) -> Self {
-            Self {
-                id,
-                host,
-                state,
-                session: true,
-                handle,
-                dialled: here(),
-            }
-        }
-
-        fn files(id: PaneId, handle: Option<u32>) -> Self {
-            Self {
-                id,
-                host: "Files",
-                state: Dot::Connected,
-                session: false,
-                handle,
-                dialled: here(),
-            }
-        }
-    }
-
-    impl Paned for StandIn {
-        fn pane_id(&self) -> PaneId {
-            self.id
-        }
-
-        fn is_session(&self) -> bool {
-            self.session
-        }
-
-        fn host(&self) -> &str {
-            self.host
-        }
-    }
-
-    fn tab_set() -> TabSet<StandIn> {
-        crate::tab_set::stand_in::tab_set()
-    }
-
-    fn find_live(tabs: &TabSet<StandIn>, host: &str) -> Option<u32> {
+    /// The live Session `host` has among `tabs`' stand-ins: a connected one has a handle, which
+    /// is its Pane's id.
+    fn find_live(tabs: &TabSet<StandIn>, host: &str) -> Option<PaneId> {
         live_session_for(
             tabs,
             host,
             |p| Some(p.state),
-            |p| Some((p.dialled.clone(), p.handle?)),
+            |p| (p.state == Dot::Connected).then(|| (here(), p.pane_id())),
         )
         .map(|(_, handle)| handle)
     }
@@ -547,11 +496,11 @@ mod tests {
     #[test]
     fn a_host_whose_live_session_is_in_an_unfocused_pane_is_found() {
         let mut tabs = tab_set();
-        tabs.open(StandIn::session(1, FIRST, Dot::Connected, Some(1)));
+        tabs.open(stand_in(1, FIRST).at(Dot::Connected));
         tabs.split(
             1,
             Direction::Right,
-            StandIn::session(2, SECOND, Dot::Connected, Some(2)),
+            stand_in(2, SECOND).at(Dot::Connected),
             Floor::cells(100.0, 20.0),
         )
         .unwrap();
@@ -566,8 +515,8 @@ mod tests {
     fn two_saved_connections_on_one_address_never_share_a_session() {
         let mut tabs = tab_set();
         // Both "prod-a" and "prod-b" point to the same address; only "prod-a" has a live Session.
-        tabs.open(StandIn::session(1, "prod-a", Dot::Connected, Some(1)));
-        tabs.open(StandIn::session(2, "prod-b", Dot::Idle, None));
+        tabs.open(stand_in(1, "prod-a").at(Dot::Connected));
+        tabs.open(stand_in(2, "prod-b").at(Dot::Idle));
 
         assert_eq!(find_live(&tabs, "prod-a"), Some(1));
         assert_eq!(find_live(&tabs, "prod-b"), None);
@@ -576,22 +525,22 @@ mod tests {
     #[test]
     fn the_files_tabs_own_pane_is_never_taken_for_a_session() {
         let mut tabs = tab_set();
-        tabs.open(StandIn::files(1000, Some(99)));
+        tabs.open(stand_in(1000, "Files").at(Dot::Connected));
         assert_eq!(find_live(&tabs, "Files"), None);
 
         // Even alongside a real Session on a Saved connection named "Files", only the Session counts.
-        tabs.open(StandIn::session(1, "Files", Dot::Connected, Some(2)));
-        assert_eq!(find_live(&tabs, "Files"), Some(2));
+        tabs.open(stand_in(1, "Files").at(Dot::Connected));
+        assert_eq!(find_live(&tabs, "Files"), Some(1));
     }
 
     #[test]
     fn a_closed_session_in_an_earlier_tab_does_not_hide_a_live_session_in_a_later_tab() {
         let mut tabs = tab_set();
-        tabs.open(StandIn::session(1, FIRST, Dot::Closed, None));
-        tabs.open(StandIn::session(2, SECOND, Dot::Connected, Some(1)));
-        tabs.open(StandIn::session(3, FIRST, Dot::Connected, Some(2)));
+        tabs.open(stand_in(1, FIRST).at(Dot::Closed));
+        tabs.open(stand_in(2, SECOND).at(Dot::Connected));
+        tabs.open(stand_in(3, FIRST).at(Dot::Connected));
 
-        assert_eq!(find_live(&tabs, FIRST), Some(2));
+        assert_eq!(find_live(&tabs, FIRST), Some(3));
         assert_eq!(find_live(&tabs, "cache-01"), None);
     }
 

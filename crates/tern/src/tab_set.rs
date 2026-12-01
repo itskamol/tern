@@ -540,14 +540,11 @@ impl<'a, P> IntoIterator for &'a TabSet<P> {
     }
 }
 
-/// What tests of the Tab set, the Host live state and the chrome list share: a stand-in Pane,
-/// a store that keeps nothing, and the chrome list worked out over them.
+/// What tests of the Tab set and of what is worked out from it share: a stand-in Pane and a
+/// store that keeps nothing.
 #[cfg(test)]
 pub(crate) mod stand_in {
     use super::{Paned, TabSet, TabStore};
-    use crate::chrome_list::{ChromeList, SidebarInput, SyncPill};
-    use crate::connections::Connection;
-    use crate::host_live::HostLive;
     use crate::indicator::Dot;
     use crate::split::PaneId;
     use crate::tabs_store::SavedTabs;
@@ -615,27 +612,6 @@ pub(crate) mod stand_in {
             tabs.open(pane);
         }
         tabs
-    }
-
-    /// The Host live state of `tabs`, each Pane in the state it was given.
-    pub(crate) fn live_of(tabs: &TabSet<StandIn>) -> HostLive {
-        HostLive::of(tabs, |p| Some(p.state))
-    }
-
-    /// The chrome list of `connections` over `live`, its sidebar as `input` says, no sync run
-    /// and no Start page.
-    pub(crate) fn chrome_list(
-        connections: &[Connection],
-        live: &HostLive,
-        input: &SidebarInput<'_>,
-    ) -> ChromeList {
-        ChromeList::of(
-            connections,
-            live,
-            input,
-            SyncPill::of(false, &crate::sync_module::SyncState::default()),
-            None,
-        )
     }
 }
 
