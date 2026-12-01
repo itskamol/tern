@@ -147,7 +147,7 @@ impl Shell {
         {
             return self.split_with_host(target, side, &host, window, cx);
         }
-        match (self.read_address)(text) {
+        match (self.outside.read_address)(text) {
             Ok(spec) => self.split_with(target, side, Launch::Ssh(spec), text, window, cx),
             Err(e) => self.fail(e.to_string(), cx),
         }

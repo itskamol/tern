@@ -1,7 +1,6 @@
 //! Tab editing on the strip: renaming a title in place and dragging a tab to a new slot.
 
 use gpui::{AppContext, Context, Entity, KeyDownEvent, Pixels, Point, Window, point, px};
-use tern_ssh::ConnectSpec;
 
 use super::Shell;
 use crate::session::Launch;
@@ -159,11 +158,23 @@ impl Shell {
         }
     }
 
+    /// The folder "log every session" writes to when a Session opens now: the window's, while the
+    /// setting is on. With no folder to write in it says so in the log and writes nothing.
+    pub(super) fn auto_log_in(&self) -> Option<std::path::PathBuf> {
+        if !self.settings.log_sessions {
+            return None;
+        }
+        if self.outside.session_logs.is_none() {
+            tracing::warn!("session_log_start_failed: no home directory for the log");
+        }
+        self.outside.session_logs.clone()
+    }
+
     pub(crate) fn start_logging(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(session) = self.tabs.get(ix).and_then(|t| t.session().cloned()) else {
             return;
         };
-        let dir = self.session_logs.clone();
+        let dir = self.outside.session_logs.clone();
         let result = session.update(cx, |s, cx| {
             cx.notify();
             match dir {
@@ -217,11 +228,7 @@ impl Shell {
             let SavedKind::Ssh { alias } = &saved_tab.kind else {
                 continue;
             };
-            let spec = match Self::saved(cx).hosts().iter().find(|h| &h.alias == alias) {
-                Some(host) => ConnectSpec::from_host_entry(host),
-                None => (self.read_address)(alias),
-            };
-            match spec {
+            match self.spec_for(alias, cx) {
                 Ok(spec) => {
                     let pane = self.make_pane(Launch::SshIdle(spec), alias, window, cx);
                     reopened.push((saved_tab.title.clone(), pane));

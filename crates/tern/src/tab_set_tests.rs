@@ -679,7 +679,7 @@ fn a_pane_number_is_its_place_in_reading_order_both_ways() {
 
 /// What each Host shows, read the way the window reads a Pane's state.
 fn live(tabs: &TabSet<StandIn>) -> Vec<(Option<Dot>, bool)> {
-    let live = crate::host_live::tests::live_of(tabs);
+    let live = super::stand_in::live_of(tabs);
     ["web", "db"]
         .map(|name| (live.host(name).dot(), live.host(name).has_keyboard()))
         .to_vec()
@@ -712,17 +712,49 @@ fn a_number_with_no_pane_names_none() {
 }
 
 #[test]
-fn a_pane_is_found_by_its_tab_and_its_id_and_by_nothing_else() {
-    let (mut tabs, _) = set(&["a", "b"]);
+fn a_pane_replaced_keeps_its_place_its_tab_and_the_keyboard() {
+    let (mut tabs, _) = set(&["a"]);
+    let tab = tabs.get(0).unwrap().id;
     let id = tabs.new_pane_id();
-    let second_tab = tabs.get(1).unwrap().id;
-    tabs.split(2, Direction::Right, stand_in(id, "c"), floor())
+    tabs.split(1, Direction::Right, stand_in(id, "b"), floor())
         .unwrap();
+    tabs.focus_pane(1);
+    let layout = tabs.active_tab().unwrap().layout();
 
-    assert_eq!(tabs.pane_at(second_tab, id).map(Paned::host), Some("c"));
+    let old = tabs.replace_pane(tab, stand_in(id, "c").at(Dot::Connected));
+
+    assert_eq!(old.map(|p| p.host().to_owned()), Some("b".to_owned()));
+    let now = tabs.active_tab().unwrap();
+    assert_eq!(
+        now.panes().iter().map(Paned::host).collect::<Vec<_>>(),
+        ["a", "c"],
+        "in the old Pane's place, and no Pane added"
+    );
+    assert_eq!(now.layout(), layout);
+    assert_eq!(now.focused(), 1);
+}
+
+#[test]
+fn a_pane_is_replaced_in_the_tab_and_with_the_id_it_names_and_in_no_other() {
+    let (mut tabs, _) = set(&["a", "b"]);
+    let (first, second) = (tabs.get(0).unwrap().id, tabs.get(1).unwrap().id);
+
     assert!(
-        tabs.pane_at(second_tab, 1).is_none(),
+        tabs.replace_pane(second, stand_in(1, "x")).is_none(),
         "1 is in the other Tab"
     );
-    assert!(tabs.pane_at(99, id).is_none(), "no such Tab");
+    assert!(
+        tabs.replace_pane(99, stand_in(2, "x")).is_none(),
+        "no such Tab"
+    );
+    assert!(
+        tabs.replace_pane(first, stand_in(7, "x")).is_none(),
+        "no such Pane"
+    );
+    assert_eq!(
+        tabs.iter()
+            .map(|t| t.untitled().to_owned())
+            .collect::<Vec<_>>(),
+        ["a", "b"]
+    );
 }
