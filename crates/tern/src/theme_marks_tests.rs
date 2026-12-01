@@ -60,7 +60,7 @@ fn a_debug_build_refuses_a_pairing_the_list_does_not_name() {
 
 #[test]
 #[cfg(debug_assertions)]
-#[should_panic(expected = "at rest")]
+#[should_panic(expected = "SyncWord on Surface { ground: Popup")]
 fn a_debug_build_refuses_a_text_whose_resting_surface_the_list_does_not_name() {
     // The Sync word is listed on the pill's hover fill, never on a popup.
     Theme::zeron_dark().text_on_hover(

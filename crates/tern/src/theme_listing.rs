@@ -145,6 +145,10 @@ pub(super) fn listed(surface: Surface) -> Listed {
             &[Main, Muted, Secondary, ACCENT],
             &[Faint, Icon, ACCENT_MARK],
         ),
+        (Ground::Terminal, Fill::UploadPicked) => {
+            // Secondary cannot hold on the two tints in light: a picked row's size and date are main.
+            both(&[Main, DANGER], &[Icon, ACCENT_MARK])
+        }
         (Ground::Window, Fill::SettingsNav) => texts(&[Main, Muted]),
         (Ground::Terminal | Ground::Popup, Fill::TransferConflict) => texts(&[Main]),
         (Ground::Terminal, Fill::ClipboardRow) => both(&[Main, Secondary], &[Faint, Icon]),
@@ -168,6 +172,7 @@ pub(super) fn listed(surface: Surface) -> Listed {
         | (Ground::Popup | Ground::Terminal, Fill::SettingsNav | Fill::SettingsSearchHit)
         | (Ground::Window, Fill::TransferConflict | Fill::ClipboardRow | Fill::Upload)
         | (Ground::Popup, Fill::Upload)
+        | (Ground::Window | Ground::Popup, Fill::UploadPicked)
         | (Ground::Popup, Fill::ClipboardRow)
         | (Ground::Window | Ground::Popup, Fill::ClipboardControl) => NOTHING,
     }

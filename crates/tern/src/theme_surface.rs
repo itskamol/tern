@@ -94,6 +94,9 @@ walked! {
         DropTarget,
         /// The Files panel while files from Finder are dragged over it: the accent at 0.08.
         Upload,
+        /// A picked Files row while files from Finder are dragged over the panel: the active
+        /// fill over the upload tint.
+        UploadPicked,
         /// The Sync pill under the pointer.
         SyncHover,
         /// The Settings sidebar's picked page.
@@ -121,6 +124,7 @@ impl Fill {
             Fill::Badge => Some(Fill::Active),
             Fill::ClipboardControl => Some(Fill::ClipboardRow),
             Fill::HoverBadge => Some(Fill::Hover),
+            Fill::UploadPicked => Some(Fill::Upload),
             Fill::None
             | Fill::Field
             | Fill::Hover
@@ -322,7 +326,11 @@ impl Theme {
             Fill::Filled => self.ink(if self.light { 0.09 } else { 0.11 }),
             Fill::Danger => self.danger,
             Fill::Accent => self.accent,
-            Fill::Active | Fill::ButtonHover | Fill::Badge | Fill::HoverBadge => self.row_active,
+            Fill::Active
+            | Fill::ButtonHover
+            | Fill::Badge
+            | Fill::HoverBadge
+            | Fill::UploadPicked => self.row_active,
             Fill::Card => self.ink(0.045),
             Fill::Control => self.ink(0.11),
             Fill::Button => self.ink(0.06),
@@ -350,39 +358,50 @@ impl Theme {
     /// The colour of `text` drawn on `surface`, as it is drawn: a named strength is main at its
     /// strength, which the drawing lays on whatever is under it, and so does the walk.
     pub fn text_on(&self, text: Text, surface: Surface) -> Hsla {
-        debug_assert!(
-            surface.texts().contains(&text),
-            "{text:?} on {surface:?} is not listed: list it in `Surface::texts`, so the walk checks it"
-        );
-        self.text_color(text)
+        self.text_on_each(text, &[surface])
     }
 
     /// The colour of `text` where a fill comes under the pointer: drawn on `rest`, and on
     /// `pointed` while the pointer is over it. Both pairings are listed, so the walk checks
     /// the text on each.
     pub fn text_on_hover(&self, text: Text, rest: Surface, pointed: Surface) -> Hsla {
-        debug_assert!(
-            rest.texts().contains(&text),
-            "{text:?} at rest on {rest:?} is not listed: list it in `Surface::texts`, so the walk checks it"
-        );
-        self.text_on(text, pointed)
+        self.text_on_each(text, &[rest, pointed])
     }
 
     /// `mark` where a fill comes under the pointer, as [`Theme::text_on_hover`] is for a text.
     pub fn mark_on_hover(&self, mark: Mark, rest: Surface, pointed: Surface) -> Hsla {
-        debug_assert!(
-            rest.marks().contains(&mark),
-            "{mark:?} at rest on {rest:?} is not listed: list it in `Surface::marks`, so the walk checks it"
-        );
-        self.mark_on(mark, pointed)
+        self.mark_on_each(mark, &[rest, pointed])
+    }
+
+    /// The colour of `text` drawn in turn on each of `surfaces` (at rest, under the pointer,
+    /// under a drag): every pairing is listed, so the walk checks the text on each.
+    pub fn text_on_each(&self, text: Text, surfaces: &[Surface]) -> Hsla {
+        for &s in surfaces {
+            debug_assert!(
+                s.texts().contains(&text),
+                "{text:?} on {s:?} is not listed: list it in `Surface::texts`, so the walk checks it"
+            );
+        }
+        self.text_color(text)
+    }
+
+    /// `mark` drawn in turn on each of `surfaces`, as [`Theme::text_on_each`] is for a text.
+    pub fn mark_on_each(&self, mark: Mark, surfaces: &[Surface]) -> Hsla {
+        for &s in surfaces {
+            debug_assert!(
+                s.marks().contains(&mark),
+                "{mark:?} on {s:?} is not listed: list it in `Surface::marks`, so the walk checks it"
+            );
+        }
+        self.mark_color(mark)
     }
 
     /// The colour of `mark` drawn on `surface`: opaque, at full strength.
     pub fn mark_on(&self, mark: Mark, surface: Surface) -> Hsla {
-        debug_assert!(
-            surface.marks().contains(&mark),
-            "{mark:?} on {surface:?} is not listed: list it in `Surface::marks`, so the walk checks it"
-        );
+        self.mark_on_each(mark, &[surface])
+    }
+
+    fn mark_color(&self, mark: Mark) -> Hsla {
         match mark {
             Mark::Faint => self.faint,
             Mark::Icon => self.muted,

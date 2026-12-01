@@ -3,6 +3,9 @@
 //! and the footer. What is shown and what the buttons do live in `files_panel.rs` and
 //! `files_panel_model.rs`.
 
+#[path = "files_panel_colors.rs"]
+mod colors;
+
 use crate::theme::surface::{Fill, Ground, Mark, Status, Surface, Text};
 
 use std::time::SystemTime;
@@ -454,12 +457,8 @@ impl FilesPanel {
                     .map(|m| files_text::modified(m, now))
                     .unwrap_or_default();
                 let group: SharedString = format!("files-panel-row-{ix}").into();
-                // Asked on the fill the row has when picked or under the pointer.
-                let surface = Surface::on(
-                    Ground::Terminal,
-                    if selected { Fill::Active } else { Fill::Hover },
-                );
-                let secondary = t.text_on(Text::Secondary, surface);
+                let row = colors::Row { picked: selected };
+                let (detail, on_upload) = (row.detail(&t), row.detail_on_upload(&t));
 
                 div()
                     .id(("files-panel-row", ix))
@@ -512,11 +511,7 @@ impl FilesPanel {
                         })
                         .size(px(ICON_WIDTH))
                         .flex_none()
-                        .text_color(if e.is_dir {
-                            t.mark_on(Mark::Status(Status::Accent), surface)
-                        } else {
-                            t.mark_on(Mark::Icon, surface)
-                        }),
+                        .text_color(row.icon(&t, e.is_dir)),
                     )
                     .child(match renaming {
                         // The field in the name's place, on the Files tab's input frame.
@@ -525,9 +520,7 @@ impl FilesPanel {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .when(doomed, |el| {
-                                el.text_color(t.text_on(Text::Plain(Status::Danger), surface))
-                            })
+                            .when(doomed, |el| el.text_color(row.doomed(&t)))
                             .child(SharedString::from(e.name.clone()))
                             .into_any_element(),
                     })
@@ -546,7 +539,10 @@ impl FilesPanel {
                                 .flex()
                                 .justify_end()
                                 .text_size(px(11.))
-                                .text_color(secondary)
+                                .text_color(detail)
+                                .group_drag_over::<ExternalPaths>(colors::PANEL, move |s| {
+                                    s.text_color(on_upload)
+                                })
                                 .child(SharedString::from(if e.is_dir {
                                     String::new()
                                 } else {
@@ -560,7 +556,10 @@ impl FilesPanel {
                                     .flex_none()
                                     .truncate()
                                     .text_size(px(11.))
-                                    .text_color(secondary)
+                                    .text_color(detail)
+                                    .group_drag_over::<ExternalPaths>(colors::PANEL, move |s| {
+                                        s.text_color(on_upload)
+                                    })
                                     .child(SharedString::from(modified)),
                             )
                         })
@@ -709,6 +708,7 @@ impl Render for FilesPanel {
         };
         div()
             .id("files-panel")
+            .group(colors::PANEL)
             .track_focus(&self.focus)
             .size_full()
             .flex()

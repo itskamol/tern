@@ -1,0 +1,117 @@
+//! The colours of a Files panel row, each asked of the theme on every surface the row is drawn
+//! on: the terminal background at rest, the hover fill under the pointer, the active fill when
+//! picked, and the upload tint while files from Finder are dragged over the panel.
+
+use gpui::Hsla;
+
+use crate::theme::Theme;
+use crate::theme::surface::{Fill, Ground, Mark, Status, Surface, Text};
+
+/// The panel's group: a drag of files from Finder over it lays the upload tint under every row.
+pub(super) const PANEL: &str = "files-panel";
+
+const fn on(fill: Fill) -> Surface {
+    Surface::on(Ground::Terminal, fill)
+}
+
+/// What a row is drawn on, picked or not.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Row {
+    pub(super) picked: bool,
+}
+
+impl Row {
+    /// At rest, under the pointer, and under an upload.
+    fn surfaces(self) -> [Surface; 3] {
+        if self.picked {
+            [on(Fill::Active), on(Fill::Active), on(Fill::UploadPicked)]
+        } else {
+            [Surface::TERMINAL, on(Fill::Hover), on(Fill::Upload)]
+        }
+    }
+
+    /// `text` on every surface the row is drawn on.
+    fn text(self, t: &Theme, text: Text) -> Hsla {
+        t.text_on_each(text, &self.surfaces())
+    }
+
+    /// `mark` on every surface the row is drawn on.
+    fn mark(self, t: &Theme, mark: Mark) -> Hsla {
+        t.mark_on_each(mark, &self.surfaces())
+    }
+
+    /// A folder's icon in the accent, a file's in the icon colour.
+    pub(super) fn icon(self, t: &Theme, is_dir: bool) -> Hsla {
+        self.mark(
+            t,
+            if is_dir {
+                Mark::Status(Status::Accent)
+            } else {
+                Mark::Icon
+            },
+        )
+    }
+
+    /// The name of a row a delete would remove.
+    pub(super) fn doomed(self, t: &Theme) -> Hsla {
+        self.text(t, Text::Plain(Status::Danger))
+    }
+
+    /// A size or a date.
+    pub(super) fn detail(self, t: &Theme) -> Hsla {
+        let [rest, pointed, _] = self.surfaces();
+        t.text_on_hover(Text::Secondary, rest, pointed)
+    }
+
+    /// A size or a date under an upload: secondary, and main on a picked row, where the
+    /// upload tint under the active fill leaves secondary short of 4.5:1 in light.
+    pub(super) fn detail_on_upload(self, t: &Theme) -> Hsla {
+        let [_, _, upload] = self.surfaces();
+        t.text_on(
+            if self.picked {
+                Text::Main
+            } else {
+                Text::Secondary
+            },
+            upload,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::tests::every_look;
+    use crate::theme::{contrast_ratio, flatten, rgb_u32};
+
+    fn ratio(t: &Theme, color: Hsla, on: Surface) -> f32 {
+        let under = t.fill(on);
+        contrast_ratio(rgb_u32(flatten(color, under)), rgb_u32(under))
+    }
+
+    #[test]
+    fn a_rows_size_and_date_hold_under_an_upload_picked_or_not() {
+        for t in every_look() {
+            for picked in [true, false] {
+                let row = Row { picked };
+                let [_, _, upload] = row.surfaces();
+                let r = ratio(&t, row.detail_on_upload(&t), upload);
+                assert!(r >= 4.5, "{:?} picked {picked}: {r:.2}", t.look());
+            }
+        }
+    }
+
+    #[test]
+    fn a_picked_rows_icons_and_doomed_name_hold_under_an_upload() {
+        for t in every_look() {
+            let row = Row { picked: true };
+            let upload = on(Fill::UploadPicked);
+            for is_dir in [true, false] {
+                let r = ratio(&t, row.icon(&t, is_dir), upload);
+                assert!(r >= 3.0, "{:?} dir {is_dir}: {r:.2}", t.look());
+            }
+            let r = ratio(&t, row.doomed(&t), upload);
+            assert!(r >= 4.5, "{:?}: {r:.2}", t.look());
+        }
+    }
+}
