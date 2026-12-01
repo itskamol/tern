@@ -57,7 +57,9 @@ impl Keeper {
     /// Re-seals the vault file under `new` off the UI thread, in order with other writes, then
     /// updates what holds the old passphrase: the PIN's sealed copy is deleted and the Keychain
     /// item, if the opt-in is on, is written. The vault is kept open under `new` even when a copy
-    /// could not be updated; [`Rekeyed::stale`] names those. `None` when there is no vault file.
+    /// could not be updated; [`Rekeyed::stale`] names those. A lock that comes in while the
+    /// change runs keeps the vault shut: the file and the copies are under `new` all the same.
+    /// `None` when there is no vault file.
     pub fn change_passphrase(
         current: SecretString,
         new: SecretString,
@@ -65,6 +67,7 @@ impl Keeper {
     ) -> Option<Task<Result<Rekeyed, VaultError>>> {
         let k = cx.global_mut::<Self>();
         let path = k.path.clone()?;
+        let since = k.locks;
         k.ticket += 1;
         let ticket = k.ticket;
         let written = Arc::clone(&k.written);
@@ -76,13 +79,14 @@ impl Keeper {
         });
         Some(carry_out(
             work,
-            |sealed, cx| sealed.map(|vault| Self::rekeyed(vault, cx)),
+            move |sealed, cx| sealed.map(|vault| Self::rekeyed(vault, since, cx)),
             || Err(VaultError::Io(std::io::ErrorKind::Interrupted.into())),
             cx,
         ))
     }
 
-    fn rekeyed(vault: Vault, cx: &mut App) -> Rekeyed {
+    /// `since` is the lock count when the change began.
+    fn rekeyed(vault: Vault, since: u64, cx: &mut App) -> Rekeyed {
         let k = cx.global_mut::<Self>();
         k.keychain_current = false;
         let mut done = Rekeyed::default();
@@ -98,7 +102,14 @@ impl Keeper {
                 ));
             }
         }
-        match Self::put_keeping_copy(vault, cx) {
+        // A lock came in while the change ran: the vault is not opened again, and the copy this
+        // drops is wiped. A vault open at the end (unlocked again meanwhile) is replaced as ever.
+        let stored = if k.locks != since && k.open.is_none() {
+            k.store_copy(&vault)
+        } else {
+            Self::put_keeping_copy(vault, cx)
+        };
+        match stored {
             Err(e) => done
                 .stale
                 .push(format!("the Keychain still holds the old passphrase ({e})")),

@@ -379,23 +379,29 @@ impl Keeper {
     fn put_keeping_copy(vault: Vault, cx: &mut App) -> Result<(), String> {
         let k = cx.global_mut::<Self>();
         let was_closed = k.open.is_none();
-        let stored = if store_due(
-            k.keychain,
-            k.keychain_current,
-            k.gate.refused,
-            k.gate.busy(),
-        ) {
-            k.store
-                .store_passphrase(vault.passphrase())
-                .inspect(|()| k.keychain_current = true)
-        } else {
-            Ok(())
-        };
+        let stored = k.store_copy(&vault);
         k.open = Some(vault);
         if was_closed {
             Self::emit(VaultTransition::Unlocked, cx);
         }
         stored
+    }
+
+    /// Writes `vault`'s passphrase to the Keychain when that is due: the opt-in is on, the item
+    /// is not current, and a refusal or a read in flight does not make a second dialog.
+    fn store_copy(&mut self, vault: &Vault) -> Result<(), String> {
+        if store_due(
+            self.keychain,
+            self.keychain_current,
+            self.gate.refused,
+            self.gate.busy(),
+        ) {
+            self.store
+                .store_passphrase(vault.passphrase())
+                .inspect(|()| self.keychain_current = true)
+        } else {
+            Ok(())
+        }
     }
 
     /// Keeps a vault opened or created away from the keeper (a typed passphrase, a new vault),
