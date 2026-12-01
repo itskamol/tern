@@ -452,6 +452,8 @@ fn row(
 
 /// zeron's footer: a pill on the left (here: sync) and the settings gear on the right.
 fn footer(pill: &SyncPill, t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    // The pill takes its hover fill under the pointer; its word and icon are asked there.
+    let sync_hover = Surface::on(Ground::Window, SurfaceFill::SyncHover);
     div()
         .px(px(8.))
         .py(px(8.))
@@ -473,7 +475,7 @@ fn footer(pill: &SyncPill, t: &Theme, cx: &mut Context<Shell>) -> impl IntoEleme
                 .rounded(px(8.))
                 .text_size(px(13.))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(t.text_on(Text::SyncWord, Surface::WINDOW))
+                .text_color(t.text_on(Text::SyncWord, sync_hover))
                 .hover_fade(
                     "footer-sync",
                     gpui::transparent_black(),
@@ -483,7 +485,7 @@ fn footer(pill: &SyncPill, t: &Theme, cx: &mut Context<Shell>) -> impl IntoEleme
                 .child(
                     icon(icons::CLOUD)
                         .size(px(16.))
-                        .text_color(t.text_on(Text::Icon, Surface::WINDOW)),
+                        .text_color(t.text_on(Text::Icon, sync_hover)),
                 )
                 .child("Sync")
                 .when_some(pill.dot, |el, dot| {
@@ -519,12 +521,19 @@ pub fn icon_button(
         .items_center()
         .justify_center()
         .rounded(px(6.))
-        .hover_fade(key, gpui::transparent_black(), t.ink(0.11))
+        .hover_fade(
+            key,
+            gpui::transparent_black(),
+            t.layer(SurfaceFill::Control),
+        )
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             icon(path)
                 .size(px(crate::theme::fit(box_size, icon_size)))
-                .text_color(t.text_on(Text::Icon, Surface::WINDOW)),
+                .text_color(t.text_on(
+                    Text::Icon,
+                    Surface::on(Ground::Window, SurfaceFill::Control),
+                )),
         )
 }
 

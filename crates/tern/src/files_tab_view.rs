@@ -112,6 +112,7 @@ impl FilesView {
         let p = &self.panels[side];
         let active = self.active == side;
         let ready = p.state == State::Ready;
+        let under_pointer = Surface::on(Ground::Terminal, Fill::Active);
         let header = div()
             .flex_none()
             .px(px(10.))
@@ -133,20 +134,20 @@ impl FilesView {
                     .rounded(px(7.))
                     .cursor_pointer()
                     .text_size(px(13.))
-                    .hover(|s| s.bg(t.row_active))
+                    .hover(|s| s.bg(t.layer(Fill::Active)))
                     .child(
                         icon(match p.target {
                             Target::Mac => icons::HOME,
                             Target::Host(_) => icons::SERVER,
                         })
                         .size(px(14.))
-                        .text_color(t.text_on(Text::Icon, Surface::TERMINAL)),
+                        .text_color(t.text_on(Text::Icon, under_pointer)),
                     )
                     .child(div().truncate().child(SharedString::from(p.target.label())))
                     .child(
                         icon(icons::CHEVRON_RIGHT)
                             .size(px(12.))
-                            .text_color(t.text_on(Text::Mark, Surface::TERMINAL)),
+                            .text_color(t.text_on(Text::Mark, under_pointer)),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(side, cx))),
             );
@@ -353,6 +354,11 @@ impl FilesView {
         targets.extend(self.hosts.iter().map(|h| Target::Host(h.alias.clone())));
         let item = |ix: usize, target: Target| {
             let picked = self.panels[side].target == target;
+            // Asked on the fill the row has when picked or under the pointer.
+            let surface = Surface::on(
+                Ground::Popup,
+                if picked { Fill::Active } else { Fill::Hover },
+            );
             div()
                 .id(("files-source-item", side * 1000 + ix))
                 .h(px(26.))
@@ -362,15 +368,16 @@ impl FilesView {
                 .gap(px(8.))
                 .cursor_pointer()
                 .text_size(px(12.))
-                .hover(|s| s.bg(t.row_hover))
-                .when(picked, |el| el.bg(t.row_active))
+                .text_color(t.text_on(Text::Main, surface))
+                .hover(|s| s.bg(t.layer(Fill::Hover)))
+                .when(picked, |el| el.bg(t.layer(Fill::Active)))
                 .child(
                     icon(match target {
                         Target::Mac => icons::HOME,
                         Target::Host(_) => icons::SERVER,
                     })
                     .size(px(14.))
-                    .text_color(t.text_on(Text::Icon, Surface::POPUP)),
+                    .text_color(t.text_on(Text::Icon, surface)),
                 )
                 .child(div().truncate().child(SharedString::from(target.label())))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -473,11 +480,11 @@ impl FilesView {
                         vec![e.clone()]
                     },
                 };
-                let surface = if selected {
-                    Surface::on(Ground::Terminal, Fill::Active)
-                } else {
-                    Surface::TERMINAL
-                };
+                // Asked on the fill the row has when picked or under the pointer.
+                let surface = Surface::on(
+                    Ground::Terminal,
+                    if selected { Fill::Active } else { Fill::Hover },
+                );
                 let secondary = t.text_on(Text::Secondary, surface);
 
                 div()

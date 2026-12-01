@@ -38,8 +38,14 @@ fn ground(t: &Theme, g: Ground) -> Hsla {
 /// The fill a stacked fill's layer is laid over: the spec's list, not the theme's code.
 fn below(fill: Fill) -> Option<Fill> {
     match fill {
-        Fill::CardField | Fill::SettingsSearchHit | Fill::SegmentPicked => Some(Fill::Card),
+        Fill::CardField
+        | Fill::SettingsSearchHit
+        | Fill::SegmentPicked
+        | Fill::Button
+        | Fill::ButtonHover
+        | Fill::ButtonSelected => Some(Fill::Card),
         Fill::Badge => Some(Fill::Active),
+        Fill::ClipboardControl => Some(Fill::ClipboardRow),
         Fill::HoverBadge => Some(Fill::Hover),
         _ => None,
     }
@@ -87,12 +93,8 @@ fn solid(style: &gpui::StyleRefinement) -> Hsla {
         .expect("a solid background")
 }
 
-fn ink_of(t: &Theme, alpha: f32) -> Hsla {
-    t.ink(alpha)
-}
-
 fn is_ink_at(t: &Theme, painted: Hsla, alpha: f32) -> bool {
-    let ink = ink_of(t, alpha);
+    let ink = t.ink(alpha);
     rgb(painted) == rgb(ink) && (painted.a - alpha).abs() < 1e-4
 }
 

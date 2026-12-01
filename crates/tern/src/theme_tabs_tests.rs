@@ -124,13 +124,13 @@ fn menu_row_keeps_its_strength_and_destructive_row_holds_aa_under_the_pointer() 
             );
         }
     }
-    // Minimality: in light, fewer than 3 steps (15%) toward main fails 4.5:1 on at least one
-    // surface listed for danger, and 3 steps is the first that holds on all of them.
+    // Minimality: in light, fewer than 5 steps (25%) toward main fails 4.5:1 on at least one
+    // surface listed for danger, and 5 steps is the first that holds on all of them.
     let light = Theme::zeron_light();
     let danger_surfaces: Vec<Surface> = Surface::all()
         .filter(|s| s.texts().contains(&Text::Plain(Status::Danger)))
         .collect();
-    for steps in 0..3 {
+    for steps in 0..5 {
         let candidate = rgb_of(flatten(
             light.text.opacity(steps as f32 * 0.05),
             light.danger,
@@ -146,8 +146,8 @@ fn menu_row_keeps_its_strength_and_destructive_row_holds_aa_under_the_pointer() 
         Text::Plain(Status::Danger),
         Surface::on(Ground::Popup, Fill::Active),
     ));
-    let three_steps = rgb_of(flatten(light.text.opacity(0.15), light.danger));
-    assert_eq!(chosen, three_steps);
+    let five_steps = rgb_of(flatten(light.text.opacity(0.25), light.danger));
+    assert_eq!(chosen, five_steps);
 }
 
 #[test]

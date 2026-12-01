@@ -302,10 +302,16 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(10.))
+                    // A live row takes the active fill under the pointer: its name is asked there.
                     .when(live, |el| {
-                        el.cursor_pointer().hover(|s| s.bg(t.row_active)).on_click(
-                            cx.listener(move |s, _, _, cx| s.toggle_broadcast_target(ix, cx)),
-                        )
+                        el.cursor_pointer()
+                            .text_color(
+                                t.text_on(Text::Main, Surface::on(Ground::Popup, Fill::Active)),
+                            )
+                            .hover(|s| s.bg(t.layer(Fill::Active)))
+                            .on_click(
+                                cx.listener(move |s, _, _, cx| s.toggle_broadcast_target(ix, cx)),
+                            )
                     })
                     .child(
                         div()
@@ -366,13 +372,12 @@ impl Shell {
                     .py(px(6.))
                     .rounded(px(7.))
                     .cursor_pointer()
-                    .text_color(t.text_on(Text::Plain(TextStatus::Danger), Surface::POPUP))
-                    .hover(|s| {
-                        s.bg(t.row_active).text_color(t.text_on(
-                            Text::Plain(TextStatus::Danger),
-                            Surface::on(Ground::Popup, Fill::Active),
-                        ))
-                    })
+                    // Asked on the active fill it is painted on under the pointer.
+                    .text_color(t.text_on(
+                        Text::Plain(TextStatus::Danger),
+                        Surface::on(Ground::Popup, Fill::Active),
+                    ))
+                    .hover(|s| s.bg(t.layer(Fill::Active)))
                     .on_click(cx.listener(|s, _, _, cx| s.stop_broadcast(cx)))
                     .child("Stop broadcasting"),
             );

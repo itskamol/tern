@@ -117,16 +117,27 @@ fn an_idle_dot_is_the_faint_colour_at_full_strength() {
 }
 
 #[test]
-fn an_idle_dot_holds_three_to_one_on_the_sidebar_and_on_a_filled_row() {
+fn an_idle_dot_holds_three_to_one_on_every_surface_a_dot_is_drawn_on() {
     for t in palettes() {
         let dot = Look::of(Dot::Idle, &t).color;
-        // A row is drawn on the shell, or on the fill of the Host with the keyboard.
+        // A sidebar row is on the shell, or on the fill of the Host with the keyboard; a Tab's
+        // dots are on the shell, the hover fill under the pointer or the active fill; the
+        // status line's dot is on the terminal background.
         for (what, surface) in [
             ("the shell", t.shell),
             (
                 "a filled row",
                 t.fill(Surface::on(Ground::Window, Fill::Filled)),
             ),
+            (
+                "a Tab under the pointer",
+                t.fill(Surface::on(Ground::Window, Fill::Hover)),
+            ),
+            (
+                "the active Tab",
+                t.fill(Surface::on(Ground::Window, Fill::Active)),
+            ),
+            ("the status line", t.fill(Surface::TERMINAL)),
         ] {
             let ratio = contrast_ratio(rgb_of(flatten(dot, surface)), rgb_of(surface));
             assert!(ratio >= 3.0, "light {} on {what}: {ratio}", t.light);

@@ -58,8 +58,8 @@ pub(crate) fn action(
                 .text_color(t.text_on(Text::OnAccent, Surface::on(on.ground, Fill::Accent)))
         })
         .when(!primary, |el| {
-            el.text_color(t.text_on(Text::Main, on))
-                .hover(|s| s.bg(t.row_hover))
+            el.text_color(t.text_on(Text::Main, Surface::on(on.ground, Fill::Hover)))
+                .hover(|s| s.bg(t.layer(Fill::Hover)))
         })
         .child(label.into())
 }
@@ -86,11 +86,11 @@ pub(crate) fn icon_button(id: String, glyph: &'static str, t: &Theme) -> gpui::S
         .justify_center()
         .rounded(px(7.))
         .cursor_pointer()
-        .hover(|s| s.bg(t.row_active))
+        .hover(|s| s.bg(t.layer(Fill::Active)))
         .child(
             icon(glyph)
                 .size(px(15.))
-                .text_color(t.text_on(Text::Icon, Surface::TERMINAL)),
+                .text_color(t.text_on(Text::Icon, Surface::on(Ground::Terminal, Fill::Active))),
         )
 }
 
@@ -116,10 +116,10 @@ pub(crate) fn dotfiles_toggle(
                 Surface::on(Ground::Terminal, Fill::Active),
             )
         } else {
-            t.text_on(Text::Muted, Surface::TERMINAL)
+            t.text_on(Text::Muted, Surface::on(Ground::Terminal, Fill::Hover))
         })
-        .when(shown, |el| el.bg(t.row_active))
-        .hover(|s| s.bg(t.row_hover))
+        .when(shown, |el| el.bg(t.layer(Fill::Active)))
+        .hover(|s| s.bg(t.layer(Fill::Hover)))
         .child("Dotfiles")
 }
 

@@ -214,7 +214,7 @@ impl FilesPanel {
                                 .id("files-panel-clip-route")
                                 .truncate()
                                 .text_size(px(11.))
-                                .text_color(t.text_on(Text::Main, clip_row))
+                                .text_color(t.text_on(Text::Secondary, clip_row))
                                 .hint(route.clone(), &t)
                                 .child(SharedString::from(route)),
                         ),
@@ -235,13 +235,12 @@ impl FilesPanel {
                         .justify_center()
                         .rounded(px(5.))
                         .cursor_pointer()
-                        .hover(|s| s.bg(t.row_hover))
+                        .hover(|s| s.bg(t.layer(Fill::ClipboardControl)))
                         .icon_button("Forget", &t)
-                        .child(
-                            icon(icons::CLOSE)
-                                .size(px(12.))
-                                .text_color(t.text_on(Text::Icon, clip_row)),
-                        )
+                        .child(icon(icons::CLOSE).size(px(12.)).text_color(t.text_on(
+                            Text::Icon,
+                            Surface::on(Ground::Terminal, Fill::ClipboardControl),
+                        )))
                         .on_click(cx.listener(|this, _, _, cx| this.forget_clip(cx))),
                 )
                 .into_any_element(),

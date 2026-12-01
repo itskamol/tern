@@ -152,9 +152,9 @@ impl FilesPanel {
                 .text_size(px(12.))
                 .text_color(t.text_on(
                     if ix == last { Text::Main } else { Text::Muted },
-                    Surface::TERMINAL,
+                    Surface::on(Ground::Terminal, Fill::Hover),
                 ))
-                .hover(|s| s.bg(t.row_hover))
+                .hover(|s| s.bg(t.layer(Fill::Hover)))
                 .child(SharedString::from(c.label))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_path(&path, cx)))
         });
@@ -454,11 +454,11 @@ impl FilesPanel {
                     .map(|m| files_text::modified(m, now))
                     .unwrap_or_default();
                 let group: SharedString = format!("files-panel-row-{ix}").into();
-                let surface = if selected {
-                    Surface::on(Ground::Terminal, Fill::Active)
-                } else {
-                    Surface::TERMINAL
-                };
+                // Asked on the fill the row has when picked or under the pointer.
+                let surface = Surface::on(
+                    Ground::Terminal,
+                    if selected { Fill::Active } else { Fill::Hover },
+                );
                 let secondary = t.text_on(Text::Secondary, surface);
 
                 div()

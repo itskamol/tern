@@ -212,7 +212,8 @@ impl Shell {
                         .cursor_pointer()
                         .invisible()
                         .group_hover(group.clone(), |s| s.visible())
-                        .hover(|s| s.bg(t.ink(0.10)))
+                        // No fill of its own: the danger mark holds 3:1 on the row's fill under
+                        // the pointer, and not on a darker one over it.
                         .on_click(cx.listener(move |s, _, _, cx| s.delete_secret(&trash_key, cx)))
                         .child(icon(icons::TRASH).size(px(16.)).text_color(t.text_on(
                             Text::StatusMark(Status::Danger),
@@ -224,7 +225,7 @@ impl Shell {
                     .id(("vault-entry", ix))
                     .group(group)
                     .rounded(px(8.))
-                    .hover(|s| s.bg(t.row_hover))
+                    .hover(|s| s.bg(t.layer(Fill::CardField)))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |s, e: &MouseDownEvent, _, cx| {
@@ -232,7 +233,14 @@ impl Shell {
                             s.open_vault_menu(menu_key.clone(), e.position, cx);
                         }),
                     )
-                    .child(w::row(&t, ix == 0, title, Some(sub.into()), actions)),
+                    .child(w::row_on(
+                        &t,
+                        Surface::on(Ground::Window, Fill::CardField),
+                        ix == 0,
+                        title,
+                        Some(sub.into()),
+                        actions,
+                    )),
             );
         }
         card

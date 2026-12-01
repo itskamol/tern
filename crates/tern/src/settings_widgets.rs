@@ -190,6 +190,18 @@ pub fn row(
     description: Option<SharedString>,
     control: impl IntoElement,
 ) -> Div {
+    row_on(t, CARD, first, title, description, control)
+}
+
+/// [`row`] whose texts are asked on `on`: a row filled under the pointer asks on that fill.
+pub fn row_on(
+    t: &Theme,
+    on: Surface,
+    first: bool,
+    title: impl Into<SharedString>,
+    description: Option<SharedString>,
+    control: impl IntoElement,
+) -> Div {
     let title: SharedString = title.into();
     let found = with_scope(|s| {
         let description = description.as_deref().unwrap_or_default();
@@ -228,11 +240,11 @@ pub fn row(
                         .text_size(px(13.))
                         .line_height(px(17.))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.text_on(Text::Main, CARD))
+                        .text_color(t.text_on(Text::Main, on))
                         .child(title),
                 )
                 .when_some(description, |el, d| {
-                    el.child(description_text(t, CARD, d).mt(px(1.)))
+                    el.child(description_text(t, on, d).mt(px(1.)))
                 }),
         )
         .child(div().flex_none().child(control))

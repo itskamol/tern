@@ -123,7 +123,7 @@ impl Shell {
                             .text_color(t.text_on(Text::Main, picked))
                     })
                     .when(!selected, |el| {
-                        el.text_color(t.text_on(Text::Muted, at_rest))
+                        el.text_color(t.text_on(Text::Main, at_rest))
                     })
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         shell.update_settings(|st| st.cursor_style = style, cx)

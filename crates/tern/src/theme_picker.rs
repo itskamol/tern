@@ -4,7 +4,7 @@
 //! Moving the highlight previews the scheme on the affected tabs; Enter keeps it, Escape
 //! puts the saved one back. It sets the default scheme, or one host's.
 
-use crate::theme::surface::{Surface, Text};
+use crate::theme::surface::{Fill, Ground, Surface, Text};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -259,6 +259,7 @@ impl Render for ThemePicker {
                         .min_w_0()
                         .truncate()
                         .text_sm()
+                        .text_color(t.text_on(Text::Main, Surface::on(Ground::Popup, Fill::Active)))
                         .child(SharedString::from(choice.label(t.light))),
                 )
         });

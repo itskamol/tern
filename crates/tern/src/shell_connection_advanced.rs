@@ -1,6 +1,6 @@
 //! The connection form's collapsed "Advanced" section, and the rule for when it opens by itself.
 
-use crate::theme::surface::{Status, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -60,7 +60,8 @@ impl Shell {
     ) -> impl IntoElement {
         let t = &self.theme;
         // The header's word and its chevron, on the popup and under the pointer alike.
-        let faint = t.text_on(Text::Secondary, Surface::POPUP);
+        // The header takes the hover fill under the pointer; its texts are asked there.
+        let faint = t.text_on(Text::Secondary, Surface::on(Ground::Popup, Fill::Hover));
         let open = form.advanced_open;
         let header = div()
             .id("form-advanced")
@@ -154,9 +155,12 @@ impl Shell {
                         .py(px(2.))
                         .rounded(px(6.))
                         .text_xs()
-                        .text_color(t.text_on(Text::Plain(Status::Accent), Surface::POPUP))
+                        .text_color(t.text_on(
+                            Text::Plain(Status::Accent),
+                            Surface::on(Ground::Popup, Fill::Hover),
+                        ))
                         .cursor_pointer()
-                        .hover(|s| s.bg(t.row_hover))
+                        .hover(|s| s.bg(t.layer(Fill::Hover)))
                         .on_click(
                             cx.listener(|shell, _, window, cx| shell.add_forward_row(window, cx)),
                         )
@@ -195,9 +199,11 @@ impl Shell {
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(6.))
-                                .text_color(t.text_on(Text::Muted, Surface::POPUP))
+                                .text_color(
+                                    t.text_on(Text::Muted, Surface::on(Ground::Popup, Fill::Hover)),
+                                )
                                 .cursor_pointer()
-                                .hover(|s| s.bg(t.row_hover))
+                                .hover(|s| s.bg(t.layer(Fill::Hover)))
                                 .on_click(cx.listener(move |shell, _, _, cx| {
                                     shell.remove_forward_row(ix, cx)
                                 }))
