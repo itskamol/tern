@@ -5,53 +5,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::stand_in::{StandIn, stand_in};
 use super::*;
 use crate::indicator::Dot;
 use crate::split::{Floor, Rect};
-
-/// A stand-in pane: an id, the host it names and its state. `P(id, host)` makes an Idle one.
-#[derive(Debug)]
-pub(crate) struct P {
-    id: PaneId,
-    host: &'static str,
-    pub(crate) state: Dot,
-}
-
-#[allow(non_snake_case)]
-pub(crate) fn P(id: PaneId, host: &'static str) -> P {
-    P {
-        id,
-        host,
-        state: Dot::Idle,
-    }
-}
-
-impl P {
-    pub(crate) fn at(self, state: Dot) -> P {
-        P { state, ..self }
-    }
-}
-
-impl PartialEq for P {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-    }
-}
-
-impl Paned for P {
-    fn pane_id(&self) -> PaneId {
-        self.id
-    }
-
-    fn host(&self) -> &str {
-        self.host
-    }
-
-    /// Ids from 1000 up stand for a Files tab's pane.
-    fn is_session(&self) -> bool {
-        self.id < 1000
-    }
-}
 
 /// Records every save as "alias,alias|active".
 #[derive(Clone, Default)]
@@ -79,22 +36,22 @@ impl Saves {
     }
 }
 
-fn pane(id: PaneId) -> P {
-    P(id, "host")
+fn pane(id: PaneId) -> StandIn {
+    stand_in(id, "host")
 }
 
-fn set(names: &[&'static str]) -> (TabSet<P>, Saves) {
+fn set(names: &[&'static str]) -> (TabSet<StandIn>, Saves) {
     let saves = Saves::default();
     let mut tabs = TabSet::new(Box::new(saves.clone()), true);
     for name in names {
         let id = tabs.new_pane_id();
-        tabs.open(P(id, name));
+        tabs.open(stand_in(id, name));
     }
     saves.take();
     (tabs, saves)
 }
 
-fn aliases(tabs: &TabSet<P>) -> Vec<&str> {
+fn aliases(tabs: &TabSet<StandIn>) -> Vec<&str> {
     tabs.iter().map(Tab::untitled).collect()
 }
 
@@ -108,7 +65,7 @@ fn near(a: f32, b: f32) {
     assert!((a - b).abs() < 1e-4, "{a} is not {b}");
 }
 
-fn rect(tabs: &TabSet<P>, id: PaneId) -> Rect {
+fn rect(tabs: &TabSet<StandIn>, id: PaneId) -> Rect {
     let (_, r) = *tabs
         .active_tab()
         .unwrap()
@@ -120,7 +77,7 @@ fn rect(tabs: &TabSet<P>, id: PaneId) -> Rect {
 }
 
 /// One tab, panes 1 and 2 side by side; 2 has the keyboard.
-fn side_by_side() -> TabSet<P> {
+fn side_by_side() -> TabSet<StandIn> {
     let (mut tabs, _) = set(&["a"]);
     let id = tabs.new_pane_id();
     tabs.split(1, Direction::Right, pane(id), floor()).unwrap();
@@ -128,7 +85,7 @@ fn side_by_side() -> TabSet<P> {
 }
 
 /// Pane 1 on the left; 2 top right; 3 bottom right.
-fn l_shape() -> TabSet<P> {
+fn l_shape() -> TabSet<StandIn> {
     let mut tabs = side_by_side();
     let id = tabs.new_pane_id();
     tabs.split(2, Direction::Down, pane(id), floor()).unwrap();
@@ -179,10 +136,10 @@ fn close_others_saves_once() {
 #[test]
 fn a_restore_saves_once_and_only_whole() {
     let saves = Saves::default();
-    let mut tabs: TabSet<P> = TabSet::new(Box::new(saves.clone()), true);
+    let mut tabs: TabSet<StandIn> = TabSet::new(Box::new(saves.clone()), true);
     let restored: Vec<_> = ["a", "b", "c"]
         .into_iter()
-        .map(|n| (None, P(tabs.new_pane_id(), n)))
+        .map(|n| (None, stand_in(tabs.new_pane_id(), n)))
         .collect();
     tabs.restore(restored, 9);
     assert_eq!(tabs.active(), 2, "an out-of-range slot is the last tab");
@@ -194,9 +151,9 @@ fn a_restore_saves_once_and_only_whole() {
 #[test]
 fn nothing_is_saved_with_reopen_tabs_off_and_turning_it_on_saves_now() {
     let saves = Saves::default();
-    let mut tabs: TabSet<P> = TabSet::new(Box::new(saves.clone()), false);
+    let mut tabs: TabSet<StandIn> = TabSet::new(Box::new(saves.clone()), false);
     let id = tabs.new_pane_id();
-    tabs.open(P(id, "a"));
+    tabs.open(stand_in(id, "a"));
     tabs.set_title(0, Some("prod".into()));
     assert!(saves.take().is_empty());
     tabs.set_saving(true);
@@ -241,7 +198,7 @@ fn a_split_focuses_the_new_pane_and_closing_it_gives_the_keyboard_back() {
 
 #[test]
 fn a_split_with_no_tab_hands_the_pane_back() {
-    let mut tabs: TabSet<P> = TabSet::new(Box::new(Saves::default()), true);
+    let mut tabs: TabSet<StandIn> = TabSet::new(Box::new(Saves::default()), true);
     assert!(!tabs.can_split(1, Direction::Down, floor()));
     assert_eq!(
         tabs.split(1, Direction::Down, pane(1), floor()),
@@ -440,7 +397,7 @@ fn the_title_follows_the_focused_panes_host_and_counts_the_others() {
     assert_eq!((one.text.as_str(), one.others), ("a", 0));
 
     let id = tabs.new_pane_id();
-    tabs.split(1, Direction::Right, P(id, "db"), floor())
+    tabs.split(1, Direction::Right, stand_in(id, "db"), floor())
         .unwrap();
     let two = tabs.active_tab().unwrap().heading();
     assert_eq!((two.text.as_str(), two.others), ("db", 1));
@@ -449,7 +406,7 @@ fn the_title_follows_the_focused_panes_host_and_counts_the_others() {
     assert_eq!(tabs.active_tab().unwrap().heading().text, "a");
 
     let id = tabs.new_pane_id();
-    tabs.split(1, Direction::Down, P(id, "cache"), floor())
+    tabs.split(1, Direction::Down, stand_in(id, "cache"), floor())
         .unwrap();
     let three = tabs.active_tab().unwrap().heading();
     assert_eq!((three.text.as_str(), three.others), ("cache", 2));
@@ -463,7 +420,7 @@ fn a_name_the_person_gave_wins_over_the_focused_host() {
     let (mut tabs, _) = set(&["a"]);
     tabs.set_title(0, Some("prod".into()));
     let id = tabs.new_pane_id();
-    tabs.split(1, Direction::Right, P(id, "db"), floor())
+    tabs.split(1, Direction::Right, stand_in(id, "db"), floor())
         .unwrap();
     tabs.focus_pane(1);
     assert_eq!(tabs.active_tab().unwrap().heading().text, "prod");
@@ -478,7 +435,7 @@ fn what_a_tab_is_called_without_a_name_is_the_focused_panes_host() {
     let (mut tabs, _) = set(&["a"]);
     tabs.set_title(0, Some("prod".into()));
     let id = tabs.new_pane_id();
-    tabs.split(1, Direction::Right, P(id, "db"), floor())
+    tabs.split(1, Direction::Right, stand_in(id, "db"), floor())
         .unwrap();
     let tab = tabs.active_tab().unwrap();
     assert_eq!(
@@ -491,7 +448,7 @@ fn what_a_tab_is_called_without_a_name_is_the_focused_panes_host() {
 fn closing_the_original_pane_saves_the_remaining_host() {
     let (mut tabs, saves) = set(&["a"]);
     let id = tabs.new_pane_id();
-    tabs.split(1, Direction::Right, P(id, "db"), floor())
+    tabs.split(1, Direction::Right, stand_in(id, "db"), floor())
         .unwrap();
     tabs.focus_pane(1);
     saves.take();
@@ -506,7 +463,7 @@ fn a_split_tab_saves_the_host_each_time_focus_crosses_hosts() {
     tabs.set_title(0, Some("work".into()));
     saves.take();
     let id = tabs.new_pane_id();
-    tabs.split(1, Direction::Right, P(id, "db-01"), floor())
+    tabs.split(1, Direction::Right, stand_in(id, "db-01"), floor())
         .unwrap();
     assert_eq!(saves.take(), ["db-01|0"]);
 
@@ -522,7 +479,7 @@ fn a_single_pane_saves_its_host_in_the_existing_file_format() {
         true,
     );
     let id = tabs.new_pane_id();
-    tabs.open(P(id, "web-01"));
+    tabs.open(stand_in(id, "web-01"));
     tabs.set_title(0, Some("work".into()));
 
     let bytes = std::fs::read(dir.path().join("tabs.json")).unwrap();
@@ -540,7 +497,7 @@ fn a_single_pane_saves_its_host_in_the_existing_file_format() {
 fn what_is_saved_ignores_layout_and_extra_panes() {
     let (mut tabs, saves) = set(&["a"]);
     let id = tabs.new_pane_id();
-    tabs.split(1, Direction::Right, P(id, "db"), floor())
+    tabs.split(1, Direction::Right, stand_in(id, "db"), floor())
         .unwrap();
     saves.take();
     tabs.resize(1, Direction::Right, 0.7, floor());
@@ -549,15 +506,15 @@ fn what_is_saved_ignores_layout_and_extra_panes() {
 }
 
 /// Panes 1, 2 and 3 side by side in one tab; 3 has the keyboard.
-fn three_panes() -> TabSet<P> {
+fn three_panes() -> TabSet<StandIn> {
     let mut tabs = side_by_side();
     let id = tabs.new_pane_id();
     tabs.split(2, Direction::Right, pane(id), floor()).unwrap();
     tabs
 }
 
-fn asking(ids: &'static [PaneId]) -> impl Fn(&P) -> bool {
-    move |p| ids.contains(&p.id)
+fn asking(ids: &'static [PaneId]) -> impl Fn(&StandIn) -> bool {
+    move |p| ids.contains(&p.pane_id())
 }
 
 #[test]
@@ -597,14 +554,14 @@ fn fill_only_looks_at_the_front_tab() {
 #[test]
 fn a_files_tab_is_not_saved_and_the_saved_slot_skips_it() {
     let (mut tabs, saves) = set(&["a", "b"]);
-    tabs.open(P(1000, "Files"));
+    tabs.open(stand_in(1000, "Files"));
     assert_eq!(
         saves.take(),
         ["a,b|1"],
         "in front, it is saved as the tab before it"
     );
     let id = tabs.new_pane_id();
-    tabs.open(P(id, "c"));
+    tabs.open(stand_in(id, "c"));
     assert_eq!(
         saves.take(),
         ["a,b,c|2"],
@@ -630,8 +587,8 @@ fn panes_read_left_to_right_and_top_to_bottom_whatever_order_they_were_made_in()
     tabs.split(1, Direction::Right, pane(right), floor())
         .unwrap();
     let tab = tabs.active_tab().unwrap();
-    let made: Vec<PaneId> = tab.panes().iter().map(|p| p.id).collect();
-    let read: Vec<PaneId> = tab.in_reading_order().iter().map(|p| p.id).collect();
+    let made: Vec<PaneId> = tab.panes().iter().map(|p| p.pane_id()).collect();
+    let read: Vec<PaneId> = tab.in_reading_order().iter().map(|p| p.pane_id()).collect();
     assert_eq!(made, [1, below, right]);
     assert_eq!(read, [1, right, below]);
 }
@@ -721,7 +678,7 @@ fn a_pane_number_is_its_place_in_reading_order_both_ways() {
 }
 
 /// What each Host shows, read the way the window reads a Pane's state.
-fn live(tabs: &TabSet<P>) -> Vec<(Option<Dot>, bool)> {
+fn live(tabs: &TabSet<StandIn>) -> Vec<(Option<Dot>, bool)> {
     let live = crate::host_live::HostLive::of(tabs, |p| Some(p.state));
     ["web", "db"]
         .map(|name| (live.host(name).dot(), live.host(name).has_keyboard()))
@@ -731,9 +688,14 @@ fn live(tabs: &TabSet<P>) -> Vec<(Option<Dot>, bool)> {
 #[test]
 fn a_split_tab_across_two_hosts_lights_each_host_with_its_own_pane() {
     let (mut tabs, _) = set(&[]);
-    tabs.open(P(1, "web").at(Dot::Connected));
-    tabs.split(1, Direction::Right, P(2, "db").at(Dot::Connecting), floor())
-        .unwrap();
+    tabs.open(stand_in(1, "web").at(Dot::Connected));
+    tabs.split(
+        1,
+        Direction::Right,
+        stand_in(2, "db").at(Dot::Connecting),
+        floor(),
+    )
+    .unwrap();
     assert_eq!(
         live(&tabs),
         [(Some(Dot::Connected), false), (Some(Dot::Connecting), true)],

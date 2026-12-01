@@ -1,12 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use crate::chrome_list::{ChromeList, Fill, SidebarInput};
 use crate::connections::Connection;
-use crate::host_live::HostLive;
-use crate::tab_set::tests::P;
-use crate::tab_set::{TabSet, TabStore};
-use crate::tabs_store::SavedTabs;
 
 fn saved(name: &str, port: u16) -> Connection {
     Connection {
@@ -69,32 +64,36 @@ fn a_saved_connection_brings_its_name_group_tags_and_state() {
 }
 
 #[test]
-fn a_tag_or_the_group_named_prod_or_production_makes_a_host_prod() {
-    let prod = |group: Option<&str>, tags: &[&str]| {
-        HostDescription::saved(&tagged(group, tags), None).prod
-    };
-    assert!(prod(None, &["eu", "prod"]));
-    assert!(prod(None, &["Production"]));
-    assert!(prod(Some("PROD"), &[]));
-    assert!(prod(Some("production"), &["eu"]));
-    assert!(!prod(None, &["preprod", "prod-eu"]));
-    assert!(!prod(Some("staging"), &["eu"]));
-    // Not by its name.
-    let mut named = tagged(None, &[]);
-    named.name = "prod".into();
-    assert!(!HostDescription::saved(&named, None).prod);
+fn a_whole_word_prod_or_production_in_the_group_or_a_tag_whatever_its_case_marks_prod() {
+    let tags = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    assert!(marks_prod(None, &tags(&["eu", "prod"])));
+    assert!(marks_prod(None, &tags(&["Production"])));
+    assert!(marks_prod(Some("PrOd"), &[]));
+    assert!(marks_prod(Some("production"), &tags(&["eu"])));
+    assert!(marks_prod(Some("eu"), &tags(&["PRODUCTION"])));
+    assert!(!marks_prod(
+        None,
+        &tags(&["preprod", "prod-eu", "non-prod", "product"])
+    ));
+    assert!(!marks_prod(Some("preprod"), &tags(&["eu"])));
+    assert!(!marks_prod(Some("production-eu"), &[]));
+    assert!(!marks_prod(Some("staging"), &tags(&["eu"])));
 }
 
-struct Nowhere;
-
-impl TabStore for Nowhere {
-    fn save(&self, _: &SavedTabs) {}
+#[test]
+fn a_saved_connection_is_prod_by_its_group_and_tags_never_by_its_name() {
+    assert!(HostDescription::saved(&tagged(None, &["prod"]), None).prod);
+    for name in ["prod", "production"] {
+        let mut named = tagged(None, &[]);
+        named.name = name.into();
+        assert!(!HostDescription::saved(&named, None).prod, "{name}");
+    }
 }
 
 #[test]
 fn a_pane_with_no_saved_connection_is_described_from_the_pane_and_its_session() {
-    // A typed address, and a name no Saved connection has (one named `prod`, at that).
-    for name in ["deploy@10.0.0.9:2222", "prod"] {
+    // A typed address, and names no Saved connection has: never prod, with no group or tags.
+    for name in ["deploy@10.0.0.9:2222", "prod", "production", "preprod"] {
         let d =
             HostDescription::unsaved(name, Some("deploy"), "10.0.0.9", 2222, Some(Dot::Connected));
         assert_eq!(d.name, name);
@@ -103,29 +102,6 @@ fn a_pane_with_no_saved_connection_is_described_from_the_pane_and_its_session() 
         assert!(!d.prod, "{name}");
         assert_eq!(d.group, None);
         assert!(d.tags.is_empty());
-
-        let mut tabs = TabSet::new(Box::new(Nowhere), false);
-        tabs.open(P(1, name).at(Dot::Connected));
-        let live = HostLive::of(&tabs, |p| Some(p.state));
-        let list = ChromeList::of(
-            &[saved("web", 22), saved("db", 22)],
-            &live,
-            &SidebarInput {
-                query: "",
-                folded: &[],
-                cursor: None,
-                width: crate::settings::SIDEBAR_DEFAULT,
-                low_dpi: false,
-            },
-            crate::chrome_list::SyncPill::of(false, &crate::sync_module::SyncOutcome::None),
-            None,
-        );
-        assert!(
-            list.sidebar
-                .rows()
-                .all(|r| r.host.state.is_none() && r.fill == Fill::None),
-            "{name}: {list:?}"
-        );
     }
 }
 

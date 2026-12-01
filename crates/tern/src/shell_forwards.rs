@@ -2,7 +2,7 @@
 //! "Port forwards…" on a tab: the forwards running on that session, each with Stop, and a line
 //! to add another (`-L 8080:db:5432`, `-R …`, `-D 1080`) while connected.
 
-use crate::theme::surface::{Status as TextStatus, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Status as TextStatus, Surface, Text};
 
 use gpui::actions;
 use gpui::{
@@ -32,7 +32,7 @@ pub(super) struct Panels {
 }
 
 pub(super) struct ForwardsPanel {
-    pub(super) tab: TabId,
+    tab: TabId,
     position: Point<Pixels>,
     input: Entity<TextInput>,
     error: Option<String>,
@@ -228,8 +228,11 @@ impl Shell {
                             .py(px(2.))
                             .rounded(px(6.))
                             .cursor_pointer()
-                            .text_color(t.text_on(Text::Plain(TextStatus::Danger), Surface::POPUP))
-                            .hover(|s| s.bg(t.row_active))
+                            .text_color(t.text_on(
+                                Text::Plain(TextStatus::Danger),
+                                Surface::on(Ground::Popup, Fill::Active),
+                            ))
+                            .hover(|s| s.bg(t.layer(Fill::Active)))
                             .on_click(move |_, _, cx| {
                                 session.update(cx, |s, cx| s.stop_forward(id, cx))
                             })
@@ -276,7 +279,7 @@ impl Shell {
             deferred(
                 anchored()
                     .position(panel.position)
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(px(super::tabs_ui::POPOVER_MARGIN))
                     .child(card),
             )
             .priority(2)

@@ -190,6 +190,9 @@ impl Render for CommandHistoryWindow {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let active = self.active_row();
+        // A row takes the active fill under the pointer as well as when picked, so its texts
+        // are asked on that surface.
+        let row_surface = Surface::on(Ground::Popup, Fill::Active);
         let rows = self.entries.iter().take(ROWS).enumerate().map(|(row, e)| {
             div()
                 .id(("history-row", row))
@@ -216,6 +219,7 @@ impl Render for CommandHistoryWindow {
                         .truncate()
                         .font_family(crate::theme::MONO_FONT)
                         .text_size(px(12.5))
+                        .text_color(t.text_on(Text::Main, row_surface))
                         .child(SharedString::from(e.line.clone())),
                 )
                 .when(self.all, |el| {
@@ -223,17 +227,7 @@ impl Render for CommandHistoryWindow {
                         div()
                             .flex_none()
                             .text_xs()
-                            .text_color(t.text_on(
-                                Text::Muted,
-                                Surface::on(
-                                    Ground::Popup,
-                                    if row == active {
-                                        Fill::Active
-                                    } else {
-                                        Fill::None
-                                    },
-                                ),
-                            ))
+                            .text_color(t.text_on(Text::Muted, row_surface))
                             .child(SharedString::from(e.host.clone())),
                     )
                 })
@@ -244,17 +238,7 @@ impl Render for CommandHistoryWindow {
                         .flex()
                         .justify_end()
                         .text_xs()
-                        .text_color(t.text_on(
-                            Text::Secondary,
-                            Surface::on(
-                                Ground::Popup,
-                                if row == active {
-                                    Fill::Active
-                                } else {
-                                    Fill::None
-                                },
-                            ),
-                        ))
+                        .text_color(t.text_on(Text::Secondary, row_surface))
                         .child(SharedString::from(ago(now, e.at))),
                 )
         });

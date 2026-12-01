@@ -198,6 +198,16 @@ fn every_look() -> Vec<Theme> {
         .collect()
 }
 
+/// The ratio each text must hold, stated here and not read from the theme, so a floor lowered
+/// in the theme is caught: 7:1 for main on the window colour, 3:1 for a mark, 4.5:1 for the rest.
+fn required(text: Text, on: Surface) -> f32 {
+    match text {
+        Text::Mark | Text::Icon | Text::StatusMark(_) => 3.0,
+        Text::Main if on == Surface::WINDOW => 7.0,
+        _ => 4.5,
+    }
+}
+
 #[test]
 fn every_listed_text_holds_its_ratio_on_its_surface_in_every_look() {
     let mut short = Vec::new();
@@ -206,7 +216,7 @@ fn every_listed_text_holds_its_ratio_on_its_surface_in_every_look() {
             for &text in surface.texts() {
                 let ratio =
                     contrast_ratio(rgb_of(t.text_on(text, surface)), rgb_of(t.fill(surface)));
-                if ratio < text.floor(surface) {
+                if ratio < required(text, surface) {
                     short.push(format!(
                         "{:?} {text:?} on {surface:?}: {ratio:.2}",
                         t.look()
@@ -217,6 +227,7 @@ fn every_listed_text_holds_its_ratio_on_its_surface_in_every_look() {
     }
     assert!(short.is_empty(), "{}", short.join("\n"));
 }
+
 /// Each channel of `a` within one 8-bit step of `b`: the palette's HSL round trip may land
 /// a channel one step off a value worked out in RGB.
 fn near(a: u32, b: u32) -> bool {
@@ -291,9 +302,11 @@ fn a_status_colour_as_text_takes_the_fewest_five_percent_steps_toward_main() {
     use surface::Status::{Accent, Danger, Success, Warning};
     let light = Theme::zeron_light();
     let shade = |t: &Theme, s| rgb_of(t.text_on(Text::Plain(s), Surface::WINDOW));
-    // Worked out apart from the theme: light danger needs 3 steps, warning and success 2.
+    // Worked out apart from the theme: light danger needs 5 steps (a Settings button under the
+    // pointer, ink 0.09 over a card's 0.045, is its darkest surface: 4.01 at 3 steps, 4.25 at
+    // 4, 4.53 at 5), warning and success 2.
     assert!(
-        near(shade(&light, Danger), 0xc22728),
+        near(shade(&light, Danger), 0xb1282a),
         "{:06x}",
         shade(&light, Danger)
     );

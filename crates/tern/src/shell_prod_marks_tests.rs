@@ -42,14 +42,14 @@ mod tabs {
     use super::*;
     use crate::connections;
     use crate::shell::testing::TestShell;
-    use crate::tabs::{self, TabInfo};
+    use crate::tabs::TabInfo;
 
     /// `names` open as Tabs, in order, on idle Sessions: no dial runs. `connections` are saved.
     fn open(dir: &std::path::Path, saved: &[Connection], names: &[&str]) -> TestShell {
         connections::save(dir, saved).unwrap();
         let mut shell = TestShell::open(dir);
         for name in names {
-            let spec = tern_ssh::ConnectSpec::parse("deploy@10.0.0.1").unwrap();
+            let spec = crate::shell::testing::spec("deploy@10.0.0.1");
             shell.update(|s, window, cx| {
                 s.open_tab(crate::session::Launch::SshIdle(spec), name, window, cx);
             });
@@ -88,8 +88,8 @@ mod tabs {
         let mut shell = open(dir.path(), &catalog(), &["web"]);
         shell.update(|s, _, _| s.tabs.set_title(0, Some("deploys".into())));
         let info = infos(&mut shell).remove(0);
+        assert_eq!(info.label(), "deploys");
         assert!(info.prod);
-        assert_eq!(tabs::tab_label(&info), "deploys, production");
     }
 
     #[test]
@@ -97,7 +97,7 @@ mod tabs {
         let dir = tempfile::tempdir().unwrap();
         let mut shell = open(dir.path(), &catalog(), &["web"]);
         let first = shell.read(|s, _| s.focused_pane().unwrap());
-        let spec = tern_ssh::ConnectSpec::parse("deploy@10.0.0.2").unwrap();
+        let spec = crate::shell::testing::spec("deploy@10.0.0.2");
         shell.update(|s, window, cx| {
             s.split_with(
                 first,
@@ -113,15 +113,31 @@ mod tabs {
     }
 
     #[test]
-    fn a_prod_tab_says_production_straight_after_its_title() {
+    fn a_prod_saved_connection_named_files_marks_no_files_tab() {
         let dir = tempfile::tempdir().unwrap();
-        let mut shell = open(dir.path(), &catalog(), &["web", "staging"]);
-        let labels: Vec<String> = infos(&mut shell).iter().map(tabs::tab_label).collect();
-        assert_eq!(labels, ["web, production", "staging"]);
+        let catalog = [
+            saved("Files", "10.0.0.8", &["prod"]),
+            saved("staging", "10.0.0.6", &[]),
+        ];
+        let mut shell = open(dir.path(), &catalog, &["staging"]);
+        shell.update(|s, window, cx| s.open_files_tab(None, window, cx));
+        shell.update(|s, window, cx| {
+            let list = s.chrome_list(window, cx);
+            assert!(!s.active_host_is_prod(&list), "the status line");
+            let prod: Vec<bool> = s.tab_infos(&list, cx).iter().map(|i| i.prod).collect();
+            assert_eq!(prod, [false, false], "the Tab strip");
+            let source = s.tabs.get(0).unwrap().id;
+            let rows: Vec<bool> = s
+                .broadcast_rows(source, &list, cx)
+                .iter()
+                .map(|r| r.prod)
+                .collect();
+            assert_eq!(rows, [false], "the broadcast list");
+        });
     }
 
     #[test]
-    fn the_title_shortens_to_leave_room_for_the_mark() {
+    fn a_prod_tab_keeps_the_eighteen_characters_a_plain_tab_keeps() {
         let dir = tempfile::tempdir().unwrap();
         let mut shell = open(
             dir.path(),
@@ -129,8 +145,7 @@ mod tabs {
             &["production-database-01"],
         );
         let prod = infos(&mut shell).remove(0);
-        assert_eq!(prod.title(), "pro…base-01");
-        // The same name on a Host that is not prod keeps what it had.
+        assert_eq!(prod.title(), "produ…-database-01");
         let plain = TabInfo {
             prod: false,
             ..prod
@@ -155,7 +170,7 @@ mod broadcast {
         .unwrap();
         let mut shell = TestShell::open(dir);
         for name in names {
-            let spec = tern_ssh::ConnectSpec::parse("deploy@10.0.0.1").unwrap();
+            let spec = crate::shell::testing::spec("deploy@10.0.0.1");
             shell.update(|s, window, cx| {
                 s.open_tab(crate::session::Launch::SshIdle(spec), name, window, cx);
             });
@@ -222,47 +237,6 @@ mod status_line {
     use super::*;
     use crate::connections;
     use crate::shell::testing::TestShell;
-    use crate::statusline;
-    use crate::theme::Theme;
-    use gpui::prelude::*;
-    use gpui::{Context, IntoElement, Render, TestAppContext, VisualTestContext, Window, div};
-
-    /// The status line over a terminal background, as the window draws it.
-    struct Line {
-        prod: bool,
-    }
-
-    impl Render for Line {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let t = Theme::zeron_dark();
-            div().size_full().child(statusline::render(
-                &t,
-                statusline::Address {
-                    label: "deploy@10.0.0.5",
-                    prod: self.prod,
-                },
-                Dot::Connected,
-                None,
-                None,
-                None,
-                t.terminal_background,
-            ))
-        }
-    }
-
-    fn drawn(cx: &mut TestAppContext, prod: bool) -> Option<gpui::Bounds<gpui::Pixels>> {
-        let window = cx.add_window(|_, _| Line { prod });
-        let mut vcx = VisualTestContext::from_window(window.into(), cx);
-        vcx.simulate_resize(gpui::size(gpui::px(600.), gpui::px(100.)));
-        vcx.debug_bounds("status-line-prod")
-    }
-
-    #[gpui::test]
-    fn a_prod_hosts_status_line_draws_the_mark_and_another_does_not(cx: &mut TestAppContext) {
-        let mark = drawn(cx, true).unwrap();
-        assert!(mark.size.width > gpui::px(0.));
-        assert!(drawn(cx, false).is_none());
-    }
 
     #[test]
     fn the_status_line_asks_the_active_tabs_focused_pane_host() {
@@ -277,7 +251,7 @@ mod status_line {
         .unwrap();
         let mut shell = TestShell::open(dir.path());
         for name in ["web", "staging", "scratch"] {
-            let spec = tern_ssh::ConnectSpec::parse("deploy@10.0.0.1").unwrap();
+            let spec = crate::shell::testing::spec("deploy@10.0.0.1");
             shell.update(|s, window, cx| {
                 s.open_tab(crate::session::Launch::SshIdle(spec), name, window, cx);
             });

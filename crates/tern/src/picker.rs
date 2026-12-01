@@ -153,7 +153,7 @@ impl Shell {
     /// opened for a split, else in its Tab.
     pub(crate) fn pick_host(
         &mut self,
-        host: HostEntry,
+        host: &HostEntry,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -163,7 +163,7 @@ impl Shell {
             return self.connect_host(host, window, cx);
         };
         if let Some(pane) = self.focused_pane() {
-            self.split_with_host(pane, side, &host, window, cx);
+            self.split_with_host(pane, side, host, window, cx);
         }
     }
 
@@ -204,7 +204,7 @@ impl Shell {
                     .get(picker.active)
                     .map(|&ix| self.hosts(cx)[ix].clone());
                 if let Some(host) = chosen {
-                    return self.pick_host(host, window, cx);
+                    return self.pick_host(&host, window, cx);
                 }
                 self.close_picker(window, cx);
                 let text = query.trim();
@@ -249,6 +249,8 @@ pub fn render(
     let active = picker.active.min(matches.len().saturating_sub(1));
     let rows = matches.iter().enumerate().map(|(row, &ix)| {
         let host = &hosts[ix];
+        // The row picks the Host it was drawn for, found by its name, not by its place.
+        let name = host.name.clone();
         div()
             .id(("pick", row))
             .role(Role::Button)
@@ -269,8 +271,8 @@ pub fn render(
             )
             .when(row == active, |el| el.bg(t.row_active))
             .on_click(cx.listener(move |shell, _, window, cx| {
-                if let Some(host) = shell.hosts(cx).get(ix).cloned() {
-                    shell.pick_host(host, window, cx);
+                if let Some(host) = shell.hosts(cx).iter().find(|h| h.alias == name).cloned() {
+                    shell.pick_host(&host, window, cx);
                 }
             }))
             .child(

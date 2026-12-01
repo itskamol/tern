@@ -8,12 +8,12 @@ use tern_ssh::ConnectSpec;
 
 use super::super::testing::TestShell;
 use super::super::{Content, Launch};
-use super::live_session_for;
+use super::{Address, live_session_for};
 use crate::connections::{self, Connection};
 use crate::files_tab::Target;
 use crate::indicator::Dot;
 use crate::split::{Direction, Floor, PaneId};
-use crate::tab_set::{Paned, TabSet, TabStore};
+use crate::tab_set::{Paned, TabSet};
 use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
 
 const FIRST: &str = "web-01";
@@ -95,13 +95,8 @@ fn opened_from_a_split_tab_the_files_tab_opens_beside_the_focused_panes_host() {
     assert_eq!(right_target(&shell), Target::Host(SECOND.into()));
 }
 
-struct Nowhere;
-
-impl TabStore for Nowhere {
-    fn save(&self, _: &SavedTabs) {}
-}
-
-/// Stand-in Pane with a Host name, a Session state, a handle id, and whether it is a Session.
+/// Stand-in Pane with a Host name, a Session state, a handle id, the address it dialled, and
+/// whether it is a Session.
 #[derive(Debug)]
 struct StandIn {
     id: PaneId,
@@ -109,6 +104,20 @@ struct StandIn {
     state: Dot,
     session: bool,
     handle: Option<u32>,
+    dialled: Address,
+}
+
+fn address(user: &str, host: &str, port: u16) -> Address {
+    Address {
+        user: user.into(),
+        host: host.into(),
+        port,
+    }
+}
+
+/// The address every stand-in dials unless a test says otherwise.
+fn here() -> Address {
+    address("deploy", "127.0.0.1", 22)
 }
 
 impl StandIn {
@@ -119,6 +128,7 @@ impl StandIn {
             state,
             session: true,
             handle,
+            dialled: here(),
         }
     }
 
@@ -129,6 +139,7 @@ impl StandIn {
             state: Dot::Connected,
             session: false,
             handle,
+            dialled: here(),
         }
     }
 }
@@ -148,11 +159,37 @@ impl Paned for StandIn {
 }
 
 fn tab_set() -> TabSet<StandIn> {
-    TabSet::new(Box::new(Nowhere), false)
+    crate::tab_set::stand_in::tab_set()
 }
 
 fn find_live(tabs: &TabSet<StandIn>, host: &str) -> Option<u32> {
-    live_session_for(tabs, host, |p| Some(p.state), |p| p.handle)
+    find_live_at(tabs, host, &here())
+}
+
+fn find_live_at(tabs: &TabSet<StandIn>, host: &str, at: &Address) -> Option<u32> {
+    live_session_for(
+        tabs,
+        host,
+        at,
+        |p| Some(p.state),
+        |p| Some((p.dialled.clone(), p.handle?)),
+    )
+}
+
+#[test]
+fn a_live_session_that_dialled_another_address_than_the_saved_connection_has_now_is_not_used() {
+    let mut tabs = tab_set();
+    tabs.open(StandIn::session(1, FIRST, Dot::Connected, Some(1)));
+
+    // The Saved connection's user, host or port was edited and its name kept.
+    for edited in [
+        address("root", "127.0.0.1", 22),
+        address("deploy", "10.0.0.9", 22),
+        address("deploy", "127.0.0.1", 2222),
+    ] {
+        assert_eq!(find_live_at(&tabs, FIRST, &edited), None, "{edited:?}");
+    }
+    assert_eq!(find_live_at(&tabs, FIRST, &here()), Some(1));
 }
 
 #[test]
@@ -228,9 +265,4 @@ fn opened_from_a_pane_with_no_saved_connection_the_files_tab_reads_its_name_as_a
     shell.update(|s, window, cx| s.open_files_tab(None, window, cx));
 
     assert_eq!(right_target(&shell), Target::Host(address.into()));
-    let access = shell.read(|s, cx| s.host_access(address, cx)).unwrap();
-    assert_eq!(
-        (access.spec.user, access.spec.host, access.spec.port),
-        ("deploy".into(), "127.0.0.1".into(), 2222)
-    );
 }

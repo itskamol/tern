@@ -261,6 +261,8 @@ pub(crate) fn open_main_window_in(
                 update_subs: Vec::new(),
                 _clock: None,
                 config_dir,
+                session_logs: crate::session_log::directory(),
+                read_address: tern_ssh::ConnectSpec::parse,
             };
             shell._subs = vec![
                 cx.subscribe(
@@ -344,6 +346,12 @@ pub struct Shell {
     focus: FocusHandle,
     /// The configuration folder this window and its stores were given; `None` when there is none.
     config_dir: Option<PathBuf>,
+    /// Where a session log the person starts is written: the log directory's `sessions`
+    /// folder, a test's own folder under `TestShell`. `None` when there is no home directory.
+    session_logs: Option<PathBuf>,
+    /// How a name that is no Saved connection's is read as an address: `~/.ssh/config` and
+    /// `user@host:port`, or under `TestShell` the address alone, so no test reads the config.
+    read_address: fn(&str) -> tern_ssh::Result<tern_ssh::ConnectSpec>,
     settings: Settings,
     theme: Theme,
     form: Option<connections_ui::ConnectionForm>,
@@ -638,12 +646,13 @@ impl Shell {
         self.picker.as_mut()
     }
 
-    pub(super) const COULD_NOT_OPEN: &str = "Could not open that";
-
     fn fail(&mut self, error: String, cx: &mut Context<Self>) {
         tracing::warn!(error = %error, "connect_target_invalid");
         if self.tabs.active_tab().is_some() {
-            self.alert_failed(format!("{}: {error}", Self::COULD_NOT_OPEN), cx);
+            self.alert_failed(
+                format!("{}: {error}", crate::start_page::COULD_NOT_OPEN),
+                cx,
+            );
         } else {
             self.error = Some(error);
             cx.notify();

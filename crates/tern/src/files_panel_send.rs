@@ -250,6 +250,8 @@ impl FilesPanel {
         };
         let here = self.model.dir().map(|d| d.cwd.as_str());
         let targets = self.model.send_targets(here);
+        // A row takes the active fill under the pointer; its texts are asked there.
+        let row_surface = Surface::on(Ground::Popup, Fill::Active);
         let item =
             |id: (&'static str, usize), glyph: &'static str, host: String, folder: String| {
                 div()
@@ -270,7 +272,7 @@ impl FilesPanel {
                         icon(glyph)
                             .size(px(16.))
                             .flex_none()
-                            .text_color(t.text_on(Text::Icon, Surface::POPUP)),
+                            .text_color(t.text_on(Text::Icon, row_surface)),
                     )
                     .child(
                         div()
@@ -280,7 +282,7 @@ impl FilesPanel {
                             .child(
                                 div()
                                     .text_size(px(11.))
-                                    .text_color(t.text_on(Text::Secondary, Surface::POPUP))
+                                    .text_color(t.text_on(Text::Secondary, row_surface))
                                     .truncate()
                                     .child(SharedString::from(folder)),
                             ),
@@ -412,18 +414,13 @@ pub(crate) fn send_button(
         .justify_center()
         .rounded(px(5.))
         .bg(if selected { t.row_active } else { t.row_hover })
-        .hover(|s| s.bg(t.border))
+        // Under the pointer the active fill, which its icon is asked on.
+        .hover(|s| s.bg(t.layer(Fill::Active)))
         .icon_button("Send to\u{2026}", t)
         .child(
             icon(icons::ARROW_UP)
                 .size(px(13.))
-                .text_color(t.text_on(
-                    Text::Icon,
-                    Surface::on(
-                        Ground::Terminal,
-                        if selected { Fill::Active } else { Fill::Hover },
-                    ),
-                ))
+                .text_color(t.text_on(Text::Icon, Surface::on(Ground::Terminal, Fill::Active)))
                 // Solar's arrow-up, turned to point right: the arrow-right of the same set.
                 .with_transformation(gpui::Transformation::rotate(gpui::radians(
                     std::f32::consts::FRAC_PI_2,

@@ -1,12 +1,13 @@
 //! What the main window's chrome lists, opened on a folder the test passes in.
 #![allow(clippy::unwrap_used)]
 
-use crate::chrome_list::{Fill, SyncPill};
+use crate::chrome_list::{RowFill, SyncPill};
 use crate::connections::{self, Connection};
 use crate::host_description::HostDescription;
 use crate::indicator::Dot;
+use crate::shell::hostlist::Recent;
 use crate::shell::testing::TestShell;
-use crate::sync_module::{SyncModule, SyncOutcome};
+use crate::sync_module::{SyncModule, SyncOutcome, SyncState};
 use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
 
 fn saved(name: &str) -> Connection {
@@ -26,10 +27,27 @@ fn tab(name: &str) -> SavedTab {
     }
 }
 
+/// The sidebar's rows, each with its Host and why it is filled.
+fn rows(shell: &mut TestShell) -> Vec<(HostDescription, RowFill)> {
+    shell
+        .update(|s, window, cx| s.chrome_list(window, cx))
+        .sidebar
+        .rows()
+        .map(|row| (row.host.clone(), row.fill))
+        .collect()
+}
+
 #[test]
 fn the_sidebar_lists_each_saved_connection_lit_by_its_own_sessions() {
     let dir = tempfile::tempdir().unwrap();
-    connections::save(dir.path(), &[saved("web"), saved("db"), saved("cache")]).unwrap();
+    let cache = Connection {
+        group: Some("ops".into()),
+        ..saved("cache")
+    };
+    connections::save(dir.path(), &[saved("web"), saved("db"), cache.clone()]).unwrap();
+    let mut recent = Recent::default();
+    recent.touch("cache", 1);
+    recent.save(dir.path()).unwrap();
     SavedTabs {
         tabs: vec![tab("web"), tab("db")],
         active: 1,
@@ -38,24 +56,76 @@ fn the_sidebar_lists_each_saved_connection_lit_by_its_own_sessions() {
     .unwrap();
     let mut shell = TestShell::open(dir.path());
     let list = shell.update(|s, window, cx| s.chrome_list(window, cx));
-    let actual: Vec<(HostDescription, Fill)> = list
-        .sidebar
-        .rows()
-        .map(|row| (row.host.clone(), row.fill))
-        .collect();
     assert_eq!(
-        actual,
+        rows(&mut shell),
         [
             (
                 HostDescription::saved(&saved("web"), Some(Dot::Idle)),
-                Fill::None
+                RowFill::None
             ),
             (
                 HostDescription::saved(&saved("db"), Some(Dot::Idle)),
-                Fill::Keyboard,
+                RowFill::Keyboard,
             ),
-            (HostDescription::saved(&saved("cache"), None), Fill::None),
+            (HostDescription::saved(&cache, None), RowFill::None),
         ]
+    );
+    let group = &list.sidebar.groups[0];
+    assert_eq!((group.name.as_str(), group.rows.len()), ("ops", 1));
+    assert_eq!(group.rows[0].host.name, "cache");
+    assert_eq!(list.start_page, None, "a Tab is open, recent Hosts or not");
+}
+
+#[test]
+fn a_split_tab_across_two_hosts_lights_each_row_by_its_own_pane() {
+    let dir = tempfile::tempdir().unwrap();
+    connections::save(dir.path(), &[saved("web"), saved("db")]).unwrap();
+    SavedTabs {
+        tabs: vec![tab("web")],
+        active: 0,
+    }
+    .save(dir.path())
+    .unwrap();
+    let mut shell = TestShell::open(dir.path());
+    let web = shell.active_session();
+    shell.update(|_, _, cx| web.update(cx, |s, cx| s.connecting_for_test(cx)));
+    shell.update(|s, window, cx| {
+        let pane = s.focused_pane().unwrap();
+        let spec = crate::shell::testing::spec("deploy@10.0.0.1");
+        s.split_with(
+            pane,
+            crate::split::Direction::Right,
+            crate::session::Launch::SshIdle(spec),
+            "db",
+            window,
+            cx,
+        );
+    });
+    assert_eq!(
+        rows(&mut shell),
+        [
+            (
+                HostDescription::saved(&saved("web"), Some(Dot::Connecting)),
+                RowFill::None
+            ),
+            (
+                HostDescription::saved(&saved("db"), Some(Dot::Idle)),
+                RowFill::Keyboard,
+            ),
+        ],
+        "each row its own Pane's dot, the fill on the Host with the keyboard"
+    );
+}
+
+#[test]
+fn the_files_tab_lights_no_saved_connection_named_files() {
+    let dir = tempfile::tempdir().unwrap();
+    connections::save(dir.path(), &[saved("Files")]).unwrap();
+    let mut shell = TestShell::open(dir.path());
+    shell.update(|s, window, cx| s.open_files_tab(None, window, cx));
+    assert_eq!(
+        rows(&mut shell),
+        [(HostDescription::saved(&saved("Files"), None), RowFill::None)]
     );
 }
 
@@ -63,9 +133,13 @@ fn the_sidebar_lists_each_saved_connection_lit_by_its_own_sessions() {
 fn the_window_chrome_list_reflects_the_sync_module_state() {
     let dir = tempfile::tempdir().unwrap();
     let mut shell = TestShell::open(dir.path());
-    let set_sync = |shell: &mut TestShell, busy: bool, outcome: SyncOutcome| {
+    let set_sync = |shell: &mut TestShell, busy: bool, last: SyncOutcome, waiting: bool| {
+        let state = SyncState {
+            last,
+            waiting_for_vault: waiting,
+        };
         shell.update(|_, _, cx| {
-            SyncModule::global(cx).update(cx, |m, cx| m.set_state_for_test(busy, outcome, cx));
+            SyncModule::global(cx).update(cx, |m, cx| m.set_state_for_test(busy, state, cx));
         });
     };
 
@@ -77,7 +151,7 @@ fn the_window_chrome_list_reflects_the_sync_module_state() {
         }
     );
 
-    set_sync(&mut shell, true, SyncOutcome::None);
+    set_sync(&mut shell, true, SyncOutcome::None, false);
     assert_eq!(
         shell.update(|s, w, cx| s.chrome_list(w, cx)).sync_pill,
         SyncPill {
@@ -86,7 +160,7 @@ fn the_window_chrome_list_reflects_the_sync_module_state() {
         }
     );
 
-    set_sync(&mut shell, false, SyncOutcome::WaitingForChoice);
+    set_sync(&mut shell, false, SyncOutcome::WaitingForChoice, false);
     assert_eq!(
         shell.update(|s, w, cx| s.chrome_list(w, cx)).sync_pill,
         SyncPill {
@@ -95,7 +169,12 @@ fn the_window_chrome_list_reflects_the_sync_module_state() {
         }
     );
 
-    set_sync(&mut shell, false, SyncOutcome::Failed("unreachable".into()));
+    set_sync(
+        &mut shell,
+        false,
+        SyncOutcome::Failed("unreachable".into()),
+        false,
+    );
     assert_eq!(
         shell.update(|s, w, cx| s.chrome_list(w, cx)).sync_pill,
         SyncPill {
@@ -104,7 +183,7 @@ fn the_window_chrome_list_reflects_the_sync_module_state() {
         }
     );
 
-    set_sync(&mut shell, false, SyncOutcome::WaitingForVault);
+    set_sync(&mut shell, false, SyncOutcome::None, true);
     assert_eq!(
         shell.update(|s, w, cx| s.chrome_list(w, cx)).sync_pill,
         SyncPill {

@@ -115,7 +115,6 @@ fn selection_t(window: &mut Window, key: String, selected: bool, reduced: bool) 
 fn tab(th: &Theme, selected: bool, t: f32, id: &'static str, hover_key: String) -> Stateful<Div> {
     let surface = Surface::on(Ground::Window, Fill::SettingsNav);
     let base_bg = hover::mix(gpui::transparent_black(), th.layer(surface.fill), t);
-    let text = if selected { Text::Main } else { Text::Muted };
     let hover_bg = if selected {
         base_bg
     } else {
@@ -135,10 +134,21 @@ fn tab(th: &Theme, selected: bool, t: f32, id: &'static str, hover_key: String) 
         .flex_shrink_0()
         .text_size(theme::crisp(13.))
         .when(selected, |el| el.font_weight(FontWeight::MEDIUM))
-        .text_color(th.text_on(text, surface))
+        .text_color(label_color(th, t, &hover_key))
         .bg(hover::blend(&hover_key, base_bg, hover_bg))
         .id(id)
         .on_hover(hover::hover_listener(hover_key.into()))
+}
+
+/// A section's label and icon: muted brightening to main as the selection (`t`) or the pointer
+/// arrives, both ends the theme's colours for the nav's surface.
+fn label_color(th: &Theme, t: f32, hover_key: &str) -> gpui::Hsla {
+    let surface = Surface::on(Ground::Window, Fill::SettingsNav);
+    let (muted, main) = (
+        th.text_on(Text::Muted, surface),
+        th.text_on(Text::Main, surface),
+    );
+    hover::blend(hover_key, hover::mix(muted, main, t), main)
 }
 
 pub(super) fn render(
@@ -218,6 +228,7 @@ pub(super) fn render(
                 reduced,
             );
             let handles = handles.clone();
+            let glyph = label_color(&th, t, &hover_key);
             list = list.child(
                 tab(&th, selected, t, item.id(), hover_key)
                     .role(gpui::Role::Tab)
@@ -238,7 +249,11 @@ pub(super) fn render(
                         }),
                     )
                     .on_click(cx.listener(move |shell, _, _, cx| shell.select_section(item, cx)))
-                    .child(icon(item.icon()).size(px(theme::fit(32., 16.))))
+                    .child(
+                        icon(item.icon())
+                            .size(px(theme::fit(32., 16.)))
+                            .text_color(glyph),
+                    )
                     .child(item.label()),
             );
         }

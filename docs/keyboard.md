@@ -45,6 +45,8 @@ These defaults follow the Commands table in `crates/tern/src/command_rows.rs`. Y
 | Select All | ⌘A | — |
 | Find in terminal | — | Ctrl+Shift+F |
 
+Port forwards, Broadcast input, Session logging, Rename tab and Theme have no default chord: each has its menu bar item, and a chord is given in Settings → Shortcuts.
+
 On Windows and Linux, Fill password is Ctrl+Shift+\\ because Ctrl+\\ alone sends SIGQUIT in a terminal.
 
 ## View shortcuts

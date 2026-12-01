@@ -168,7 +168,7 @@ impl Shell {
     pub(super) fn active_host_is_prod(&self, list: &ChromeList) -> bool {
         self.tabs
             .active_tab()
-            .is_some_and(|tab| list.is_prod(tab.front().host()))
+            .is_some_and(|tab| list.is_prod(tab.front()))
     }
 
     /// Repaints once a second while the active tab is connected, so its session time counts.

@@ -28,26 +28,26 @@ mod tests {
     use super::*;
     use crate::indicator::Dot;
 
-    /// A Host on port 22, described with the state `status`.
-    fn lit(name: &str, host_name: &str, user: Option<&str>, status: Option<Dot>) -> String {
+    /// What VoiceOver reads for a Host on port 22 in the state `status`.
+    fn label_at(name: &str, host_name: &str, user: Option<&str>, status: Option<Dot>) -> String {
         host_label(&HostDescription::unsaved(name, user, host_name, 22, status))
     }
 
     #[test]
     fn a_host_is_read_as_name_then_address_then_status() {
-        let h = |status| lit("web", "10.0.0.5", Some("deploy"), status);
+        let h = |status| label_at("web", "10.0.0.5", Some("deploy"), status);
         assert_eq!(h(None), "web, deploy@10.0.0.5");
         assert_eq!(h(Some(Dot::Connected)), "web, deploy@10.0.0.5, Connected");
     }
 
     #[test]
     fn an_address_that_repeats_the_name_is_not_read_twice() {
-        assert_eq!(lit("web", "web", None, None), "web");
+        assert_eq!(label_at("web", "web", None, None), "web");
     }
 
     #[test]
     fn a_host_that_is_not_connected_says_nothing_about_it() {
-        let h = |status| lit("web", "web", None, status);
+        let h = |status| label_at("web", "web", None, status);
         assert_eq!(h(Some(Dot::Idle)), "web");
         assert_eq!(
             h(Some(Dot::WaitingForInput)),
@@ -57,7 +57,7 @@ mod tests {
 
     #[test]
     fn a_host_is_read_with_the_words_of_its_state() {
-        let h = |status| lit("web", "web", None, status);
+        let h = |status| label_at("web", "web", None, status);
         let words = [
             Dot::Idle,
             Dot::Connecting,

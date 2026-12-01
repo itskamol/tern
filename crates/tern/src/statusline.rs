@@ -8,9 +8,7 @@ use crate::theme::surface::{Status, Surface, Text};
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
-use gpui::{
-    Div, Hsla, InteractiveElement as _, IntoElement, ParentElement, SharedString, Styled, div, px,
-};
+use gpui::{Div, Hsla, IntoElement, ParentElement, SharedString, Styled, div, px};
 
 use crate::indicator::Dot;
 use crate::prod_mark;
@@ -116,14 +114,7 @@ pub fn render(
                         .text_color(t.text_on(Text::Main, Surface::TERMINAL))
                         .child(address.label.to_owned()),
                 )
-                .when(address.prod, |el| {
-                    el.child(
-                        div()
-                            .flex_none()
-                            .debug_selector(|| "status-line-prod".into())
-                            .child(prod_mark::mark(t)),
-                    )
-                }),
+                .when(address.prod, |el| el.child(prod_mark::mark(t))),
         )
         // An Activity (ADR 0002) sits by the host, in the line's own type: quiet, not a banner.
         .when_some(activity, |row, text| {

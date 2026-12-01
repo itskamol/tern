@@ -23,10 +23,13 @@ longer form such as `#[cfg(all(test, unix))] mod`) in any other file.
 
 10. No text colour is made at a draw site (docs/ui.md, Text contrast): no main, muted, faint,
    on-accent or secondary colour given an opacity outside the theme (`theme.rs`,
-   `theme_surface.rs`) and test code, the call wrapped over lines or not; and no `text_color(`
-   that reads a palette colour straight off the theme (`t.muted`, `th.text`, `self.theme.danger`
-   and the like). A text asks `Theme::text_on` for its colour on a named surface, so the
-   theme's contrast test knows it. A colour put in a variable first is not seen. The Agents'
+   `theme_surface.rs`) and test code, the call wrapped over lines or not; and no text colour
+   (the argument of `text_color(`, or a style's `color: Some(..)`) that reads a palette colour
+   off the theme anywhere in it (`t.muted`, `if a { t.muted } else { th.text }`,
+   `self.theme.danger.opacity(0.8)` and the like). A status colour given an opacity is a fill
+   elsewhere (`.bg(t.accent.opacity(0.22))`) and is left alone there. A text asks
+   `Theme::text_on` for its colour on a named surface, so the theme's contrast test knows it.
+   A colour put in a variable first is not seen. The Agents'
    files keep the palette they read and are left out by name; the snackbar and the drag of
    files draw on colours of their own, not the palette's.
 
@@ -48,11 +51,26 @@ TEST_MOD = re.compile(r"\s*(pub(\(\w+\))? )?mod \w+")
 
 # Rule 10: a text colour of the palette, then `.opacity(`, with any spacing or line break between.
 TEXT_OPACITY = re.compile(r"\.(?:text|muted|faint|on_accent|secondary\(\))\s*\.opacity\(")
-# Rule 10: `text_color(` given a palette colour read off the theme, with any spacing between.
-PALETTE_TEXT = re.compile(
-    r"\.text_color\(\s*(?:t|th|theme|self\.theme)\s*\."
-    r"(?:text|muted|faint|on_accent|danger|warning|success|accent)\s*,?\s*\)"
+# Rule 10: where a text colour is given: `text_color(` or a style's `color: Some(`.
+TEXT_COLOUR_AT = re.compile(r"\.text_color\(|\bcolor\s*:\s*Some\(")
+# Rule 10: a palette colour read off the theme, anywhere in a text colour's argument.
+PALETTE_COLOUR = re.compile(
+    r"\b(?:t|th|theme|self\.theme)\s*\.\s*"
+    r"(?:text|muted|faint|on_accent|danger|warning|success|accent)\b(?!\s*\()"
 )
+
+
+def argument(code, open_at):
+    """The text between the parenthesis that opens at `open_at - 1` and the one closing it."""
+    depth = 1
+    for i in range(open_at, len(code)):
+        if code[i] == "(":
+            depth += 1
+        elif code[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return code[open_at:i]
+    return code[open_at:]
 # Where a text colour may be made: the theme, and the Agents' files, which keep the palette.
 TEXT_COLOUR_HOMES = {
     "theme.rs",
@@ -81,7 +99,8 @@ def check_text_colours(path, lines, tests_from):
     ]
     found += [
         f"a text colour is read off the palette at a draw site, not asked on a surface: {path}:{line(m)}"
-        for m in PALETTE_TEXT.finditer(code)
+        for m in TEXT_COLOUR_AT.finditer(code)
+        if PALETTE_COLOUR.search(argument(code, m.end()))
     ]
     return found
 

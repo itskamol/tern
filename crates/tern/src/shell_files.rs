@@ -20,13 +20,33 @@ use crate::statusline;
 use crate::tab_set::{Paned, TabSet};
 use crate::transfers::{self, Finished};
 
+/// Where a Session dials, compared as values so a label's spelling never decides.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Address {
+    pub(super) user: String,
+    pub(super) host: String,
+    pub(super) port: u16,
+}
+
+impl Address {
+    fn of(spec: &ConnectSpec) -> Self {
+        Self {
+            user: spec.user.clone(),
+            host: spec.host.clone(),
+            port: spec.port,
+        }
+    }
+}
+
 /// The first live Session handle for `host` among all Panes of all Tabs, found by the Host's name
-/// through [`HostLive`].
+/// through [`HostLive`], and only from a Session that dialled `at`: a Saved connection edited
+/// while connected keeps its name, and its old dial is not the server it names now.
 fn live_session_for<P: Paned, T>(
     tabs: &TabSet<P>,
     host: &str,
+    at: &Address,
     state: impl Fn(&P) -> Option<Dot>,
-    handle: impl Fn(&P) -> Option<T>,
+    handle: impl Fn(&P) -> Option<(Address, T)>,
 ) -> Option<T> {
     let live = HostLive::of(tabs, state);
     live.host(host)
@@ -37,6 +57,7 @@ fn live_session_for<P: Paned, T>(
                 .find(|t| t.id == *tab_id)
                 .and_then(|t| t.pane(*pane_id))
                 .and_then(&handle)
+                .and_then(|(dialled, h)| (dialled == *at).then_some(h))
         })
 }
 
@@ -89,15 +110,19 @@ impl Shell {
     pub(crate) fn host_access(&self, alias: &str, cx: &App) -> Option<HostAccess> {
         let spec = match Self::saved(cx).hosts().iter().find(|h| h.alias == alias) {
             Some(host) => ConnectSpec::from_host_entry(host),
-            None => ConnectSpec::parse(alias),
+            None => (self.read_address)(alias),
         }
         .ok()?;
         let label = statusline::host_label(&spec.user, &spec.host, spec.port);
         let session = live_session_for(
             &self.tabs,
             alias,
+            &Address::of(&spec),
             |p| p.session().map(|s| s.read(cx).dot()),
-            |p| p.session().and_then(|s| s.read(cx).ssh_handle()),
+            |p| {
+                let session = p.session()?.read(cx);
+                Some((Address::of(session.spec()), session.ssh_handle()?))
+            },
         );
         Some(HostAccess {
             auth: self.auth_for(alias, cx),

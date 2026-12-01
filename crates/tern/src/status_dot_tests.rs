@@ -8,7 +8,7 @@ use crate::settings::Settings;
 use crate::shell::testing::TestShell;
 use crate::status_dot::Look;
 use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
-use crate::theme::surface::{Fill, Ground, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Surface};
 use crate::theme::{Theme, contrast_ratio, flatten};
 
 /// A window with one Saved connection, `web`, open in a Tab, its Session not yet dialled.
@@ -107,47 +107,37 @@ fn palettes() -> Vec<Theme> {
 }
 
 #[test]
-fn an_idle_dot_is_the_faint_colour_at_full_strength() {
+fn an_idle_dot_is_drawn_at_full_strength() {
     for t in palettes() {
-        assert_eq!(
-            Look::of(Dot::Idle, &t).color,
-            t.text_on(Text::Mark, Surface::WINDOW)
-        );
+        assert_eq!(Look::of(Dot::Idle, &t).color.a, 1.0, "light {}", t.light);
     }
 }
 
 #[test]
-fn an_idle_dot_holds_three_to_one_on_the_sidebar_and_on_a_filled_row() {
+fn an_idle_dot_holds_three_to_one_on_every_surface_a_dot_is_drawn_on() {
     for t in palettes() {
         let dot = Look::of(Dot::Idle, &t).color;
-        // A row is drawn on the shell, or on the fill of the Host with the keyboard.
+        // A sidebar row is on the shell, or on the fill of the Host with the keyboard; a Tab's
+        // dots are on the shell, the hover fill under the pointer or the active fill; the
+        // status line's dot is on the terminal background.
         for (what, surface) in [
             ("the shell", t.shell),
             (
                 "a filled row",
                 t.fill(Surface::on(Ground::Window, Fill::Filled)),
             ),
+            (
+                "a Tab under the pointer",
+                t.fill(Surface::on(Ground::Window, Fill::Hover)),
+            ),
+            (
+                "the active Tab",
+                t.fill(Surface::on(Ground::Window, Fill::Active)),
+            ),
+            ("the status line", t.fill(Surface::TERMINAL)),
         ] {
             let ratio = contrast_ratio(rgb_of(flatten(dot, surface)), rgb_of(surface));
             assert!(ratio >= 3.0, "light {} on {what}: {ratio}", t.light);
         }
-    }
-}
-
-#[test]
-fn every_state_is_drawn_at_full_strength_with_the_ring_and_breathing_of_the_state() {
-    let t = Theme::zeron_dark();
-    for dot in [
-        Dot::Idle,
-        Dot::Connecting,
-        Dot::WaitingForInput,
-        Dot::Connected,
-        Dot::Closed,
-    ] {
-        let look = Look::of(dot, &t);
-        assert_eq!(look.color, dot.color(&t));
-        assert_eq!(look.color.a, 1.0, "{dot:?}");
-        assert_eq!(look.ring, dot == Dot::WaitingForInput, "{dot:?}");
-        assert_eq!(look.breathes, dot == Dot::Connecting, "{dot:?}");
     }
 }

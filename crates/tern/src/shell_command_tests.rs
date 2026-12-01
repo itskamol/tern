@@ -53,106 +53,175 @@ fn dispatch<A: gpui::Action>(shell: &mut TestShell, action: A) {
     shell.update(|_, window, cx| window.dispatch_action(Box::new(action), cx));
 }
 
-#[test]
-fn commands_do_nothing_with_no_tab_files_tab_or_settings_except_rename() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut shell = TestShell::open(dir.path());
+/// Port forwards, Broadcast input, Session logging and Theme: the commands of a Session.
+fn dispatch_session_commands(shell: &mut TestShell) {
+    dispatch(shell, OpenPortForwards);
+    dispatch(shell, ToggleBroadcast);
+    dispatch(shell, ToggleSessionLogging);
+    dispatch(shell, OpenThemePicker);
+}
 
-    // No tab open: all five commands do nothing.
-    dispatch(&mut shell, OpenPortForwards);
-    dispatch(&mut shell, ToggleBroadcast);
-    dispatch(&mut shell, ToggleSessionLogging);
-    dispatch(&mut shell, OpenThemePicker);
-    dispatch(&mut shell, RenameTab);
-    shell.read(|s, _| {
-        assert!(s.panels.forwards.is_none());
-        assert!(!s.is_overlay_open(Overlay::Broadcast));
-        assert!(!s.is_overlay_open(Overlay::Theme));
-        assert!(s.renaming.is_none());
-    });
-
-    // Files tab in front: session commands do nothing, Rename Tab renames the Files tab.
-    shell.update(|s, window, cx| s.open_files_tab(None, window, cx));
-    dispatch(&mut shell, OpenPortForwards);
-    dispatch(&mut shell, ToggleBroadcast);
-    dispatch(&mut shell, ToggleSessionLogging);
-    dispatch(&mut shell, OpenThemePicker);
-    shell.read(|s, _| {
-        assert!(s.panels.forwards.is_none());
-        assert!(!s.is_overlay_open(Overlay::Broadcast));
-        assert!(!s.is_overlay_open(Overlay::Theme));
-    });
-    dispatch(&mut shell, RenameTab);
-    assert!(shell.read(|s, _| s.is_renaming(0)));
-    shell.update(|s, window, cx| s.cancel_rename(window, cx));
-
-    // Session tab open, but Settings in the Main area: session commands do nothing, Rename Tab works.
-    let dir2 = tempfile::tempdir().unwrap();
-    seed_two_tabs(dir2.path());
-    let mut shell = TestShell::open(dir2.path());
-    shell.update(|s, window, cx| s.toggle_settings(window, cx));
-    assert!(shell.read(|s, _| s.in_settings()));
-
-    dispatch(&mut shell, OpenPortForwards);
-    dispatch(&mut shell, ToggleBroadcast);
-    dispatch(&mut shell, ToggleSessionLogging);
-    dispatch(&mut shell, OpenThemePicker);
+/// No port forwards panel, broadcast list, theme picker or log came of them.
+fn assert_session_commands_did_nothing(shell: &TestShell) {
     shell.read(|s, cx| {
         assert!(s.panels.forwards.is_none());
         assert!(!s.is_overlay_open(Overlay::Broadcast));
         assert!(!s.is_overlay_open(Overlay::Theme));
-        assert!(!s.tabs[1].session().unwrap().read(cx).is_logging());
+        let logging = s
+            .tabs
+            .iter()
+            .filter_map(|t| t.session())
+            .any(|session| session.read(cx).is_logging());
+        assert!(!logging);
     });
+}
+
+/// The window on `seed_two_tabs`' folder with Settings in the Main area, and the folder.
+fn settings_over_two_tabs() -> (TestShell, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    seed_two_tabs(dir.path());
+    let mut shell = TestShell::open(dir.path());
+    shell.update(|s, window, cx| s.toggle_settings(window, cx));
+    assert!(shell.read(|s, _| s.in_settings()));
+    (shell, dir)
+}
+
+/// The window on `seed_two_tabs`' folder, `beta` in front, and the folder.
+fn two_tabs() -> (TestShell, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    seed_two_tabs(dir.path());
+    (TestShell::open(dir.path()), dir)
+}
+
+#[test]
+fn with_no_tab_open_every_command_does_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+
+    dispatch_session_commands(&mut shell);
     dispatch(&mut shell, RenameTab);
+
+    assert_session_commands_did_nothing(&shell);
+    assert!(shell.read(|s, _| s.renaming.is_none()));
+}
+
+#[test]
+fn with_the_files_tab_in_front_a_sessions_commands_do_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    shell.update(|s, window, cx| s.open_files_tab(None, window, cx));
+
+    dispatch_session_commands(&mut shell);
+
+    assert_session_commands_did_nothing(&shell);
+}
+
+#[test]
+fn with_the_files_tab_in_front_rename_tab_renames_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = TestShell::open(dir.path());
+    shell.update(|s, window, cx| s.open_files_tab(None, window, cx));
+
+    dispatch(&mut shell, RenameTab);
+
+    assert!(shell.read(|s, _| s.is_renaming(0)));
+}
+
+#[test]
+fn with_settings_in_the_main_area_a_sessions_commands_do_nothing() {
+    let (mut shell, _dir) = settings_over_two_tabs();
+
+    dispatch_session_commands(&mut shell);
+
+    assert_session_commands_did_nothing(&shell);
+}
+
+#[test]
+fn with_settings_in_the_main_area_rename_tab_renames_the_active_tab() {
+    let (mut shell, _dir) = settings_over_two_tabs();
+
+    dispatch(&mut shell, RenameTab);
+
     assert!(shell.read(|s, _| s.is_renaming(1)));
 }
 
 #[test]
-fn commands_act_on_active_tab_and_toggle_broadcast_and_logging() {
-    let dir = tempfile::tempdir().unwrap();
-    seed_two_tabs(dir.path());
-    let mut shell = TestShell::open(dir.path());
-    let beta_id = shell.read(|s, _| s.tabs[1].id);
+fn port_forwards_opens_for_the_active_tab() {
+    let (mut shell, _dir) = two_tabs();
 
-    // Port forwards opens for the active tab (beta).
     dispatch(&mut shell, OpenPortForwards);
-    assert_eq!(
-        shell.read(|s, _| s.panels.forwards.as_ref().map(|p| p.tab)),
-        Some(beta_id)
-    );
-    shell.update(|s, window, cx| s.close_forwards_panel(window, cx));
 
-    // Broadcast input opens the picker for beta, and stops broadcasting when already active.
+    assert_eq!(
+        shell.read(|s, _| s.forwards_panel_title()),
+        Some("Port forwards on beta".to_owned())
+    );
+}
+
+#[test]
+fn broadcast_input_opens_the_receiver_list_for_the_active_tab() {
+    let (mut shell, _dir) = two_tabs();
+    let beta = shell.read(|s, _| s.tabs[1].id);
+
     dispatch(&mut shell, ToggleBroadcast);
+
     assert!(shell.read(|s, _| s.is_overlay_open(Overlay::Broadcast)));
     assert_eq!(
         shell.read(|s, _| s.broadcast.as_ref().map(|b| b.source)),
-        Some(beta_id)
+        Some(beta)
     );
-    shell.update(|s, _, cx| s.toggle_broadcast_target(0, cx));
-    assert!(shell.read(|s, _| s.is_broadcasting(beta_id)));
-    dispatch(&mut shell, ToggleBroadcast);
-    assert!(!shell.read(|s, _| s.is_broadcasting(beta_id)));
-    assert!(!shell.read(|s, _| s.is_overlay_open(Overlay::Broadcast)));
+}
 
-    // Session logging starts on beta only, then stops on a second dispatch.
+#[test]
+fn broadcast_input_while_broadcasting_stops_it() {
+    let (mut shell, _dir) = two_tabs();
+    let beta = shell.read(|s, _| s.tabs[1].id);
+    dispatch(&mut shell, ToggleBroadcast);
+    shell.update(|s, _, cx| s.toggle_broadcast_target(0, cx));
+    assert!(shell.read(|s, _| s.is_broadcasting(beta)));
+
+    dispatch(&mut shell, ToggleBroadcast);
+
+    assert!(!shell.read(|s, _| s.is_broadcasting(beta)));
+    assert!(!shell.read(|s, _| s.is_overlay_open(Overlay::Broadcast)));
+}
+
+#[test]
+fn session_logging_starts_on_the_active_tab_only() {
+    let (mut shell, _dir) = two_tabs();
+
     dispatch(&mut shell, ToggleSessionLogging);
+
     shell.read(|s, cx| {
         assert!(!s.tabs[0].session().unwrap().read(cx).is_logging());
         assert!(s.tabs[1].session().unwrap().read(cx).is_logging());
     });
+}
+
+#[test]
+fn session_logging_while_logging_stops_it() {
+    let (mut shell, _dir) = two_tabs();
     dispatch(&mut shell, ToggleSessionLogging);
-    shell.read(|s, cx| {
-        assert!(!s.tabs[1].session().unwrap().read(cx).is_logging());
-    });
 
-    // Rename tab renames the active tab (beta).
+    dispatch(&mut shell, ToggleSessionLogging);
+
+    assert!(!shell.read(|s, cx| s.tabs[1].session().unwrap().read(cx).is_logging()));
+}
+
+#[test]
+fn rename_tab_renames_the_active_tab() {
+    let (mut shell, _dir) = two_tabs();
+
     dispatch(&mut shell, RenameTab);
-    assert!(shell.read(|s, _| !s.is_renaming(0) && s.is_renaming(1)));
-    shell.update(|s, window, cx| s.cancel_rename(window, cx));
 
-    // Theme opens the theme picker for beta.
+    assert!(shell.read(|s, _| !s.is_renaming(0) && s.is_renaming(1)));
+}
+
+#[test]
+fn theme_opens_the_theme_picker_for_the_active_tabs_host() {
+    let (mut shell, _dir) = two_tabs();
+
     dispatch(&mut shell, OpenThemePicker);
+
     assert!(shell.read(|s, _| s.is_overlay_open(Overlay::Theme)));
     let target = shell.read(|s, cx| s.theme_picker().unwrap().read(cx).revert_state().0);
     assert_eq!(target, ThemeTarget::Host("beta".into()));

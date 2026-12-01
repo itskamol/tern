@@ -3,7 +3,7 @@
 //! fuzzy picker and Enter types the chosen command into the active session. The text is
 //! written as typed: only a snippet that ends with a newline runs by itself.
 
-use crate::theme::surface::{Ground, Status, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
 
 use crate::hover::HoverFade as _;
 use gpui::prelude::FluentBuilder;
@@ -252,7 +252,9 @@ impl Shell {
                         .min_w_0()
                         .truncate()
                         .text_xs()
-                        .text_color(t.text_on(Text::Muted, Surface::POPUP))
+                        .text_color(
+                            t.text_on(Text::Muted, Surface::on(Ground::Popup, Fill::Active)),
+                        )
                         .child(SharedString::from(snippets::preview(&s.command))),
                 )
         });
@@ -374,7 +376,7 @@ impl Shell {
                     .child(
                         div()
                             .text_size(px(10.))
-                            .text_color(t.text_on(Text::Secondary, Surface::WINDOW))
+                            .text_color(t.text_on(Text::Secondary, Surface::POPUP))
                             .child(HINT),
                     ),
             );
@@ -403,7 +405,10 @@ impl Shell {
                         if confirming { "Delete?" } else { "Remove" },
                     )
                     .when(confirming, |el| {
-                        el.text_color(t.text_on(Text::Plain(Status::Danger), Surface::WINDOW))
+                        el.text_color(t.text_on(
+                            Text::Plain(Status::Danger),
+                            Surface::on(Ground::Window, Fill::Button),
+                        ))
                     })
                     .on_click(cx.listener(move |s, _, _, cx| s.delete_snippet(ix, cx))),
                 );

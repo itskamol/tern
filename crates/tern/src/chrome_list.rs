@@ -2,13 +2,14 @@
 //! a test asserts what a person sees listed without drawing.
 
 use crate::connections::Connection;
-use crate::host_description::HostDescription;
+use crate::host_description::{HostDescription, shorten};
 use crate::host_live::HostLive;
 use crate::indicator::Dot;
 use crate::prod_mark;
 use crate::sidebar;
 use crate::start_page::StartPage;
-use crate::sync_module::SyncOutcome;
+use crate::sync_module::{SyncOutcome, SyncState};
+use crate::tab_set::Paned;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChromeList {
@@ -63,8 +64,8 @@ pub struct SidebarGroup {
 /// label.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncPill {
-    /// The 6 pt marker drawn after "Sync", or none when the last sync went well, is waiting for
-    /// the vault, or sync was never run.
+    /// The 6 pt marker drawn after "Sync", or none when the last sync went well or sync was
+    /// never run. A wait for the vault draws none of its own and keeps a failure's.
     pub dot: Option<Dot>,
     /// Hover tip and VoiceOver accessibility label.
     pub tip: String,
@@ -74,22 +75,21 @@ impl SyncPill {
     /// First matching state wins: running (accent, breathing), waiting for a choice (still warning
     /// ring), failed (danger); anything else draws no marker.
     #[must_use]
-    pub(crate) fn of(running: bool, outcome: &SyncOutcome) -> Self {
+    pub(crate) fn of(running: bool, state: &SyncState) -> Self {
         let dot = if running {
             Some(Dot::Connecting)
         } else {
-            match outcome {
+            match &state.last {
                 SyncOutcome::WaitingForChoice => Some(Dot::WaitingForInput),
                 SyncOutcome::Failed(_) => Some(Dot::Closed),
                 SyncOutcome::None
                 | SyncOutcome::UpToDate
                 | SyncOutcome::Uploaded
                 | SyncOutcome::Downloaded
-                | SyncOutcome::Merged
-                | SyncOutcome::WaitingForVault => None,
+                | SyncOutcome::Merged => None,
             }
         };
-        let tip = match outcome.sentence() {
+        let tip = match state.sentence() {
             Some(sentence) => format!("Sync, {sentence}"),
             None => "Sync".to_owned(),
         };
@@ -103,10 +103,9 @@ pub struct HostRow {
     /// Index into the Saved connections list (`ChromeList::hosts[ix]`).
     pub ix: usize,
     pub host: HostDescription,
-    pub fill: Fill,
-    /// Inner width this row has to lay out (reduced by the group indent for a grouped row).
-    pub width: f32,
-    /// Row name, shortened once in the middle to what fits beside `address` (at most 26).
+    pub fill: RowFill,
+    /// Row name, shortened once in the middle to what fits beside `address` (at most
+    /// [`NAME_MAX`]).
     pub name: String,
     /// Trailing address text: `short_address`, else bare `host`, else `None`; never cut.
     pub address: Option<String>,
@@ -116,7 +115,7 @@ pub struct HostRow {
 
 /// Why a row is drawn filled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fill {
+pub enum RowFill {
     None,
     /// The Host has the keyboard: the Active tab's Focused pane is on it.
     Keyboard,
@@ -147,10 +146,11 @@ impl ChromeList {
 }
 
 impl ChromeList {
-    /// Whether the Host a Pane is named for is prod. A Pane whose name is no Saved connection's
-    /// has no group and no tags, so it never is.
-    pub fn is_prod(&self, name: &str) -> bool {
-        self.hosts.iter().any(|h| h.name == name && h.prod)
+    /// Whether `pane` is a Session on a prod Host. A Pane whose name is no Saved connection's
+    /// has no group and no tags, so it never is; nor is a Pane that is no Session (the Files
+    /// tab), whatever Saved connection shares its name.
+    pub fn is_prod(&self, pane: &impl Paned) -> bool {
+        pane.is_session() && self.hosts.iter().any(|h| h.name == pane.host() && h.prod)
     }
 }
 
@@ -161,32 +161,31 @@ impl SidebarList {
         live: &HostLive,
         input: &SidebarInput<'_>,
     ) -> Self {
-        let meta_size = sidebar::meta_size(input.low_dpi);
+        let meta_size = meta_size(input.low_dpi);
         let make_row = |ix: usize, pos: usize, grouped: bool| {
             let host = hosts[ix].clone();
             let state = live.host(&host.name);
             let fill = if state.has_keyboard() {
-                Fill::Keyboard
+                RowFill::Keyboard
             } else if input.cursor == Some(pos) {
-                Fill::Selected
+                RowFill::Selected
             } else {
-                Fill::None
+                RowFill::None
             };
-            let width = sidebar::row_inner_width(input.width, grouped);
+            let width = row_inner_width(input.width, grouped);
             // The mark is fitted first: what it takes is not there for the address or the name.
             let beside = if host.prod {
                 (width - prod_mark::room()).max(0.)
             } else {
                 width
             };
-            let address = sidebar::fit_meta(&host, beside, meta_size);
-            let name = sidebar::fit_name(&host.name, beside, address.as_deref(), meta_size);
-            let tip = sidebar::tip(&host, address.as_deref()).map(str::to_owned);
+            let address = fit_meta(&host, beside, meta_size);
+            let name = fit_name(&host.name, beside, address.as_deref(), meta_size);
+            let tip = tip(&host, address.as_deref()).map(str::to_owned);
             HostRow {
                 ix,
                 host,
                 fill,
-                width,
                 name,
                 address,
                 tip,
@@ -259,20 +258,129 @@ impl SidebarList {
     }
 }
 
+/// Layout numbers the sidebar draws a row with and [`row_inner_width`] counts, so the width
+/// budget matches the row.
+pub(crate) const LIST_PAD_X: f32 = 8.;
+pub(crate) const GROUP_INDENT: f32 = 12.;
+pub(crate) const ROW_PAD_X: f32 = 8.;
+pub(crate) const DOT_SLOT: f32 = 13.;
+pub(crate) const ROW_GAP: f32 = 8.;
+/// What a character of a row takes, as a share of its size: in Geist (`assets/fonts/Geist.ttf`)
+/// lower case averages 0.53 em and a digit runs to 0.66, so a row's texts are counted at 0.6.
+/// A name whose glyphs run wider ends in an ellipsis.
+const CHAR_EM: f32 = 0.6;
+/// The most characters a row's name keeps: the sidebar row's 26 from before the chrome list.
+pub(crate) const NAME_MAX: usize = 26;
+
+/// Trailing address text size for the current display density.
+pub(crate) fn meta_size(low_dpi: bool) -> f32 {
+    if low_dpi { 12. } else { 11. }
+}
+
+/// What a row has to lay out: the sidebar less list padding, optional group indent, row padding,
+/// the status dot slot and the two gaps around the name.
+pub(crate) fn row_inner_width(sidebar_width: f32, grouped: bool) -> f32 {
+    let indent = if grouped { GROUP_INDENT } else { 0. };
+    (sidebar_width - 2. * LIST_PAD_X - indent - 2. * ROW_PAD_X - DOT_SLOT - 2. * ROW_GAP).max(0.)
+}
+
+/// The widest the trailing meta may be, as a share of the row's inner width.
+const META_SHARE: f32 = 0.55;
+
+/// The meta that fits in a row `inner` px wide at `size` px text: the address, else the host
+/// without its port, else nothing. An address is never cut, so an IP never loses an octet; the
+/// full text stays in the row's hover tip.
+fn fit_meta(host: &HostDescription, inner: f32, size: f32) -> Option<String> {
+    let budget = inner * META_SHARE;
+    let fits = |s: &str| s.chars().count() as f32 * size * CHAR_EM <= budget;
+    let full = &host.short_address;
+    if full.is_empty() {
+        return None;
+    }
+    if fits(full) {
+        return Some(full.clone());
+    }
+    (host.host != host.name && fits(&host.host)).then(|| host.host.clone())
+}
+
+pub(crate) const NAME_SIZE: f32 = 13.;
+
+/// A row's name, shortened once in the middle to what the row has left beside `meta`, and to
+/// [`NAME_MAX`] at most, so the row never cuts it again at its end. Measured as `fit_meta` measures.
+fn fit_name(name: &str, inner: f32, meta: Option<&str>, meta_size: f32) -> String {
+    let beside = meta.map_or(0., |m| m.chars().count() as f32 * meta_size * CHAR_EM);
+    let room = ((inner - beside) / (NAME_SIZE * CHAR_EM)).max(0.) as usize;
+    shorten(name, room.min(NAME_MAX))
+}
+
+/// The row's hover tip: the full address, whenever the row does not show its address whole.
+fn tip<'a>(host: &'a HostDescription, meta: Option<&str>) -> Option<&'a str> {
+    (meta != Some(host.short_address.as_str())).then_some(host.address.as_str())
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
     use crate::indicator::Dot;
-    use crate::tab_set::tests::P;
-    use crate::tab_set::{TabSet, TabStore};
-    use crate::tabs_store::SavedTabs;
+    use crate::tab_set::stand_in::{StandIn, chrome_list, live_of, stand_in, tabs_of};
 
-    struct Nowhere;
+    fn entry(name: &str, host: &str, port: u16) -> HostDescription {
+        HostDescription::unsaved(name, Some("deploy"), host, port, None)
+    }
 
-    impl TabStore for Nowhere {
-        fn save(&self, _: &SavedTabs) {}
+    #[test]
+    fn meta_is_dropped_to_the_host_and_then_to_nothing_never_cut() {
+        let ip = entry("prod", "103.50.205.106", 2022);
+        // Wide row: the whole address.
+        assert_eq!(
+            fit_meta(&ip, 400., 12.).as_deref(),
+            Some("103.50.205.106:2022")
+        );
+        // The default 256 sidebar: the port goes first.
+        assert_eq!(
+            fit_meta(&ip, 256. - 61., 12.).as_deref(),
+            Some("103.50.205.106")
+        );
+        // Too narrow for even the host.
+        assert_eq!(fit_meta(&ip, 120., 12.), None);
+        // Nothing to say when the host only repeats the name.
+        assert_eq!(fit_meta(&entry("web", "web", 22), 400., 12.), None);
+    }
+
+    #[test]
+    fn the_hover_tip_gives_the_full_address_whenever_the_row_does_not_show_it_whole() {
+        let ip = entry("prod", "103.50.205.106", 2022);
+        let tip_at = |inner: f32| tip(&ip, fit_meta(&ip, inner, 12.).as_deref());
+        assert_eq!(tip_at(400.), None, "the whole address is on the row");
+        assert_eq!(tip_at(256. - 61.), Some("deploy@103.50.205.106:2022"));
+        assert_eq!(tip_at(120.), Some("deploy@103.50.205.106:2022"));
+        let web = entry("web", "web", 22);
+        assert_eq!(
+            tip(&web, fit_meta(&web, 400., 12.).as_deref()),
+            Some("deploy@web")
+        );
+    }
+
+    #[test]
+    fn a_long_name_is_shortened_once_to_what_the_row_has_beside_its_address() {
+        let name = "production-database-replica-01";
+        // A wide row: the 26 a row keeps at most.
+        assert_eq!(
+            fit_name(name, 400., Some("10.0.0.5"), 11.),
+            "producti…tabase-replica-01"
+        );
+        // The default sidebar, beside an address: (195 - 8 x 6.6) / 7.8 = 18 characters. The
+        // gap before the address is already out of the inner width.
+        assert_eq!(
+            fit_name(name, 256. - 61., Some("10.0.0.5"), 11.),
+            "produ…e-replica-01"
+        );
+        // With no address it takes the whole row.
+        assert_eq!(fit_name(name, 256. - 61., None, 11.).chars().count(), 25);
+        // A name that fits is left whole.
+        assert_eq!(fit_name("web", 120., Some("10.0.0.5"), 11.), "web");
     }
 
     /// A Saved connection named `name`; every one of them is on the same address.
@@ -286,12 +394,8 @@ mod tests {
         }
     }
 
-    fn lit(panes: Vec<P>, cursor: Option<usize>) -> Vec<(Option<Dot>, Fill)> {
-        let mut tabs = TabSet::new(Box::new(Nowhere), false);
-        for pane in panes {
-            tabs.open(pane);
-        }
-        let live = HostLive::of(&tabs, |p| Some(p.state));
+    fn lit(panes: Vec<StandIn>, cursor: Option<usize>) -> Vec<(Option<Dot>, RowFill)> {
+        let live = live_of(&tabs_of(panes));
         let input = SidebarInput {
             query: "",
             folded: &[],
@@ -299,47 +403,50 @@ mod tests {
             width: crate::settings::SIDEBAR_DEFAULT,
             low_dpi: false,
         };
-        ChromeList::of(
-            &[saved("web"), saved("db")],
-            &live,
-            &input,
-            SyncPill::of(false, &SyncOutcome::None),
-            None,
-        )
-        .sidebar
-        .rows()
-        .map(|row| (row.host.state, row.fill))
-        .collect()
+        chrome_list(&[saved("web"), saved("db")], &live, &input)
+            .sidebar
+            .rows()
+            .map(|row| (row.host.state, row.fill))
+            .collect()
     }
 
     #[test]
     fn two_saved_connections_on_one_address_stay_apart() {
         assert_eq!(
-            lit(vec![P(1, "web").at(Dot::Connected)], None),
-            [(Some(Dot::Connected), Fill::Keyboard), (None, Fill::None)]
+            lit(vec![stand_in(1, "web").at(Dot::Connected)], None),
+            [
+                (Some(Dot::Connected), RowFill::Keyboard),
+                (None, RowFill::None)
+            ]
         );
     }
 
     #[test]
     fn a_pane_opened_from_a_typed_address_lights_no_row() {
         assert_eq!(
-            lit(vec![P(1, "deploy@10.0.0.1").at(Dot::Connected)], None),
-            [(None, Fill::None), (None, Fill::None)]
+            lit(
+                vec![stand_in(1, "deploy@10.0.0.1").at(Dot::Connected)],
+                None
+            ),
+            [(None, RowFill::None), (None, RowFill::None)]
         );
     }
 
     #[test]
     fn the_row_up_and_down_reached_is_filled_and_the_keyboard_s_row_stays_so() {
         assert_eq!(
-            lit(vec![P(1, "web").at(Dot::Connected)], Some(1)),
+            lit(vec![stand_in(1, "web").at(Dot::Connected)], Some(1)),
             [
-                (Some(Dot::Connected), Fill::Keyboard),
-                (None, Fill::Selected)
+                (Some(Dot::Connected), RowFill::Keyboard),
+                (None, RowFill::Selected)
             ]
         );
         assert_eq!(
-            lit(vec![P(1, "web").at(Dot::Connected)], Some(0)),
-            [(Some(Dot::Connected), Fill::Keyboard), (None, Fill::None)]
+            lit(vec![stand_in(1, "web").at(Dot::Connected)], Some(0)),
+            [
+                (Some(Dot::Connected), RowFill::Keyboard),
+                (None, RowFill::None)
+            ]
         );
     }
 }

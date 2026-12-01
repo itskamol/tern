@@ -15,6 +15,9 @@ pub(super) struct Rename {
     pub input: Entity<TextInput>,
 }
 
+/// The margin a popover keeps from the window's edges.
+pub(super) const POPOVER_MARGIN: f32 = 8.0;
+
 impl Shell {
     pub(crate) fn is_renaming(&self, ix: usize) -> bool {
         self.tabs
@@ -117,14 +120,16 @@ impl Shell {
             .then(|| self.tabs.active())
     }
 
-    /// Anchor for a popover opened from the menu bar or a chord: top-left of the Main area.
+    /// Anchor for a popover opened from the menu bar or a chord: top-left of the Main area,
+    /// kept off its edges by the margin a popover keeps from the window's
+    /// (`snap_to_window_with_margin`).
     pub(super) fn main_area_popover_origin(&self) -> Point<Pixels> {
         let x = if self.settings.sidebar_collapsed {
-            12.0
+            POPOVER_MARGIN
         } else {
-            self.settings.sidebar_width + 12.0
+            self.settings.sidebar_width + POPOVER_MARGIN
         };
-        point(px(x), px(crate::theme::TITLEBAR_HEIGHT + 8.0))
+        point(px(x), px(crate::theme::TITLEBAR_HEIGHT + POPOVER_MARGIN))
     }
 
     pub(super) fn rename_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -152,21 +157,13 @@ impl Shell {
         let Some(session) = self.tabs.get(ix).and_then(|t| t.session().cloned()) else {
             return;
         };
-        #[cfg(test)]
-        let result = {
-            let dir = self.config_dir.as_deref().map(|d| d.join("sessions"));
-            session.update(cx, |s, cx| {
-                cx.notify();
-                match dir {
-                    Some(dir) => s.start_logging_in(&dir),
-                    None => s.start_logging(),
-                }
-            })
-        };
-        #[cfg(not(test))]
+        let dir = self.session_logs.clone();
         let result = session.update(cx, |s, cx| {
             cx.notify();
-            s.start_logging()
+            match dir {
+                Some(dir) => s.start_logging_in(&dir),
+                None => Err(std::io::Error::other("no home directory for the log")),
+            }
         });
         match result {
             // The file name, not the full path (it ran past the Alert), and a way to find it.
@@ -216,7 +213,7 @@ impl Shell {
             };
             let spec = match Self::saved(cx).hosts().iter().find(|h| &h.alias == alias) {
                 Some(host) => ConnectSpec::from_host_entry(host),
-                None => ConnectSpec::parse(alias),
+                None => (self.read_address)(alias),
             };
             match spec {
                 Ok(spec) => {

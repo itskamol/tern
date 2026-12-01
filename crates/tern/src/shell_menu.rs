@@ -100,7 +100,7 @@ impl Shell {
         let alias = host.alias.clone();
         let connect = host.clone();
         let mut items = vec![action(icons::TERMINAL, "Connect", move |s, w, cx| {
-            s.connect_host(connect.clone(), w, cx)
+            s.connect_host(&connect, w, cx)
         })];
         let fresh = host.clone();
         items.push(action(icons::PLUS, "Open in new tab", move |s, w, cx| {
@@ -136,13 +136,22 @@ impl Shell {
         };
         // The Focused pane's Host: what "New tab to this host" and "Theme…" act on.
         let host = tab.front().host().to_owned();
+        let rename = move || {
+            action(icons::PEN, "Rename…", move |s, w, cx| {
+                s.start_rename(ix, w, cx)
+            })
+            .with_command(ShortcutId::RenameTab)
+        };
         let Some(session) = tab.session() else {
-            // A Files tab has nothing of a session's to offer but closing.
+            // A Files tab has nothing of a session's to offer: a name, and closing.
             // No chord on "Close tab": the row closes the whole Tab, ⌘W closes one Pane of a
             // split.
-            let items = vec![destructive(icons::CLOSE, "Close tab", move |s, w, cx| {
-                s.close_tab_at(ix, w, cx)
-            })];
+            let items = vec![
+                rename(),
+                destructive(icons::CLOSE, "Close tab", move |s, w, cx| {
+                    s.close_tab_at(ix, w, cx)
+                }),
+            ];
             self.open_context_menu(position, items, cx);
             return;
         };
@@ -167,12 +176,7 @@ impl Shell {
                 None => s.connect_target(&again, w, cx),
             },
         ));
-        items.push(
-            action(icons::PEN, "Rename…", move |s, w, cx| {
-                s.start_rename(ix, w, cx)
-            })
-            .with_command(ShortcutId::RenameTab),
-        );
+        items.push(rename());
         if broadcasting {
             items.push(
                 action(icons::CLOSE, "Stop broadcasting", |s, _, cx| {
@@ -356,10 +360,11 @@ impl Shell {
         let menu = self.context_menu.as_ref()?;
         let t = self.theme;
         let popup = Surface::on(Ground::Popup, Fill::None);
-        let row_hover = Surface::on(Ground::Popup, Fill::Active);
-        let row_text = t.text_on(Text::MenuRow, popup);
-        let danger_text = t.text_on(Text::Plain(Status::Danger), row_hover);
-        let muted_icon = t.text_on(Text::Muted, row_hover);
+        // A row takes the active fill under the pointer; its texts are asked there.
+        let row_surface = Surface::on(Ground::Popup, Fill::Active);
+        let row_text = t.text_on(Text::MenuRow, row_surface);
+        let danger_text = t.text_on(Text::Plain(Status::Danger), row_surface);
+        let muted_icon = t.text_on(Text::Muted, row_surface);
         let has_commands = menu.items.iter().any(|item| {
             matches!(
                 item,
@@ -450,7 +455,7 @@ impl Shell {
             deferred(
                 anchored()
                     .position(menu.position)
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(px(super::tabs_ui::POPOVER_MARGIN))
                     .child(card),
             )
             .priority(2)

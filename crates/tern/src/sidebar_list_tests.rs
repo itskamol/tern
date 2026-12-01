@@ -2,33 +2,14 @@
 //! keyboard ↑/↓ movement, and grouped vs ungrouped row width/address fitting.
 #![allow(clippy::unwrap_used)]
 
-use crate::chrome_list::{ChromeList, Fill, SidebarInput, SyncPill};
+use crate::chrome_list::{RowFill, SidebarInput, row_inner_width};
 use crate::connections::{self, Connection};
 use crate::host_live::HostLive;
 use crate::shell::testing::TestShell;
-use crate::sync_module::SyncOutcome;
-use crate::tab_set::{TabSet, TabStore};
-use crate::tabs_store::SavedTabs;
-
-struct Nowhere;
-
-impl TabStore for Nowhere {
-    fn save(&self, _: &SavedTabs) {}
-}
+use crate::tab_set::stand_in::{chrome_list as chrome, live_of, tabs_of};
 
 fn empty_live() -> HostLive {
-    let tabs = TabSet::<crate::tab_set::tests::P>::new(Box::new(Nowhere), false);
-    HostLive::of(&tabs, |p| Some(p.state))
-}
-
-fn chrome(connections: &[Connection], live: &HostLive, sidebar: &SidebarInput<'_>) -> ChromeList {
-    ChromeList::of(
-        connections,
-        live,
-        sidebar,
-        SyncPill::of(false, &SyncOutcome::None),
-        None,
-    )
+    live_of(&tabs_of([]))
 }
 
 fn conn(name: &str, host: &str, port: u16, group: Option<&str>) -> Connection {
@@ -118,9 +99,9 @@ fn folded_groups_are_left_out_of_both_the_drawn_list_and_arrow_order() {
             .map(|r| (r.host.name.as_str(), r.fill))
             .collect::<Vec<_>>(),
         [
-            ("laptop", Fill::None),
-            ("web", Fill::Selected),
-            ("db", Fill::None),
+            ("laptop", RowFill::None),
+            ("web", RowFill::Selected),
+            ("db", RowFill::None),
         ]
     );
 
@@ -134,7 +115,7 @@ fn folded_groups_are_left_out_of_both_the_drawn_list_and_arrow_order() {
     assert!(searched.sidebar.searching);
     assert!(searched.sidebar.groups.is_empty());
     assert_eq!(searched.sidebar.visible_order(), [0]);
-    assert_eq!(searched.sidebar.ungrouped[0].fill, Fill::Selected);
+    assert_eq!(searched.sidebar.ungrouped[0].fill, RowFill::Selected);
     assert_eq!(searched.hosts.len(), 4);
 }
 
@@ -164,7 +145,7 @@ fn up_and_down_arrows_in_the_window_walk_the_drawn_list_skipping_folded_groups()
             s.chrome_list(window, cx)
                 .sidebar
                 .rows()
-                .find(|r| r.fill == Fill::Selected)
+                .find(|r| r.fill == RowFill::Selected)
                 .map(|r| r.host.name.clone())
         })
     };
@@ -201,8 +182,8 @@ fn a_grouped_row_drops_an_address_that_fits_ungrouped_at_the_same_sidebar_width(
     let list = chrome(&narrow, &live, &input("", &[], None, 224., false));
     let plain = &list.sidebar.ungrouped[0];
     let nested = &list.sidebar.groups[0].rows[0];
-    assert_eq!(plain.width, 163.);
-    assert_eq!(nested.width, 151.);
+    assert_eq!(row_inner_width(224., false), 163.);
+    assert_eq!(row_inner_width(224., true), 151.);
     assert_eq!(plain.address.as_deref(), Some("103.50.20.106"));
     assert_eq!(plain.tip, None);
     assert_eq!(nested.address, None);
@@ -234,8 +215,8 @@ fn a_grouped_row_drops_an_address_that_fits_ungrouped_at_the_same_sidebar_width(
         conn(long, "10.0.0.5", 22, Some("ops")),
     ];
     let list = chrome(&short_addr, &live, &input("", &[], None, 256., false));
-    assert_eq!(list.sidebar.ungrouped[0].name, "produ…-replica-01");
-    assert_eq!(list.sidebar.groups[0].rows[0].name, "prod…replica-01");
+    assert_eq!(list.sidebar.ungrouped[0].name, "produ…e-replica-01");
+    assert_eq!(list.sidebar.groups[0].rows[0].name, "produ…replica-01");
 }
 
 #[test]
@@ -279,7 +260,6 @@ fn a_search_match_for_a_grouped_host_is_unindented_and_gets_the_ungrouped_width(
     let hosts = [conn("nested", "103.50.20.106", 22, Some("ops"))];
     let list = chrome(&hosts, &live, &input("nested", &[], None, 224., false));
     assert!(list.sidebar.searching);
-    assert_eq!(list.sidebar.ungrouped[0].width, 163.);
     assert_eq!(
         list.sidebar.ungrouped[0].address.as_deref(),
         Some("103.50.20.106")

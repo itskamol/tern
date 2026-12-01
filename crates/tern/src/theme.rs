@@ -206,11 +206,16 @@ impl Theme {
         }
     }
 
-    /// The colours a text field draws with.
+    /// The colours a text field draws with, on the search field's surface.
     pub fn input_colors(&self) -> crate::text_input::InputColors {
+        self.input_colors_on(Surface::SEARCH_FIELD)
+    }
+
+    /// The colours a text field draws with on `on`, the surface it sits on.
+    pub fn input_colors_on(&self, on: Surface) -> crate::text_input::InputColors {
         crate::text_input::InputColors {
-            text: self.text_on(Text::Main, Surface::SEARCH_FIELD),
-            placeholder: self.text_on(Text::Placeholder, Surface::SEARCH_FIELD),
+            text: self.text_on(Text::Main, on),
+            placeholder: self.text_on(Text::Placeholder, on),
             cursor: self.accent,
             selection: self.accent.opacity(0.35),
         }

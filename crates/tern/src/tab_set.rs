@@ -331,14 +331,24 @@ impl<P: Paned> TabSet<P> {
         if !tab.tree.can_split(target, side, floor) || !tab.tree.split(target, side, id) {
             return Err(pane);
         }
-        let host_changed = tab.untitled() != pane.host();
+        let before = tab.untitled().to_owned();
         tab.panes.push(pane);
         tab.focused = id;
         tab.zoomed = None;
-        if host_changed {
+        self.save_if_shown_host_left(&before);
+        Ok(())
+    }
+
+    /// Saves when the front Tab no longer shows `before`: a Tab is saved by the Host its
+    /// Focused pane is on.
+    fn save_if_shown_host_left(&mut self, before: &str) {
+        if self
+            .tabs
+            .get(self.active)
+            .is_some_and(|t| t.untitled() != before)
+        {
             self.changed();
         }
-        Ok(())
     }
 
     /// Zooms the front tab's focused pane, or ends the zoom. False when the tab has one pane.
@@ -399,12 +409,11 @@ impl<P: Paned> TabSet<P> {
         let tree = std::mem::replace(&mut tab.tree, Node::Leaf(tab.focused));
         tab.tree = tree.remove(tab.focused)?;
         let ix = tab.panes.iter().position(|p| p.pane_id() == tab.focused)?;
+        let before = tab.untitled().to_owned();
         tab.focused = next;
         tab.zoomed = None;
         let closed = tab.panes.remove(ix);
-        if closed.host() != tab.untitled() {
-            self.changed();
-        }
+        self.save_if_shown_host_left(&before);
         Some(closed)
     }
 
@@ -414,15 +423,13 @@ impl<P: Paned> TabSet<P> {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return false;
         };
-        let Some(pane) = tab.pane(id).filter(|_| tab.focused != id) else {
+        if tab.pane(id).is_none() || tab.focused == id {
             return false;
-        };
-        let host_changed = tab.untitled() != pane.host();
+        }
+        let before = tab.untitled().to_owned();
         tab.focused = id;
         tab.zoomed = None;
-        if host_changed {
-            self.changed();
-        }
+        self.save_if_shown_host_left(&before);
         true
     }
 
@@ -528,6 +535,105 @@ impl<'a, P> IntoIterator for &'a TabSet<P> {
     }
 }
 
+/// What tests of the Tab set, the Host live state and the chrome list share: a stand-in Pane,
+/// a store that keeps nothing, and the chrome list worked out over them.
+#[cfg(test)]
+pub(crate) mod stand_in {
+    use super::{Paned, TabSet, TabStore};
+    use crate::chrome_list::{ChromeList, SidebarInput, SyncPill};
+    use crate::connections::Connection;
+    use crate::host_live::HostLive;
+    use crate::indicator::Dot;
+    use crate::split::PaneId;
+    use crate::tabs_store::SavedTabs;
+
+    /// A stand-in Pane: an id, the Host it names and its state. Ids from 1000 up stand for a
+    /// Files tab's Pane.
+    #[derive(Debug)]
+    pub(crate) struct StandIn {
+        id: PaneId,
+        host: &'static str,
+        pub(crate) state: Dot,
+    }
+
+    /// An Idle stand-in Pane `id` on `host`.
+    pub(crate) fn stand_in(id: PaneId, host: &'static str) -> StandIn {
+        StandIn {
+            id,
+            host,
+            state: Dot::Idle,
+        }
+    }
+
+    impl StandIn {
+        pub(crate) fn at(self, state: Dot) -> StandIn {
+            StandIn { state, ..self }
+        }
+    }
+
+    impl PartialEq for StandIn {
+        fn eq(&self, other: &Self) -> bool {
+            self.id == other.id
+        }
+    }
+
+    impl Paned for StandIn {
+        fn pane_id(&self) -> PaneId {
+            self.id
+        }
+
+        fn host(&self) -> &str {
+            self.host
+        }
+
+        fn is_session(&self) -> bool {
+            self.id < 1000
+        }
+    }
+
+    /// A store that keeps nothing.
+    struct Nowhere;
+
+    impl TabStore for Nowhere {
+        fn save(&self, _: &SavedTabs) {}
+    }
+
+    /// An empty Tab set that saves nothing.
+    pub(crate) fn tab_set<P: Paned>() -> TabSet<P> {
+        TabSet::new(Box::new(Nowhere), false)
+    }
+
+    /// A Tab for each of `panes`, in order.
+    pub(crate) fn tabs_of(panes: impl IntoIterator<Item = StandIn>) -> TabSet<StandIn> {
+        let mut tabs = tab_set();
+        for pane in panes {
+            tabs.open(pane);
+        }
+        tabs
+    }
+
+    /// The Host live state of `tabs`, each Pane in the state it was given.
+    pub(crate) fn live_of(tabs: &TabSet<StandIn>) -> HostLive {
+        HostLive::of(tabs, |p| Some(p.state))
+    }
+
+    /// The chrome list of `connections` over `live`, its sidebar as `input` says, no sync run
+    /// and no Start page.
+    pub(crate) fn chrome_list(
+        connections: &[Connection],
+        live: &HostLive,
+        input: &SidebarInput<'_>,
+    ) -> ChromeList {
+        ChromeList::of(
+            connections,
+            live,
+            input,
+            SyncPill::of(false, &crate::sync_module::SyncState::default()),
+            None,
+        )
+    }
+}
+
 #[cfg(test)]
 #[path = "tab_set_tests.rs"]
-pub(crate) mod tests;
+mod tests;

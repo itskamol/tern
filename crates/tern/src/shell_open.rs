@@ -6,17 +6,25 @@
 
 use crate::host_live::HostLive;
 use crate::split::{Direction, PaneId};
+use crate::tab_set::TabId;
 use gpui::{Context, Window};
 use tern_ssh::{ConnectSpec, HostEntry};
 
 use super::*;
 
+/// Where a Session's Pane is: its Tab's slot and id, its own id and its Host's name.
+struct PaneAt {
+    slot: usize,
+    tab: TabId,
+    pane: PaneId,
+    host: String,
+}
+
 impl Shell {
     /// Goes to the Pane the host's row takes its state from: its Tab is brought to the front, the
     /// Pane is focused and a Session that is closed or idle is dialled again. A host with no Pane
     /// opens a new tab.
-    #[allow(clippy::needless_pass_by_value)]
-    pub fn connect_host(&mut self, host: HostEntry, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn connect_host(&mut self, host: &HostEntry, window: &mut Window, cx: &mut Context<Self>) {
         self.record_recent(&host.alias);
         let live = HostLive::of(&self.tabs, |p| p.session().map(|s| s.read(cx).dot()));
         if let Some(((tab, pane), _)) = live.host(&host.alias).source()
@@ -36,7 +44,7 @@ impl Shell {
             self.show_tab(ix, window, cx);
             return self.focus_pane(pane, window, cx);
         }
-        match ConnectSpec::from_host_entry(&host) {
+        match ConnectSpec::from_host_entry(host) {
             Ok(spec) => self.open_tab(Launch::Ssh(spec), &host.alias, window, cx),
             Err(e) => self.fail(e.to_string(), cx),
         }
@@ -44,11 +52,12 @@ impl Shell {
 
     /// `tern <target>`: a `~/.ssh/config` alias or `user@host:port`.
     pub fn connect_target(&mut self, target: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.connect_target_with(target, ConnectSpec::parse, window, cx)
+        self.connect_target_with(target, self.read_address, window, cx)
     }
 
     /// [`Self::connect_target`] with the way a name that is no Saved connection's is read
-    /// (`~/.ssh/config` and the address in it) given, so a test reads no SSH config.
+    /// given. It stays for tests: a reader that captures (the spec of another Host, say) can be
+    /// handed in here, where `Shell::read_address`, a plain `fn`, cannot hold one.
     pub(super) fn connect_target_with(
         &mut self,
         target: &str,
@@ -64,7 +73,7 @@ impl Shell {
             .find(|h| h.alias == target)
             .cloned()
         {
-            return self.connect_host(host, window, cx);
+            return self.connect_host(&host, window, cx);
         }
         match parse(target) {
             Ok(spec) => self.open_tab(Launch::Ssh(spec), target, window, cx),
@@ -136,12 +145,21 @@ impl Shell {
         let repaint = cx.observe(&session, move |shell, session, cx| {
             let status = session.read(cx).status();
             if status == Status::Closed && last != Status::Closed {
-                let found = shell.tabs.iter().enumerate().find_map(|(ix, tab)| {
+                let found = shell.tabs.iter().enumerate().find_map(|(slot, tab)| {
                     let pane = tab.panes().iter().find(|p| p.session() == Some(&session))?;
-                    Some((ix, tab.id, pane.id, pane.host.clone()))
+                    Some(PaneAt {
+                        slot,
+                        tab: tab.id,
+                        pane: pane.id,
+                        host: pane.host.clone(),
+                    })
                 });
-                if let Some((_, tab_id, pane_id, host)) =
-                    found.filter(|(ix, _, _, _)| *ix != shell.tabs.active() || shell.in_settings())
+                if let Some(PaneAt {
+                    tab: tab_id,
+                    pane: pane_id,
+                    host,
+                    ..
+                }) = found.filter(|at| at.slot != shell.tabs.active() || shell.in_settings())
                 {
                     shell.alert(
                         Alert::failure(format!("{host} disconnected")).action(

@@ -32,7 +32,8 @@ pub enum Fill {
     Field,
     /// `Theme::row_hover`, also the fill of most text fields.
     Hover,
-    /// The sidebar's filled row.
+    /// The sidebar's filled row; on the terminal ground, a Start page command row under the
+    /// pointer.
     Filled,
     /// The `PROD` badge: the danger colour, solid, on any ground.
     Danger,
@@ -52,6 +53,8 @@ pub enum Fill {
     HoverBadge,
     /// A titlebar control under the pointer: ink at 0.11.
     Control,
+    /// A control under the pointer on the Files clipboard row: the hover fill over the row.
+    ClipboardControl,
     /// A Settings button at rest.
     Button,
     /// A Settings button under the pointer: the active fill.
@@ -78,8 +81,15 @@ impl Fill {
     /// The fill this one's layer is laid on, when that is another fill and not the ground.
     fn beneath(self) -> Option<Fill> {
         match self {
-            Fill::CardField | Fill::SettingsSearchHit | Fill::SegmentPicked => Some(Fill::Card),
+            // Every Settings button is drawn on a card.
+            Fill::CardField
+            | Fill::SettingsSearchHit
+            | Fill::SegmentPicked
+            | Fill::Button
+            | Fill::ButtonHover
+            | Fill::ButtonSelected => Some(Fill::Card),
             Fill::Badge => Some(Fill::Active),
+            Fill::ClipboardControl => Some(Fill::ClipboardRow),
             Fill::HoverBadge => Some(Fill::Hover),
             _ => None,
         }
@@ -156,7 +166,7 @@ pub struct Surface {
 }
 
 const GROUNDS: [Ground; 3] = [Ground::Window, Ground::Popup, Ground::Terminal];
-const FILLS: [Fill; 23] = [
+const FILLS: [Fill; 24] = [
     Fill::None,
     Fill::Field,
     Fill::Hover,
@@ -169,6 +179,7 @@ const FILLS: [Fill; 23] = [
     Fill::Badge,
     Fill::HoverBadge,
     Fill::Control,
+    Fill::ClipboardControl,
     Fill::Button,
     Fill::ButtonHover,
     Fill::ButtonSelected,
@@ -315,6 +326,7 @@ impl Surface {
                 SUCCESS_MARK,
                 ACCENT_MARK,
             ],
+            (Ground::Terminal, Fill::Filled) => &[Main, Muted],
             (_, Fill::Danger) => &[Text::OnDanger],
             (_, Fill::Accent) => &[Text::OnAccent],
             (Ground::Window, Fill::Active) => &[Main, Muted, Secondary, Placeholder, Mark],
@@ -345,20 +357,22 @@ impl Surface {
             (Ground::Window, Fill::Card) => &[
                 Main, Muted, Secondary, DANGER, WARNING, SUCCESS, ACCENT, Mark,
             ],
-            (Ground::Window, Fill::CardField) => &[Main, Placeholder, DANGER_MARK],
+            (Ground::Window, Fill::CardField) => &[Main, Muted, Placeholder, DANGER_MARK],
+            (Ground::Terminal, Fill::ClipboardControl) => &[Icon],
             (Ground::Window, Fill::Badge | Fill::HoverBadge) => &[Main],
             (Ground::Window, Fill::Control) => &[Mark, Icon],
-            (Ground::Window, Fill::Button | Fill::ButtonHover) => &[Main, Muted],
+            // Muted cannot hold on a button laid on a card: its texts are main.
+            (Ground::Window, Fill::Button | Fill::ButtonHover) => &[Main, DANGER],
             (Ground::Window, Fill::ButtonSelected | Fill::SegmentPicked) => &[Main],
             (Ground::Window, Fill::SyncHover) => &[Main, Muted, SyncWord, Mark, Icon],
             (Ground::Window, Fill::DropTarget) => &[Main],
             (Ground::Terminal, Fill::Upload) => {
                 &[Main, Muted, Secondary, ACCENT, Mark, Icon, ACCENT_MARK]
             }
-            (
+            (Ground::Popup, Fill::Filled)
+            | (
                 Ground::Popup | Ground::Terminal,
                 Fill::Field
-                | Fill::Filled
                 | Fill::Card
                 | Fill::CardField
                 | Fill::Badge
@@ -373,12 +387,13 @@ impl Surface {
             ) => &[],
             (Ground::Window, Fill::SettingsNav) => &[Main, Muted],
             (Ground::Terminal | Ground::Popup, Fill::TransferConflict) => &[Main],
-            (Ground::Terminal, Fill::ClipboardRow) => &[Main, Mark, Icon],
+            (Ground::Terminal, Fill::ClipboardRow) => &[Main, Secondary, Mark, Icon],
             (Ground::Window, Fill::SettingsSearchHit) => &[Main],
             (Ground::Popup | Ground::Terminal, Fill::SettingsNav | Fill::SettingsSearchHit)
             | (Ground::Window, Fill::TransferConflict | Fill::ClipboardRow | Fill::Upload)
             | (Ground::Popup, Fill::Upload)
-            | (Ground::Popup, Fill::ClipboardRow) => &[],
+            | (Ground::Popup, Fill::ClipboardRow)
+            | (Ground::Window | Ground::Popup, Fill::ClipboardControl) => &[],
         }
     }
 
@@ -453,7 +468,7 @@ impl Theme {
         match fill {
             Fill::None => gpui::transparent_black(),
             Fill::Field => self.ink(0.04),
-            Fill::Hover | Fill::CardField => self.row_hover,
+            Fill::Hover | Fill::CardField | Fill::ClipboardControl => self.row_hover,
             Fill::Filled => self.ink(if self.light { 0.09 } else { 0.11 }),
             Fill::Danger => self.danger,
             Fill::Accent => self.accent,

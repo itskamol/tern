@@ -46,6 +46,15 @@ fn info(dot: Dot) -> TabInfo {
 }
 
 #[test]
+fn a_prod_tab_says_production_straight_after_its_title() {
+    let mut tab = info(Dot::Connected);
+    tab.prod = true;
+    assert_eq!(tab_label(&tab), "web, production, Connected");
+    tab.heading.others = 2;
+    assert_eq!(tab_label(&tab), "web, production, 2 more panes, Connected");
+}
+
+#[test]
 fn a_tab_is_read_as_title_then_badges_then_status() {
     assert_eq!(tab_label(&info(Dot::Idle)), "web");
     let mut tab = info(Dot::Connected);

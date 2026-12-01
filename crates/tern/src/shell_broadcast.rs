@@ -14,7 +14,6 @@ use super::Shell;
 use crate::chrome_list::ChromeList;
 use crate::prod_mark;
 use crate::session::Status;
-use crate::tab_set::Paned as _;
 
 /// A tab's identity for as long as it is open; unlike its slot it survives reordering, and
 /// unlike its session it survives a change of the focused pane.
@@ -67,7 +66,6 @@ impl Broadcast {
 pub(super) struct BroadcastRow {
     /// The Tab's slot.
     pub ix: usize,
-    pub id: TabId,
     pub label: String,
     /// The Focused pane's Host is prod.
     pub prod: bool,
@@ -228,9 +226,8 @@ impl Shell {
             .filter(|(_, tab)| tab.id != source)
             .map(|(ix, tab)| BroadcastRow {
                 ix,
-                id: tab.id,
                 label: tab.heading().text,
-                prod: list.is_prod(tab.front().host()),
+                prod: list.is_prod(tab.front()),
                 live: tab
                     .session()
                     .is_some_and(|s| s.read(cx).status() == Status::Connected),
@@ -303,10 +300,16 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(10.))
+                    // A live row takes the active fill under the pointer: its name is asked there.
                     .when(live, |el| {
-                        el.cursor_pointer().hover(|s| s.bg(t.row_active)).on_click(
-                            cx.listener(move |s, _, _, cx| s.toggle_broadcast_target(ix, cx)),
-                        )
+                        el.cursor_pointer()
+                            .text_color(
+                                t.text_on(Text::Main, Surface::on(Ground::Popup, Fill::Active)),
+                            )
+                            .hover(|s| s.bg(t.layer(Fill::Active)))
+                            .on_click(
+                                cx.listener(move |s, _, _, cx| s.toggle_broadcast_target(ix, cx)),
+                            )
                     })
                     .child(
                         div()
@@ -367,13 +370,12 @@ impl Shell {
                     .py(px(6.))
                     .rounded(px(7.))
                     .cursor_pointer()
-                    .text_color(t.text_on(Text::Plain(TextStatus::Danger), Surface::POPUP))
-                    .hover(|s| {
-                        s.bg(t.row_active).text_color(t.text_on(
-                            Text::Plain(TextStatus::Danger),
-                            Surface::on(Ground::Popup, Fill::Active),
-                        ))
-                    })
+                    // Asked on the active fill it is painted on under the pointer.
+                    .text_color(t.text_on(
+                        Text::Plain(TextStatus::Danger),
+                        Surface::on(Ground::Popup, Fill::Active),
+                    ))
+                    .hover(|s| s.bg(t.layer(Fill::Active)))
                     .on_click(cx.listener(|s, _, _, cx| s.stop_broadcast(cx)))
                     .child("Stop broadcasting"),
             );

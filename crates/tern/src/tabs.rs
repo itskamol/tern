@@ -63,7 +63,7 @@ pub fn bindings() -> Vec<KeyBinding> {
 pub struct TabInfo {
     /// What the tab is called and how many other panes it holds.
     pub heading: Heading,
-    /// The focused pane's Host is prod: the title shortens and the `PROD` mark follows it.
+    /// The focused pane's Host is prod: the `PROD` mark follows the title.
     pub prod: bool,
     /// The session's output is being written to a file.
     pub logging: bool,
@@ -85,10 +85,10 @@ impl TabInfo {
         &self.heading.text
     }
 
-    /// The title as the strip draws it: cut once in the middle, to fewer characters when the
-    /// mark takes room beside it.
+    /// The title as the strip draws it: cut once in the middle. A prod Tab keeps as many
+    /// characters; on a crowded strip the title's own box gives way before the mark does.
     pub fn title(&self) -> String {
-        shorten(self.label(), title_chars(self.prod))
+        shorten(self.label(), TITLE_CHARS)
     }
 
     /// The focused pane's dot.
@@ -99,20 +99,10 @@ impl TabInfo {
 
 /// The narrowest a tab gets: dots, a few characters of title and the close mark.
 const MIN_WIDTH: f32 = 72.;
+/// The widest a tab gets: room for the 18 characters a title keeps.
+const MAX_WIDTH: f32 = 200.;
 /// How many characters a title keeps before the middle is cut.
 const TITLE_CHARS: usize = 18;
-/// What a character of the title takes, in points, at the strip's text size.
-const TITLE_CHAR_WIDTH: f32 = 7.5;
-
-/// The characters a title keeps: the mark's room comes off them, so the title shortens before
-/// the mark is dropped.
-fn title_chars(prod: bool) -> usize {
-    if prod {
-        TITLE_CHARS - (prod_mark::room() / TITLE_CHAR_WIDTH).ceil() as usize
-    } else {
-        TITLE_CHARS
-    }
-}
 
 /// A tab's dots from its panes, in order; a pane with no session (a Files tab) is idle.
 pub fn tab_dots(panes: impl IntoIterator<Item = Option<Dot>>) -> Vec<Dot> {
@@ -287,7 +277,7 @@ fn pill_box(ix: usize) -> gpui::Stateful<gpui::Div> {
         .h(px(26.))
         .flex_shrink(1.)
         .min_w(px(MIN_WIDTH))
-        .max_w(px(200.))
+        .max_w(px(MAX_WIDTH))
         .pl(px(10.))
         .pr(px(4.))
         .flex()
@@ -326,8 +316,12 @@ fn tab_pill(
         .rounded(px(CONTROL_RADIUS))
         .cursor_pointer()
         .text_sm()
-        // The mark is never cut, so a prod tab keeps its room for it at the narrowest.
-        .when(tab.prod, |el| el.min_w(px(MIN_WIDTH + prod_mark::room())))
+        // The mark is never cut, so a prod tab has its room on top of a Tab's, at the
+        // narrowest and at the widest.
+        .when(tab.prod, |el| {
+            el.min_w(px(MIN_WIDTH + prod_mark::room()))
+                .max_w(px(MAX_WIDTH + prod_mark::room()))
+        })
         .when(active, |el| {
             el.bg(t.row_active)
                 .text_color(t.text_on(Text::Main, tab_surface))
@@ -396,38 +390,10 @@ fn tab_pill(
         // The tab's other panes are still there, out of sight.
         .when(tab.zoomed, |el| el.child(badge("zoomed".into(), active, t)))
         .when(tab.broadcast, |el| {
-            let wash = Surface {
-                wash: Some(Wash::Broadcast),
-                ..tab_surface
-            };
-            el.child(
-                div()
-                    .flex_none()
-                    .px(px(5.))
-                    .py(px(1.))
-                    .rounded(px(3.))
-                    .bg(t.wash(Wash::Broadcast))
-                    .text_color(t.text_on(Text::Main, wash))
-                    .text_size(px(10.))
-                    .child("BCAST"),
-            )
+            el.child(state_badge("BCAST", Wash::Broadcast, tab_surface, t))
         })
         .when(tab.logging, |el| {
-            let wash = Surface {
-                wash: Some(Wash::Log),
-                ..tab_surface
-            };
-            el.child(
-                div()
-                    .flex_none()
-                    .px(px(5.))
-                    .py(px(1.))
-                    .rounded(px(3.))
-                    .bg(t.wash(Wash::Log))
-                    .text_color(t.text_on(Text::Main, wash))
-                    .text_size(px(10.))
-                    .child("LOG"),
-            )
+            el.child(state_badge("LOG", Wash::Log, tab_surface, t))
         })
         .child(
             div()
@@ -461,13 +427,30 @@ fn tab_pill(
         )
 }
 
+/// A Tab's state word (BCAST, LOG) on its wash over the Tab's surface `on`.
+fn state_badge(word: &'static str, wash: Wash, on: Surface, t: &Theme) -> impl IntoElement {
+    let washed = Surface {
+        wash: Some(wash),
+        ..on
+    };
+    div()
+        .flex_none()
+        .px(px(5.))
+        .py(px(1.))
+        .rounded(px(3.))
+        .bg(t.wash(wash))
+        .text_color(t.text_on(Text::Main, washed))
+        .text_size(px(10.))
+        .child(word)
+}
+
 /// How a dot is said aloud; a host that is not connected has nothing to add.
 pub fn status_words(dot: Dot) -> Option<&'static str> {
     (dot != Dot::Idle).then(|| dot.label())
 }
 
 /// A tab as VoiceOver reads it: the title, then what the badges and the dot show.
-pub(crate) fn tab_label(tab: &TabInfo) -> String {
+fn tab_label(tab: &TabInfo) -> String {
     let dropped = tab
         .dots
         .iter()
