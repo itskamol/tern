@@ -25,7 +25,7 @@ pub(super) struct HostList {
     pub collapsed_groups: Vec<String>,
     pub recent: Recent,
     /// The row ↑ and ↓ have reached while the search box has focus, as a position in
-    /// [`visible_order`]; a new query starts again at the top.
+    /// [`crate::chrome_list::SidebarList::visible_order`]; a new query starts again at the top.
     pub cursor: usize,
     query: String,
     _repaint: Subscription,
@@ -81,21 +81,13 @@ impl Shell {
             .update(cx, |input, cx| input.set_text("", cx));
     }
 
-    /// The rows the sidebar shows, top to bottom.
-    fn visible_hosts(&self, cx: &gpui::App) -> Vec<usize> {
-        visible_order(
-            &self.search_query(cx),
-            Self::saved(cx).list(),
-            &self.hostlist.collapsed_groups,
-        )
-    }
-
-    /// The host ↑/↓ point at, drawn selected while the search box has focus.
-    pub(super) fn sidebar_selection(&self, window: &Window, cx: &gpui::App) -> Option<usize> {
-        let focused = self.hostlist.search.focus_handle(cx).is_focused(window);
-        focused
-            .then(|| self.visible_hosts(cx).get(self.hostlist.cursor).copied())
-            .flatten()
+    /// The cursor position in the sidebar's visible list while the search box has focus.
+    pub(super) fn sidebar_cursor(&self, window: &Window, cx: &gpui::App) -> Option<usize> {
+        self.hostlist
+            .search
+            .focus_handle(cx)
+            .is_focused(window)
+            .then_some(self.hostlist.cursor)
     }
 
     /// Escape clears the query and gives the terminal its keys back; ↑ and ↓ move through the
@@ -112,16 +104,26 @@ impl Shell {
                 self.restore_focus(window, cx);
             }
             "down" | "up" => {
-                let last = self.visible_hosts(cx).len().saturating_sub(1);
+                let last = self
+                    .chrome_list(window, cx)
+                    .sidebar
+                    .visible_order()
+                    .len()
+                    .saturating_sub(1);
                 let at = &mut self.hostlist.cursor;
                 *at = match event.keystroke.key.as_str() {
                     "down" => (*at + 1).min(last),
-                    _ => at.saturating_sub(1),
+                    _ => at.saturating_sub(1).min(last),
                 };
                 cx.notify();
             }
             "enter" => {
-                let at = self.visible_hosts(cx).get(self.hostlist.cursor).copied();
+                let at = self
+                    .chrome_list(window, cx)
+                    .sidebar
+                    .visible_order()
+                    .get(self.hostlist.cursor)
+                    .copied();
                 if let Some(host) = at.and_then(|ix| Self::saved(cx).hosts().get(ix).cloned()) {
                     self.clear_search(cx);
                     self.connect_host(host, window, cx);
@@ -244,25 +246,6 @@ impl Shell {
     }
 }
 
-/// The connections the sidebar lists, in screen order: the ranked matches for a query, else
-/// the ungrouped hosts then each group by name, leaving out the folded ones.
-fn visible_order(
-    query: &str,
-    connections: &[connections::Connection],
-    folded: &[String],
-) -> Vec<usize> {
-    if !query.trim().is_empty() {
-        return sidebar::search(query, connections);
-    }
-    let layout = sidebar::layout(connections);
-    let open = layout
-        .groups
-        .into_iter()
-        .filter(|(name, _)| !folded.contains(name))
-        .flat_map(|(_, rows)| rows);
-    layout.ungrouped.into_iter().chain(open).collect()
-}
-
 const FILE_NAME: &str = "recent.json";
 /// What is kept on disk.
 pub const CAP: usize = 20;
@@ -349,6 +332,29 @@ mod tests {
             group: group.map(Into::into),
             ..Connection::default()
         }
+    }
+
+    fn visible_order(query: &str, connections: &[Connection], folded: &[String]) -> Vec<usize> {
+        struct Nowhere;
+        impl crate::tab_set::TabStore for Nowhere {
+            fn save(&self, _: &crate::tabs_store::SavedTabs) {}
+        }
+        let tabs =
+            crate::tab_set::TabSet::<crate::tab_set::tests::P>::new(Box::new(Nowhere), false);
+        let live = crate::host_live::HostLive::of(&tabs, |p| Some(p.state));
+        crate::chrome_list::ChromeList::of(
+            connections,
+            &live,
+            &crate::chrome_list::SidebarInput {
+                query,
+                folded,
+                cursor: None,
+                width: crate::settings::SIDEBAR_DEFAULT,
+                low_dpi: false,
+            },
+        )
+        .sidebar
+        .visible_order()
     }
 
     #[test]

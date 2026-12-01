@@ -14,7 +14,6 @@ use gpui::{
     ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Transformation, div,
     percentage, px,
 };
-use tern_ssh::HostEntry;
 
 use crate::chrome_list::{ChromeList, Fill, HostRow};
 use crate::connections::{Connection, Spot};
@@ -28,16 +27,10 @@ use crate::theme::Theme;
 pub(crate) use drag::DraggedHost;
 use drag::{drop_line, spring_load};
 
-/// `hosts[i]` is `connections[i].entry_in(..)`: the sidebar lists tern's own connections only.
+/// What the sidebar draws: the precomputed chrome list, its width, and the search box entity.
 pub struct SidebarState<'a> {
-    pub hosts: &'a [HostEntry],
-    pub connections: &'a [Connection],
-    /// `list.rows[i]` is the row of `hosts[i]`.
     pub list: &'a ChromeList,
     pub width: f32,
-    pub collapsed_groups: &'a [String],
-    /// Indices into `hosts`, newest first, already limited to what the section shows.
-    pub query: &'a str,
     pub search: &'a Entity<TextInput>,
 }
 
@@ -106,22 +99,15 @@ pub fn render(
         .flex()
         .flex_col()
         .px(px(8.));
-    // What a row has to lay out: the sidebar less list padding, row padding, dot and gaps.
-    let inner = s.width - 61.;
-    let one = |scope: &'static str, ix: usize, cx: &mut Context<Shell>| {
-        s.list
-            .rows
-            .get(ix)
-            .map(|lit| row(scope, ix, lit, inner, t, cx))
-    };
-    if !s.query.trim().is_empty() {
-        let found = search(s.query, s.connections);
+    let sidebar = &s.list.sidebar;
+    let meta_size = sidebar.meta_size;
+    if sidebar.searching {
         let mut body = div().pt(px(8.)).flex().flex_col().gap(px(2.));
-        for &ix in &found {
-            body = body.children(one("found", ix, cx));
+        for item in &sidebar.ungrouped {
+            body = body.child(row("found", item, meta_size, t, cx));
         }
         list = list.child(body);
-        if found.is_empty() {
+        if sidebar.ungrouped.is_empty() {
             list = list.child(
                 div()
                     .px(px(8.))
@@ -131,58 +117,47 @@ pub fn render(
                     .child("No hosts match"),
             );
         }
-    } else {
-        // One list: tern's connections, ungrouped first, then each group under its own header.
-        // No Recent (it repeated these rows) and no wrapper section around them; recency orders
-        // the ⌘K picker instead.
-        if !s.hosts.is_empty() {
-            {
-                let layout = layout(s.connections);
-                let mut body = div().pt(px(4.)).flex().flex_col().gap(px(2.));
-                for &ix in &layout.ungrouped {
-                    body = body.children(one("host", ix, cx));
+    } else if !s.list.hosts.is_empty() {
+        let mut body = div().pt(px(4.)).flex().flex_col().gap(px(2.));
+        for item in &sidebar.ungrouped {
+            body = body.child(row("host", item, meta_size, t, cx));
+        }
+        list = list.child(body);
+        for (n, group) in sidebar.groups.iter().enumerate() {
+            let toggled = group.name.clone();
+            let into = Spot::EndOf(Some(group.name.clone()));
+            let accent = t.accent;
+            let header = section_header(
+                ("group-header", n),
+                SharedString::from(format!("{} · {}", group.name, group.count)),
+                group.folded,
+                true,
+                t,
+                cx,
+                move |shell, cx| shell.toggle_group(&toggled, cx),
+            )
+            .role(Role::Button)
+            .aria_label(a11y::group_label(&group.name, group.count, group.folded))
+            .aria_expanded(!group.folded)
+            .drag_over::<DraggedHost>(move |s, _, _, _| s.bg(accent.opacity(0.25)))
+            .on_drop(cx.listener(move |shell, from: &DraggedHost, _, cx| {
+                shell.move_host(from.ix, &into, cx);
+            }));
+            list = list.child(if group.folded {
+                spring_load(header, group.name.clone(), cx)
+            } else {
+                header
+            });
+            if !group.rows.is_empty() {
+                let mut body = div().pt(px(4.)).pl(px(12.)).flex().flex_col().gap(px(2.));
+                for item in &group.rows {
+                    body = body.child(row("host", item, meta_size, t, cx));
                 }
                 list = list.child(body);
-                for (n, (name, rows)) in layout.groups.iter().enumerate() {
-                    let folded = s.collapsed_groups.contains(name);
-                    let toggled = name.clone();
-                    let into = Spot::EndOf(Some(name.clone()));
-                    let accent = t.accent;
-                    let header = section_header(
-                        ("group-header", n),
-                        SharedString::from(format!("{name} · {}", rows.len())),
-                        folded,
-                        true,
-                        t,
-                        cx,
-                        move |shell, cx| shell.toggle_group(&toggled, cx),
-                    )
-                    .role(Role::Button)
-                    .aria_label(a11y::group_label(name, rows.len(), folded))
-                    .aria_expanded(!folded)
-                    .drag_over::<DraggedHost>(move |s, _, _, _| s.bg(accent.opacity(0.25)))
-                    .on_drop(cx.listener(
-                        move |shell, from: &DraggedHost, _, cx| {
-                            shell.move_host(from.ix, &into, cx);
-                        },
-                    ));
-                    list = list.child(if folded {
-                        spring_load(header, name.clone(), cx)
-                    } else {
-                        header
-                    });
-                    if !folded {
-                        let mut body = div().pt(px(4.)).pl(px(12.)).flex().flex_col().gap(px(2.));
-                        for &ix in rows {
-                            body = body.children(one("host", ix, cx));
-                        }
-                        list = list.child(body);
-                    }
-                }
             }
         }
     }
-    if s.hosts.is_empty() {
+    if s.list.hosts.is_empty() {
         list = list.child(empty_state(t, cx));
     }
     div()
@@ -353,20 +328,17 @@ fn status_slot(ix: usize, status: Option<Dot>, t: &Theme) -> impl IntoElement + 
 /// selected host is filled, and its actions are in the menu a secondary click opens.
 fn row(
     scope: &'static str,
-    ix: usize,
     lit: &HostRow,
-    inner: f32,
+    meta_size: f32,
     t: &Theme,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
+    let ix = lit.ix;
     let host = &lit.host;
     let status = host.state;
     let active = lit.fill == Fill::Keyboard;
     let top = lit.fill == Fill::Selected;
-    let meta_size = if crate::theme::low_dpi() { 12. } else { 11. };
-    let meta = fit_meta(host, inner, meta_size);
-    let tip = tip(host, meta.as_deref());
-    let name = SharedString::from(fit_name(&host.name, inner, meta.as_deref(), meta_size));
+    let name = SharedString::from(lit.name.clone());
     let dragged = DraggedHost {
         ix,
         label: SharedString::from(shorten(&host.name, 26)),
@@ -432,7 +404,7 @@ fn row(
         )
         // The meta is only drawn whole: `fit_meta` already dropped what would not fit, so the
         // name is what is shortened, never an address cut mid-octet.
-        .when_some(meta.clone(), |el, text| {
+        .when_some(lit.address.clone(), |el, text| {
             el.child(
                 div()
                     .flex_none()
@@ -441,7 +413,7 @@ fn row(
                     .child(SharedString::from(text)),
             )
         })
-        .when_some(tip, |el, tip| el.hint(tip, t))
+        .when_some(lit.tip.clone(), |el, tip| el.hint(tip, t))
 }
 
 /// zeron's footer: a pill on the left (here: sync) and the settings gear on the right.
@@ -509,13 +481,23 @@ pub fn icon_button(
         )
 }
 
+/// Trailing address text size for the current display density.
+pub fn meta_size(low_dpi: bool) -> f32 {
+    if low_dpi { 12. } else { 11. }
+}
+
+/// What a row has to lay out.
+pub fn row_inner_width(sidebar_width: f32, _grouped: bool) -> f32 {
+    (sidebar_width - 61.).max(0.)
+}
+
 /// The widest the trailing meta may be, as a share of the row's inner width.
 const META_SHARE: f32 = 0.55;
 
 /// The meta that fits in a row `inner` px wide at `size` px text: the address, else the host
 /// without its port, else nothing. An address is never cut, so an IP never loses an octet; the
 /// full text stays in the row's hover tip. Digits in Geist run about 0.6 em.
-fn fit_meta(host: &HostDescription, inner: f32, size: f32) -> Option<String> {
+pub fn fit_meta(host: &HostDescription, inner: f32, size: f32) -> Option<String> {
     let budget = inner * META_SHARE;
     let fits = |s: &str| s.chars().count() as f32 * size * 0.6 <= budget;
     let full = &host.short_address;
@@ -533,14 +515,14 @@ const NAME_SIZE: f32 = 13.;
 
 /// A row's name, shortened once in the middle to what the row has left beside `meta`, and to
 /// 26 at most, so the row never cuts it again at its end. Measured as `fit_meta` measures.
-fn fit_name(name: &str, inner: f32, meta: Option<&str>, meta_size: f32) -> String {
+pub fn fit_name(name: &str, inner: f32, meta: Option<&str>, meta_size: f32) -> String {
     let beside = meta.map_or(0., |m| m.chars().count() as f32 * meta_size * 0.6 + 8.);
     let room = ((inner - beside) / (NAME_SIZE * 0.6)).max(0.) as usize;
     shorten(name, room.min(26))
 }
 
 /// The row's hover tip: the full address, whenever the row does not show its address whole.
-fn tip<'a>(host: &'a HostDescription, meta: Option<&str>) -> Option<&'a str> {
+pub fn tip<'a>(host: &'a HostDescription, meta: Option<&str>) -> Option<&'a str> {
     (meta != Some(host.short_address.as_str())).then_some(host.address.as_str())
 }
 

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use crate::chrome_list::{ChromeList, Fill};
+use crate::chrome_list::{ChromeList, Fill, SidebarInput};
 use crate::connections::Connection;
 use crate::host_live::HostLive;
 use crate::tab_set::tests::P;
@@ -107,10 +107,20 @@ fn a_pane_with_no_saved_connection_is_described_from_the_pane_and_its_session() 
         let mut tabs = TabSet::new(Box::new(Nowhere), false);
         tabs.open(String::new(), P(1, name).at(Dot::Connected));
         let live = HostLive::of(&tabs, |p| Some(p.state));
-        let list = ChromeList::of(&[saved("web", 22), saved("db", 22)], &live, None);
+        let list = ChromeList::of(
+            &[saved("web", 22), saved("db", 22)],
+            &live,
+            &SidebarInput {
+                query: "",
+                folded: &[],
+                cursor: None,
+                width: crate::settings::SIDEBAR_DEFAULT,
+                low_dpi: false,
+            },
+        );
         assert!(
-            list.rows
-                .iter()
+            list.sidebar
+                .rows()
                 .all(|r| r.host.state.is_none() && r.fill == Fill::None),
             "{name}: {list:?}"
         );

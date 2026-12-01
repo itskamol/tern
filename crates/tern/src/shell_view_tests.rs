@@ -1,7 +1,7 @@
 //! What the main window's chrome lists, opened on a folder the test passes in.
 #![allow(clippy::unwrap_used)]
 
-use crate::chrome_list::{Fill, HostRow};
+use crate::chrome_list::Fill;
 use crate::connections::{self, Connection};
 use crate::host_description::HostDescription;
 use crate::indicator::Dot;
@@ -25,13 +25,6 @@ fn tab(name: &str) -> SavedTab {
     }
 }
 
-fn row(name: &str, dot: Option<Dot>, fill: Fill) -> HostRow {
-    HostRow {
-        host: HostDescription::saved(&saved(name), dot),
-        fill,
-    }
-}
-
 #[test]
 fn the_sidebar_lists_each_saved_connection_lit_by_its_own_sessions() {
     let dir = tempfile::tempdir().unwrap();
@@ -44,12 +37,23 @@ fn the_sidebar_lists_each_saved_connection_lit_by_its_own_sessions() {
     .unwrap();
     let mut shell = TestShell::open(dir.path());
     let list = shell.update(|s, window, cx| s.chrome_list(window, cx));
+    let actual: Vec<(HostDescription, Fill)> = list
+        .sidebar
+        .rows()
+        .map(|row| (row.host.clone(), row.fill))
+        .collect();
     assert_eq!(
-        list.rows,
+        actual,
         [
-            row("web", Some(Dot::Idle), Fill::None),
-            row("db", Some(Dot::Idle), Fill::Keyboard),
-            row("cache", None, Fill::None),
+            (
+                HostDescription::saved(&saved("web"), Some(Dot::Idle)),
+                Fill::None
+            ),
+            (
+                HostDescription::saved(&saved("db"), Some(Dot::Idle)),
+                Fill::Keyboard,
+            ),
+            (HostDescription::saved(&saved("cache"), None), Fill::None),
         ]
     );
 }
