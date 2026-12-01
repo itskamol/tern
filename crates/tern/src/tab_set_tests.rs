@@ -88,14 +88,14 @@ fn set(names: &[&'static str]) -> (TabSet<P>, Saves) {
     let mut tabs = TabSet::new(Box::new(saves.clone()), true);
     for name in names {
         let id = tabs.new_pane_id();
-        tabs.open((*name).into(), P(id, name));
+        tabs.open(P(id, name));
     }
     saves.take();
     (tabs, saves)
 }
 
 fn aliases(tabs: &TabSet<P>) -> Vec<&str> {
-    tabs.iter().map(|t| t.alias.as_str()).collect()
+    tabs.iter().map(Tab::untitled).collect()
 }
 
 /// A tab 100 columns wide and 20 rows high: a pane may not take under 20% of its width or
@@ -182,7 +182,7 @@ fn a_restore_saves_once_and_only_whole() {
     let mut tabs: TabSet<P> = TabSet::new(Box::new(saves.clone()), true);
     let restored: Vec<_> = ["a", "b", "c"]
         .into_iter()
-        .map(|n| (n.to_owned(), None, P(tabs.new_pane_id(), n)))
+        .map(|n| (None, P(tabs.new_pane_id(), n)))
         .collect();
     tabs.restore(restored, 9);
     assert_eq!(tabs.active(), 2, "an out-of-range slot is the last tab");
@@ -196,7 +196,7 @@ fn nothing_is_saved_with_reopen_tabs_off_and_turning_it_on_saves_now() {
     let saves = Saves::default();
     let mut tabs: TabSet<P> = TabSet::new(Box::new(saves.clone()), false);
     let id = tabs.new_pane_id();
-    tabs.open("a".into(), P(id, "a"));
+    tabs.open(P(id, "a"));
     tabs.set_title(0, Some("prod".into()));
     assert!(saves.take().is_empty());
     tabs.set_saving(true);
@@ -522,7 +522,7 @@ fn a_single_pane_saves_its_host_in_the_existing_file_format() {
         true,
     );
     let id = tabs.new_pane_id();
-    tabs.open("web-01".into(), P(id, "web-01"));
+    tabs.open(P(id, "web-01"));
     tabs.set_title(0, Some("work".into()));
 
     let bytes = std::fs::read(dir.path().join("tabs.json")).unwrap();
@@ -597,14 +597,14 @@ fn fill_only_looks_at_the_front_tab() {
 #[test]
 fn a_files_tab_is_not_saved_and_the_saved_slot_skips_it() {
     let (mut tabs, saves) = set(&["a", "b"]);
-    tabs.open("Files".into(), P(1000, "Files"));
+    tabs.open(P(1000, "Files"));
     assert_eq!(
         saves.take(),
         ["a,b|1"],
         "in front, it is saved as the tab before it"
     );
     let id = tabs.new_pane_id();
-    tabs.open("c".into(), P(id, "c"));
+    tabs.open(P(id, "c"));
     assert_eq!(
         saves.take(),
         ["a,b,c|2"],
@@ -731,7 +731,7 @@ fn live(tabs: &TabSet<P>) -> Vec<(Option<Dot>, bool)> {
 #[test]
 fn a_split_tab_across_two_hosts_lights_each_host_with_its_own_pane() {
     let (mut tabs, _) = set(&[]);
-    tabs.open("web".into(), P(1, "web").at(Dot::Connected));
+    tabs.open(P(1, "web").at(Dot::Connected));
     tabs.split(1, Direction::Right, P(2, "db").at(Dot::Connecting), floor())
         .unwrap();
     assert_eq!(

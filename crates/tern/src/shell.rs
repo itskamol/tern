@@ -646,3 +646,7 @@ impl Shell {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "shell_status_address_tests.rs"]
+mod status_address_tests;

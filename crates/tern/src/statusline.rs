@@ -19,9 +19,9 @@ pub const HEIGHT: f32 = 24.0;
 const SIDE_PAD: f32 = 10.0;
 pub const TEXT_SIZE: f32 = 11.0;
 
-/// `user@host:port`.
+/// The dialled SSH address shown for the Session.
 pub fn host_label(user: &str, host: &str, port: u16) -> String {
-    format!("{user}@{host}:{port}")
+    crate::host_description::format_address(Some(user), host, port)
 }
 
 /// `mm:ss` under an hour, `h:mm` from an hour on.
@@ -162,10 +162,8 @@ mod tests {
         assert_eq!(lag(ms(401)), Lag::Bad);
         assert_eq!(lag(ms(5000)), Lag::Bad);
     }
-
-    #[test]
-    fn the_host_label_is_user_at_host_and_port() {
-        assert_eq!(host_label("root", "10.0.0.5", 2222), "root@10.0.0.5:2222");
-        assert_eq!(host_label("me", "example.org", 22), "me@example.org:22");
-    }
 }
+
+#[cfg(test)]
+#[path = "statusline_address_tests.rs"]
+mod address_tests;

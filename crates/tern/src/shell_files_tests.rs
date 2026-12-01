@@ -158,10 +158,7 @@ fn find_live(tabs: &TabSet<StandIn>, host: &str) -> Option<u32> {
 #[test]
 fn a_host_whose_live_session_is_in_an_unfocused_pane_is_found() {
     let mut tabs = tab_set();
-    tabs.open(
-        FIRST.into(),
-        StandIn::session(1, FIRST, Dot::Connected, Some(1)),
-    );
+    tabs.open(StandIn::session(1, FIRST, Dot::Connected, Some(1)));
     tabs.split(
         1,
         Direction::Right,
@@ -180,14 +177,8 @@ fn a_host_whose_live_session_is_in_an_unfocused_pane_is_found() {
 fn two_saved_connections_on_one_address_never_share_a_session() {
     let mut tabs = tab_set();
     // Both "prod-a" and "prod-b" point to the same address; only "prod-a" has a live Session.
-    tabs.open(
-        "prod-a".into(),
-        StandIn::session(1, "prod-a", Dot::Connected, Some(1)),
-    );
-    tabs.open(
-        "prod-b".into(),
-        StandIn::session(2, "prod-b", Dot::Idle, None),
-    );
+    tabs.open(StandIn::session(1, "prod-a", Dot::Connected, Some(1)));
+    tabs.open(StandIn::session(2, "prod-b", Dot::Idle, None));
 
     assert_eq!(find_live(&tabs, "prod-a"), Some(1));
     assert_eq!(find_live(&tabs, "prod-b"), None);
@@ -196,29 +187,20 @@ fn two_saved_connections_on_one_address_never_share_a_session() {
 #[test]
 fn the_files_tabs_own_pane_is_never_taken_for_a_session() {
     let mut tabs = tab_set();
-    tabs.open("Files".into(), StandIn::files(1000, Some(99)));
+    tabs.open(StandIn::files(1000, Some(99)));
     assert_eq!(find_live(&tabs, "Files"), None);
 
     // Even alongside a real Session on a Saved connection named "Files", only the Session counts.
-    tabs.open(
-        "Files".into(),
-        StandIn::session(1, "Files", Dot::Connected, Some(2)),
-    );
+    tabs.open(StandIn::session(1, "Files", Dot::Connected, Some(2)));
     assert_eq!(find_live(&tabs, "Files"), Some(2));
 }
 
 #[test]
 fn a_closed_session_in_an_earlier_tab_does_not_hide_a_live_session_in_a_later_tab() {
     let mut tabs = tab_set();
-    tabs.open(FIRST.into(), StandIn::session(1, FIRST, Dot::Closed, None));
-    tabs.open(
-        SECOND.into(),
-        StandIn::session(2, SECOND, Dot::Connected, Some(1)),
-    );
-    tabs.open(
-        FIRST.into(),
-        StandIn::session(3, FIRST, Dot::Connected, Some(2)),
-    );
+    tabs.open(StandIn::session(1, FIRST, Dot::Closed, None));
+    tabs.open(StandIn::session(2, SECOND, Dot::Connected, Some(1)));
+    tabs.open(StandIn::session(3, FIRST, Dot::Connected, Some(2)));
 
     assert_eq!(find_live(&tabs, FIRST), Some(2));
     assert_eq!(find_live(&tabs, "cache-01"), None);
