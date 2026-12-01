@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn the_colours_are_distinct_in_both_palettes() {
-        for t in [Theme::zeron_dark(), Theme::zeron_light()] {
+        for t in [Theme::zeron_dark(), crate::theme::tests::light()] {
             for (i, a) in ALL.iter().enumerate() {
                 for b in &ALL[i + 1..] {
                     assert_ne!(a.color(&t), b.color(&t), "{a:?} and {b:?}");

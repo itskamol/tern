@@ -3,20 +3,8 @@
 //! theme listed it.
 
 use super::surface::{Fill, Ground, Status, Surface, Text};
-use super::{Look, Theme, rgb_u32};
-
-fn every_look() -> Vec<Theme> {
-    (0..16u8)
-        .map(|bits| {
-            Theme::resolve(Look {
-                light: bits & 1 != 0,
-                increase_contrast: bits & 2 != 0,
-                reduce_transparency: bits & 4 != 0,
-                standard_density: bits & 8 != 0,
-            })
-        })
-        .collect()
-}
+use super::tests::{every_look, light};
+use super::{Theme, rgb_u32};
 
 #[test]
 fn an_icon_is_muted_at_full_strength_and_held_to_three_to_one() {
@@ -39,7 +27,7 @@ fn an_icon_is_muted_at_full_strength_and_held_to_three_to_one() {
 
 #[test]
 fn a_status_mark_is_its_palette_colour_and_not_its_text_shade() {
-    let light = Theme::zeron_light();
+    let light = light();
     for (status, palette) in [
         (Status::Danger, 0xdc2626),
         (Status::Warning, 0xb45309),

@@ -5,7 +5,7 @@ use super::{Theme, flatten, rgb_u32};
 
 #[test]
 fn special_files_and_settings_fills_are_listed_with_readable_text() {
-    for t in [Theme::zeron_light(), Theme::zeron_dark()] {
+    for t in [super::tests::light(), Theme::zeron_dark()] {
         // Each named surface: listed with main, and the colour its draw site paints. The
         // clipboard row and the upload tint share a ground and an opacity, so the surface is
         // named, not found by its colour.

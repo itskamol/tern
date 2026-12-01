@@ -1,27 +1,53 @@
+//! The palettes: zeron's values, what each look changes, and the contrast walk over the list
+//! of surfaces in every look.
 #![allow(clippy::unwrap_used)]
 
 use super::*;
 
-fn rgb_of(c: Hsla) -> u32 {
-    let c = gpui::Rgba::from(c);
-    let ch = |v: f32| (v * 255.0).round() as u32;
-    ch(c.r) << 16 | ch(c.g) << 8 | ch(c.b)
+/// Every palette a window can get: both appearances, with and without Increase contrast and
+/// Reduce transparency, at 1x with Sharper text and at 2x. The one list of looks every test of
+/// the theme's colours walks.
+pub(crate) fn every_look() -> impl Iterator<Item = Theme> {
+    (0..16u8).map(|bits| {
+        Theme::resolve(Look {
+            light: bits & 1 != 0,
+            increase_contrast: bits & 2 != 0,
+            reduce_transparency: bits & 4 != 0,
+            standard_density: bits & 8 != 0,
+        })
+    })
+}
+
+/// The light palette with nothing else on.
+pub(crate) fn light() -> Theme {
+    Theme::resolve(Look {
+        light: true,
+        ..Look::default()
+    })
+}
+
+/// `t` under macOS's Increase contrast.
+fn strengthened(t: Theme) -> Theme {
+    Theme::resolve(Look {
+        increase_contrast: true,
+        ..t.look()
+    })
 }
 
 #[test]
 fn light_palette_is_zerons() {
-    let t = Theme::zeron_light();
+    let t = light();
     assert!(t.light);
-    assert_eq!(rgb_of(t.shell), 0xf3f3f5);
-    assert_eq!(rgb_of(t.text), 0x303035);
-    assert_eq!(rgb_of(t.muted), 0x62626a);
-    assert_eq!(rgb_of(t.faint), 0x797981);
-    assert_eq!(rgb_of(t.accent), 0x5b43e8);
-    assert_eq!(rgb_of(t.on_accent), 0xffffff);
-    assert_eq!(rgb_of(t.terminal_background), 0xfafafa);
-    assert_eq!(rgb_of(t.popup), 0xffffff);
+    assert_eq!(rgb_u32(t.shell), 0xf3f3f5);
+    assert_eq!(rgb_u32(t.text), 0x303035);
+    assert_eq!(rgb_u32(t.muted), 0x62626a);
+    assert_eq!(rgb_u32(t.faint), 0x797981);
+    assert_eq!(rgb_u32(t.accent), 0x5b43e8);
+    assert_eq!(rgb_u32(t.on_accent), 0xffffff);
+    assert_eq!(rgb_u32(t.terminal_background), 0xfafafa);
+    assert_eq!(rgb_u32(t.popup), 0xffffff);
     assert!(!Theme::zeron_dark().light);
-    assert_eq!(rgb_of(Theme::zeron_dark().on_accent), 0x0d0d0d);
+    assert_eq!(rgb_u32(Theme::zeron_dark().on_accent), 0x0d0d0d);
     let light = Look {
         light: true,
         ..Look::default()
@@ -31,7 +57,7 @@ fn light_palette_is_zerons() {
 
 #[test]
 fn washes_and_hairlines_flip_tone_with_appearance() {
-    let (dark, light) = (Theme::zeron_dark(), Theme::zeron_light());
+    let (dark, light) = (Theme::zeron_dark(), light());
     // Dark: pale ink; light: soft black at the same alpha.
     assert!(dark.ink(0.1).l > 0.9 && light.ink(0.1).l < 0.2);
     assert!((light.ink(0.1).a - 0.1).abs() < 1e-6);
@@ -45,7 +71,7 @@ fn washes_and_hairlines_flip_tone_with_appearance() {
 
 #[test]
 fn scrim_is_black_and_gentler_on_light() {
-    let (dark, light) = (Theme::zeron_dark(), Theme::zeron_light());
+    let (dark, light) = (Theme::zeron_dark(), light());
     assert_eq!(dark.scrim(0.6).a, 0.6);
     assert!((light.scrim(0.6).a - 0.32).abs() < 1e-6);
     assert!((light.scrim(0.3).a - 0.16).abs() < 1e-6);
@@ -54,24 +80,24 @@ fn scrim_is_black_and_gentler_on_light() {
 
 #[test]
 fn text_is_readable_on_its_surfaces_in_both_appearances() {
-    for t in [Theme::zeron_dark(), Theme::zeron_light()] {
+    for t in [Theme::zeron_dark(), light()] {
         let term = t.terminal(13.0, None);
-        let shell = rgb_of(t.shell);
-        assert!(contrast_ratio(rgb_of(t.text), shell) >= 7.0);
-        assert!(contrast_ratio(rgb_of(t.muted), shell) >= 4.5);
-        assert!(contrast_ratio(rgb_of(term.foreground), rgb_of(term.background)) >= 7.0);
-        assert!(contrast_ratio(rgb_of(t.accent), shell) >= 3.0);
-        assert!(contrast_ratio(rgb_of(t.on_accent), rgb_of(t.accent)) >= 4.5);
+        let shell = rgb_u32(t.shell);
+        assert!(contrast_ratio(rgb_u32(t.text), shell) >= 7.0);
+        assert!(contrast_ratio(rgb_u32(t.muted), shell) >= 4.5);
+        assert!(contrast_ratio(rgb_u32(term.foreground), rgb_u32(term.background)) >= 7.0);
+        assert!(contrast_ratio(rgb_u32(t.accent), shell) >= 3.0);
+        assert!(contrast_ratio(rgb_u32(t.on_accent), rgb_u32(t.accent)) >= 4.5);
     }
 }
 
 /// Both palettes, plain and strengthened.
 fn palettes() -> Vec<(&'static str, Theme)> {
     let mut all = Vec::new();
-    for base in [Theme::zeron_dark(), Theme::zeron_light()] {
+    for base in [Theme::zeron_dark(), light()] {
         let tag = if base.light { "light" } else { "dark" };
         all.push((tag, base));
-        all.push((tag, base.with_increased_contrast()));
+        all.push((tag, strengthened(base)));
     }
     all
 }
@@ -79,9 +105,9 @@ fn palettes() -> Vec<(&'static str, Theme)> {
 #[test]
 fn secondary_text_keeps_aa_contrast_on_the_shell_and_popup() {
     for (tag, t) in palettes() {
-        let text = rgb_of(t.text_on(Text::Secondary, Surface::WINDOW));
+        let text = rgb_u32(t.text_on(Text::Secondary, Surface::WINDOW));
         for surface in [t.shell, t.popup] {
-            let ratio = contrast_ratio(text, rgb_of(surface));
+            let ratio = contrast_ratio(text, rgb_u32(surface));
             assert!(
                 ratio >= 4.5,
                 "{tag} (strong {}): {ratio}",
@@ -93,11 +119,11 @@ fn secondary_text_keeps_aa_contrast_on_the_shell_and_popup() {
 
 #[test]
 fn secondary_text_is_full_strength_under_increase_contrast() {
-    for base in [Theme::zeron_dark(), Theme::zeron_light()] {
-        let strong = base.with_increased_contrast();
+    for base in [Theme::zeron_dark(), light()] {
+        let strong = strengthened(base);
         assert_eq!(
-            rgb_of(strong.text_on(Text::Secondary, Surface::WINDOW)),
-            rgb_of(strong.muted)
+            rgb_u32(strong.text_on(Text::Secondary, Surface::WINDOW)),
+            rgb_u32(strong.muted)
         );
         assert_eq!(strong.faint, strong.muted);
         assert_ne!(base.faint, base.muted);
@@ -106,9 +132,9 @@ fn secondary_text_is_full_strength_under_increase_contrast() {
 
 #[test]
 fn increase_contrast_edges_keep_three_to_one_on_the_shell() {
-    for base in [Theme::zeron_dark(), Theme::zeron_light()] {
-        let edge = |t: Theme| contrast_ratio(rgb_of(flatten(t.border, t.shell)), rgb_of(t.shell));
-        assert!(edge(base.with_increased_contrast()) >= 3.0);
+    for base in [Theme::zeron_dark(), light()] {
+        let edge = |t: Theme| contrast_ratio(rgb_u32(flatten(t.border, t.shell)), rgb_u32(t.shell));
+        assert!(edge(strengthened(base)) >= 3.0);
         assert!(edge(base) < 1.5);
     }
 }
@@ -116,21 +142,21 @@ fn increase_contrast_edges_keep_three_to_one_on_the_shell() {
 #[test]
 fn default_terminal_palette_follows_the_appearance() {
     let dark = Theme::zeron_dark().terminal(13.0, None);
-    let light = Theme::zeron_light().terminal(13.0, None);
-    assert_eq!(rgb_of(dark.ansi[1]), 0xf87171);
-    assert_eq!(rgb_of(light.ansi[1]), 0xdc2626);
-    assert_eq!(rgb_of(light.ansi[15]), 0x18181b);
-    assert_eq!(rgb_of(light.background), 0xfafafa);
+    let light = light().terminal(13.0, None);
+    assert_eq!(rgb_u32(dark.ansi[1]), 0xf87171);
+    assert_eq!(rgb_u32(light.ansi[1]), 0xdc2626);
+    assert_eq!(rgb_u32(light.ansi[15]), 0x18181b);
+    assert_eq!(rgb_u32(light.background), 0xfafafa);
 }
 
 #[test]
 fn a_chosen_scheme_stays_as_chosen_in_light_mode() {
     let scheme = themes::find("Dracula").unwrap();
-    let on_light = Theme::zeron_light().terminal(13.0, Some(scheme));
+    let on_light = light().terminal(13.0, Some(scheme));
     let on_dark = Theme::zeron_dark().terminal(13.0, Some(scheme));
     assert_eq!(on_light.background, on_dark.background);
     assert_eq!(on_light.ansi, on_dark.ansi);
-    assert_eq!(rgb_of(on_light.background), scheme.background);
+    assert_eq!(rgb_u32(on_light.background), scheme.background);
 }
 
 #[test]
@@ -144,10 +170,10 @@ fn reduce_transparency_makes_the_window_fill_the_shell_colour() {
 
 #[test]
 fn text_on_a_dark_scheme_takes_the_dark_palette_under_the_light_appearance() {
-    let light = Theme::zeron_light();
+    let light = light();
     let on_dark = light.on(hex(0x0e0e0d));
     assert!(!on_dark.light);
-    assert!(contrast_ratio(rgb_of(on_dark.muted), 0x0e0e0d) >= 4.5);
+    assert!(contrast_ratio(rgb_u32(on_dark.muted), 0x0e0e0d) >= 4.5);
     assert_eq!(light.on(light.shell), light);
     let dark = Theme::zeron_dark();
     assert!(dark.on(hex(0xfafafa)).light);
@@ -174,28 +200,13 @@ fn a_palette_is_rebuilt_from_what_it_was_built_from() {
 
 #[test]
 fn a_placeholder_is_readable_in_the_light_search_field_on_a_popup_and_on_the_window() {
-    let t = Theme::zeron_light();
-    let placeholder = rgb_of(t.input_colors().placeholder);
+    let t = light();
+    let placeholder = rgb_u32(t.input_colors().placeholder);
     let search = flatten(t.ink(0.04), t.shell);
     for (name, surface) in [("window", t.shell), ("popup", t.popup), ("search", search)] {
-        let ratio = contrast_ratio(placeholder, rgb_of(surface));
+        let ratio = contrast_ratio(placeholder, rgb_u32(surface));
         assert!(ratio >= 4.5, "{name}: {ratio}");
     }
-}
-
-/// Every palette a window can get: both appearances, with and without Increase contrast and
-/// Reduce transparency, at 1x with Sharper text and at 2x.
-fn every_look() -> Vec<Theme> {
-    (0..16u8)
-        .map(|bits| {
-            Theme::resolve(Look {
-                light: bits & 1 != 0,
-                increase_contrast: bits & 2 != 0,
-                reduce_transparency: bits & 4 != 0,
-                standard_density: bits & 8 != 0,
-            })
-        })
-        .collect()
 }
 
 /// The ratio each text must hold, stated here and not read from the theme, so a floor lowered
@@ -215,7 +226,7 @@ fn every_listed_text_holds_its_ratio_on_its_surface_in_every_look() {
         for surface in Surface::all() {
             for &text in surface.texts() {
                 let ratio =
-                    contrast_ratio(rgb_of(t.text_on(text, surface)), rgb_of(t.fill(surface)));
+                    contrast_ratio(rgb_u32(t.text_on(text, surface)), rgb_u32(t.fill(surface)));
                 if ratio < required(text, surface) {
                     short.push(format!(
                         "{:?} {text:?} on {surface:?}: {ratio:.2}",
@@ -236,20 +247,20 @@ fn near(a: u32, b: u32) -> bool {
 
 #[test]
 fn in_light_secondary_and_placeholder_come_out_as_muted() {
-    for t in every_look().into_iter().filter(|t| t.light) {
-        let on = |x| rgb_of(t.text_on(x, Surface::WINDOW));
+    for t in every_look().filter(|t| t.light) {
+        let on = |x| rgb_u32(t.text_on(x, Surface::WINDOW));
         assert_eq!(on(Text::Secondary), 0x62626a, "{:?}", t.look());
         assert_eq!(on(Text::Placeholder), 0x62626a, "{:?}", t.look());
-        assert_eq!(rgb_of(t.input_colors().placeholder), 0x62626a);
+        assert_eq!(rgb_u32(t.input_colors().placeholder), 0x62626a);
     }
 }
 
 #[test]
 fn in_dark_secondary_is_a_little_brighter_than_before_and_still_dimmer_than_muted() {
     let t = Theme::zeron_dark();
-    let secondary = rgb_of(t.text_on(Text::Secondary, Surface::WINDOW));
+    let secondary = rgb_u32(t.text_on(Text::Secondary, Surface::WINDOW));
     assert!(near(secondary, 0x929296), "{secondary:06x}");
-    let placeholder = rgb_of(t.input_colors().placeholder);
+    let placeholder = rgb_u32(t.input_colors().placeholder);
     assert!(
         placeholder < 0xa9a9ae && placeholder > 0x797981,
         "{placeholder:06x}"
@@ -258,13 +269,10 @@ fn in_dark_secondary_is_a_little_brighter_than_before_and_still_dimmer_than_mute
 
 #[test]
 fn secondary_is_muted_under_increase_contrast_and_at_standard_density() {
-    for t in every_look()
-        .into_iter()
-        .filter(|t| t.increase_contrast || t.standard_density)
-    {
+    for t in every_look().filter(|t| t.increase_contrast || t.standard_density) {
         assert_eq!(
-            rgb_of(t.text_on(Text::Secondary, Surface::WINDOW)),
-            rgb_of(t.muted),
+            rgb_u32(t.text_on(Text::Secondary, Surface::WINDOW)),
+            rgb_u32(t.muted),
             "{:?}",
             t.look()
         );
@@ -275,33 +283,33 @@ fn secondary_is_muted_under_increase_contrast_and_at_standard_density() {
 fn the_placeholder_is_muted_under_increase_contrast_and_keeps_its_retina_shade_at_standard_density()
 {
     for t in every_look() {
-        let placeholder = rgb_of(t.input_colors().placeholder);
+        let placeholder = rgb_u32(t.input_colors().placeholder);
         if t.increase_contrast {
-            assert_eq!(placeholder, rgb_of(t.muted), "{:?}", t.look());
+            assert_eq!(placeholder, rgb_u32(t.muted), "{:?}", t.look());
         } else {
             let retina = Theme::resolve(Look {
                 standard_density: false,
                 ..t.look()
             });
-            assert_eq!(placeholder, rgb_of(retina.input_colors().placeholder));
+            assert_eq!(placeholder, rgb_u32(retina.input_colors().placeholder));
         }
     }
 }
 
 #[test]
 fn the_light_active_fill_is_ink_at_nine_hundredths_and_the_dark_one_keeps_its_value() {
-    let (light, dark) = (Theme::zeron_light(), Theme::zeron_dark());
+    let (light, dark) = (light(), Theme::zeron_dark());
     assert!((light.row_active.a - 0.09).abs() < 1e-6);
     assert!((dark.row_active.a - 0.10).abs() < 1e-6);
-    assert_eq!(rgb_of(dark.muted), 0xa9a9ae);
-    assert_eq!(rgb_of(dark.text), 0xe8e8ea);
+    assert_eq!(rgb_u32(dark.muted), 0xa9a9ae);
+    assert_eq!(rgb_u32(dark.text), 0xe8e8ea);
 }
 
 #[test]
 fn a_status_colour_as_text_takes_the_fewest_five_percent_steps_toward_main() {
     use surface::Status::{Accent, Danger, Success, Warning};
-    let light = Theme::zeron_light();
-    let shade = |t: &Theme, s| rgb_of(t.text_on(Text::Plain(s), Surface::WINDOW));
+    let light = light();
+    let shade = |t: &Theme, s| rgb_u32(t.text_on(Text::Plain(s), Surface::WINDOW));
     // Worked out apart from the theme: light danger needs 5 steps (a Settings button under the
     // pointer, ink 0.09 over a card's 0.045, is its darkest surface: 4.01 at 3 steps, 4.25 at
     // 4, 4.53 at 5), warning and success 2.
@@ -339,8 +347,8 @@ fn named_strengths_keep_their_strength_and_follow_density() {
             (Surface::WINDOW, t.shell)
         };
         assert_eq!(
-            rgb_of(t.text_on(x, on)),
-            rgb_of(flatten(t.text.opacity(a), under))
+            rgb_u32(t.text_on(x, on)),
+            rgb_u32(flatten(t.text.opacity(a), under))
         );
     };
     for x in [Text::Title, Text::RowName, Text::SyncWord] {
@@ -355,8 +363,8 @@ fn named_strengths_keep_their_strength_and_follow_density() {
 fn a_mark_is_faint_at_full_strength() {
     for t in every_look() {
         assert_eq!(
-            rgb_of(t.text_on(Text::Mark, Surface::WINDOW)),
-            rgb_of(t.faint)
+            rgb_u32(t.text_on(Text::Mark, Surface::WINDOW)),
+            rgb_u32(t.faint)
         );
     }
 }

@@ -76,7 +76,8 @@ mod tests {
     use crate::status_dot::Look;
     use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
     use crate::theme::surface::{Fill, Ground, Surface};
-    use crate::theme::{Theme, contrast_ratio, flatten};
+    use crate::theme::tests::every_look;
+    use crate::theme::{contrast_ratio, flatten, rgb_u32};
 
     /// A window with one Saved connection, `web`, open in a Tab, its Session not yet dialled.
     fn window_on_web(dir: &std::path::Path) -> TestShell {
@@ -159,30 +160,16 @@ mod tests {
         assert_eq!(shell.frames_asked(), 0);
     }
 
-    fn rgb_of(c: gpui::Hsla) -> u32 {
-        let c = gpui::Rgba::from(c);
-        let ch = |v: f32| (v * 255.0).round() as u32;
-        ch(c.r) << 16 | ch(c.g) << 8 | ch(c.b)
-    }
-
-    /// Both palettes, plain and strengthened.
-    fn palettes() -> Vec<Theme> {
-        [Theme::zeron_dark(), Theme::zeron_light()]
-            .into_iter()
-            .flat_map(|t| [t, t.with_increased_contrast()])
-            .collect()
-    }
-
     #[test]
     fn an_idle_dot_is_drawn_at_full_strength() {
-        for t in palettes() {
+        for t in every_look() {
             assert_eq!(Look::of(Dot::Idle, &t).color.a, 1.0, "light {}", t.light);
         }
     }
 
     #[test]
     fn an_idle_dot_holds_three_to_one_on_every_surface_a_dot_is_drawn_on() {
-        for t in palettes() {
+        for t in every_look() {
             let dot = Look::of(Dot::Idle, &t).color;
             // A sidebar row is on the shell, or on the fill of the Host with the keyboard; a Tab's
             // dots are on the shell, the hover fill under the pointer or the active fill; the
@@ -203,7 +190,7 @@ mod tests {
                 ),
                 ("the status line", t.fill(Surface::TERMINAL)),
             ] {
-                let ratio = contrast_ratio(rgb_of(flatten(dot, surface)), rgb_of(surface));
+                let ratio = contrast_ratio(rgb_u32(flatten(dot, surface)), rgb_u32(surface));
                 assert!(ratio >= 3.0, "light {} on {what}: {ratio}", t.light);
             }
         }

@@ -221,25 +221,6 @@ impl Theme {
         }
     }
 
-    /// This palette for macOS's Increase contrast: faint text as strong as muted, and edges
-    /// that keep WCAG's 3:1 for non-text against the shell (the default 8% hairline is nearer 1.2:1).
-    #[cfg(test)]
-    pub fn with_increased_contrast(self) -> Self {
-        Self::resolve(Look {
-            increase_contrast: true,
-            ..self.look()
-        })
-    }
-
-    /// The light palette.
-    #[cfg(test)]
-    pub fn zeron_light() -> Self {
-        Self::resolve(Look {
-            light: true,
-            ..Look::default()
-        })
-    }
-
     /// The dark palette.
     pub fn zeron_dark() -> Self {
         Self::resolve(Look::default())
@@ -416,7 +397,7 @@ pub fn hex(value: u32) -> Hsla {
 }
 
 /// `c` as `0xRRGGBB`, alpha ignored.
-fn rgb_u32(c: Hsla) -> u32 {
+pub(crate) fn rgb_u32(c: Hsla) -> u32 {
     let c = gpui::Rgba::from(c);
     let ch = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u32;
     ch(c.r) << 16 | ch(c.g) << 8 | ch(c.b)
@@ -568,7 +549,7 @@ pub mod themes {
 
 #[cfg(test)]
 #[path = "theme_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "theme_files_settings_tests.rs"]

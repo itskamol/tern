@@ -53,26 +53,8 @@ mod tests {
     //! drawn on.
 
     use super::*;
-    use crate::theme::{Look, contrast_ratio, flatten};
-
-    fn every_look() -> Vec<Theme> {
-        (0..16u8)
-            .map(|bits| {
-                Theme::resolve(Look {
-                    light: bits & 1 != 0,
-                    increase_contrast: bits & 2 != 0,
-                    reduce_transparency: bits & 4 != 0,
-                    standard_density: bits & 8 != 0,
-                })
-            })
-            .collect()
-    }
-
-    fn rgb(c: Hsla) -> u32 {
-        let c = gpui::Rgba::from(c);
-        let ch = |v: f32| (v * 255.0).round() as u32;
-        ch(c.r) << 16 | ch(c.g) << 8 | ch(c.b)
-    }
+    use crate::theme::tests::every_look;
+    use crate::theme::{contrast_ratio, flatten, rgb_u32 as rgb};
 
     #[test]
     fn the_filled_row_is_ink_at_nine_hundredths_in_light_and_eleven_in_dark() {
