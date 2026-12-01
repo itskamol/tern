@@ -9,6 +9,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{Div, Hsla, IntoElement, ParentElement, SharedString, Styled, div, px};
 
 use crate::indicator::Dot;
+use crate::status_dot;
 use crate::theme::Theme;
 
 /// zeron `SESSION_FOOTER_HEIGHT`.
@@ -74,12 +75,7 @@ pub fn render(
 ) -> impl IntoElement + use<> {
     // `bg` is the terminal scheme's, which may be dark under the light appearance.
     let t = &t.on(bg);
-    let disc = div().size(px(6.)).rounded_full();
-    let marker = if dot.hollow() {
-        disc.border_1().border_color(dot.color(t))
-    } else {
-        disc.bg(dot.color(t))
-    };
+    let marker = status_dot::draw("status-line-dot", dot, status_dot::SIZE, t);
     let part = |text: String| div().flex_none().child(text);
     let mut row: Div = div()
         .flex_none()
