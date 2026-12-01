@@ -195,7 +195,10 @@ impl SyncModule {
         &self.state
     }
 
-    /// Sets what a sync would leave behind, which a test cannot reach without a remote.
+    /// Sets whether a sync runs and what the pill reads, for a window test: a window test has no
+    /// remote to sync with. The module's own transitions (a sync's outcome, a conflict, the wait
+    /// for the vault) are tested through a fake remote in `sync_module_tests.rs`, not through
+    /// this.
     #[cfg(test)]
     pub(crate) fn set_state_for_test(
         &mut self,
@@ -274,6 +277,11 @@ impl SyncModule {
                 .and_then(snapshot)
                 .is_some_and(|snap| snap.last.is_some())
         });
+        // No look will come, so no look will end the wait for the vault either.
+        if !wanted && self.state.waiting_for_vault {
+            self.state.waiting_for_vault = false;
+            cx.notify();
+        }
         self.watcher.set(
             wanted,
             move || dir.as_deref().and_then(snapshot),
@@ -342,6 +350,8 @@ impl SyncModule {
         }
         self.busy = true;
         self.ask = None;
+        // A sync that runs has the vault it needs: nothing is waiting for it any more.
+        self.state.waiting_for_vault = false;
         cx.notify();
         let remote = Arc::clone(&self.remote);
         let work = cx.background_spawn(async move {

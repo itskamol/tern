@@ -12,6 +12,7 @@ use gpui::{
 
 use super::Shell;
 use crate::chrome_list::ChromeList;
+use crate::host_description::shorten;
 use crate::prod_mark;
 use crate::session::Status;
 
@@ -76,9 +77,22 @@ pub(super) struct BroadcastRow {
 }
 
 impl BroadcastRow {
-    /// What VoiceOver reads: the Tab's name, then "production" when marked.
+    /// The name as the list draws it: cut once, in the middle, as the Tab strip cuts it, so two
+    /// names that differ at their end still differ here. The row's own `truncate` ends a name
+    /// that is still too wide in an ellipsis, as it does on a Tab.
+    pub fn title(&self) -> String {
+        shorten(&self.label, crate::tabs::TITLE_CHARS)
+    }
+
+    /// What VoiceOver reads: the Tab's name, then "production" when marked, then "not connected"
+    /// when the row cannot be picked.
     pub fn spoken(&self) -> String {
-        prod_mark::said(&self.label, self.prod)
+        let name = prod_mark::said(&self.label, self.prod);
+        if self.live {
+            name
+        } else {
+            format!("{name}, not connected")
+        }
     }
 }
 
@@ -286,14 +300,21 @@ impl Shell {
             let BroadcastRow {
                 ix, live, on, prod, ..
             } = row;
-            let spoken = row.spoken();
-            let label = row.label;
+            let (spoken, title) = (row.spoken(), row.title());
             card = card.child(
                 div()
                     .id(("broadcast-target", ix))
-                    .role(Role::CheckBox)
+                    // gpui has no disabled state: a row that cannot be picked is read as plain
+                    // text that says so, not as a check box that does nothing.
+                    .when(live, |el| {
+                        el.role(Role::CheckBox).aria_toggled(if on {
+                            Toggled::True
+                        } else {
+                            Toggled::False
+                        })
+                    })
+                    .when(!live, |el| el.role(Role::ListItem))
                     .aria_label(spoken)
-                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
                     .px(px(8.))
                     .py(px(6.))
                     .rounded(px(7.))
@@ -335,7 +356,7 @@ impl Shell {
                             .flex()
                             .items_center()
                             .gap(px(prod_mark::GAP))
-                            .child(div().min_w_0().truncate().child(SharedString::from(label)))
+                            .child(div().min_w_0().truncate().child(SharedString::from(title)))
                             .when(prod, |el| el.child(prod_mark::mark(&t))),
                     )
                     .when(!live, |el| {

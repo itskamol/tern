@@ -19,6 +19,9 @@ use std::path::Path;
 use gpui::{App, Global, KeyBinding};
 use serde::{Deserialize, Serialize};
 
+use crate::hover::Accessible;
+use crate::theme::Theme;
+
 pub use crate::commands::ShortcutId;
 
 const FILE_NAME: &str = "keymap.json";
@@ -258,6 +261,40 @@ fn badge_for(combo: &str, mac: bool) -> String {
     out.push_str(&key_label);
     out
 }
+
+/// The name of the icon button that runs `id`: the command's name in the Commands table, except
+/// the sidebar's gear, which is "Settings" (the table's "Open settings" is the Start page's row).
+pub fn button_name(id: ShortcutId) -> &'static str {
+    match id {
+        ShortcutId::Settings => "Settings",
+        _ => crate::commands::by_id(id).map_or("", |command| command.label),
+    }
+}
+
+/// An icon button's tip: its `name`, then the chord `id` has in `keymap`, when it has one.
+fn command_tip(name: &str, id: ShortcutId, keymap: &Keymap) -> String {
+    let combo = keymap.combo(id);
+    if combo.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} {}", badge(combo))
+    }
+}
+
+/// An icon button that runs a command, named by [`button_name`] and tipped with its chord now.
+pub trait CommandButton: Accessible {
+    fn command_button(self, id: ShortcutId, t: &Theme) -> Self {
+        let name = button_name(id);
+        debug_assert!(!name.is_empty(), "{id:?} has no name in the Commands table");
+        self.live_tip_button(
+            name,
+            move |cx| command_tip(name, id, cx.global::<Keymap>()),
+            t,
+        )
+    }
+}
+
+impl<T: Accessible> CommandButton for T {}
 
 /// A fixed chord as the settings page shows it: ⌘ on macOS, Ctrl elsewhere.
 pub fn primary_hint(key: &str) -> String {
@@ -634,5 +671,82 @@ mod tests {
             })
             .collect();
         assert_eq!(documented, defaults);
+    }
+
+    /// A button's tip as it reads with `keymap`.
+    #[test]
+    fn a_button_tip_is_its_name_then_its_chord_now() {
+        let mut keymap = Keymap::default();
+        let (picker, connection, rebound) = if cfg!(target_os = "macos") {
+            (
+                "New tab (pick a host) ⌘T",
+                "New connection ⌘N",
+                "New tab (pick a host) ⌘Y",
+            )
+        } else {
+            (
+                "New tab (pick a host) Ctrl+Shift+T",
+                "New connection Ctrl+Shift+N",
+                "New tab (pick a host) Ctrl+Y",
+            )
+        };
+        let tip = |id, keymap: &Keymap| command_tip(button_name(id), id, keymap);
+
+        assert_eq!(tip(ShortcutId::HostPicker, &keymap), picker);
+        assert_eq!(tip(ShortcutId::NewConnection, &keymap), connection);
+
+        let combo = if cfg!(target_os = "macos") {
+            "cmd-y"
+        } else {
+            "ctrl-y"
+        };
+        keymap.set(ShortcutId::HostPicker, combo);
+        assert_eq!(tip(ShortcutId::HostPicker, &keymap), rebound);
+        keymap.set(ShortcutId::HostPicker, "");
+        assert_eq!(
+            tip(ShortcutId::HostPicker, &keymap),
+            "New tab (pick a host)"
+        );
+    }
+
+    #[test]
+    fn the_sidebar_gear_is_settings_with_its_chord_after_it() {
+        let keymap = Keymap::default();
+        let chord = if cfg!(target_os = "macos") {
+            "⌘,"
+        } else {
+            "Ctrl+,"
+        };
+        assert_eq!(
+            command_tip(
+                button_name(ShortcutId::Settings),
+                ShortcutId::Settings,
+                &keymap
+            ),
+            format!("Settings {chord}")
+        );
+    }
+
+    /// Every icon button's command: `sidebar.rs` and `chrome.rs` give these to `command_button`.
+    const BUTTON_COMMANDS: [ShortcutId; 4] = [
+        ShortcutId::ToggleSidebar,
+        ShortcutId::HostPicker,
+        ShortcutId::NewConnection,
+        ShortcutId::Settings,
+    ];
+
+    #[test]
+    fn every_button_has_a_name_to_announce() {
+        for id in BUTTON_COMMANDS {
+            assert!(!button_name(id).is_empty(), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn a_button_keeps_the_name_it_had_before_the_commands_table() {
+        // The names the buttons announced on `main`; the titlebar's "+" is the one that changed.
+        assert_eq!(button_name(ShortcutId::ToggleSidebar), "Toggle sidebar");
+        assert_eq!(button_name(ShortcutId::NewConnection), "New connection");
+        assert_eq!(button_name(ShortcutId::Settings), "Settings");
     }
 }

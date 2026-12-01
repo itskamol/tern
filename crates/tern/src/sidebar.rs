@@ -1,13 +1,15 @@
 // Adapted from zeron crates/ui/src/shell.rs (render_chat_row, sidebar footer) and
 // crates/ui/src/shell/sidebar_sections.rs + spaces.rs (section header, project header) (MIT).
-//! The host list, laid out as zeron's sidebar: a header with +, collapsible sections (tern's
-//! own connections, then `~/.ssh/config`), one-line rows, and a footer with sync and settings.
-//! Every row action lives in the right-click menu; hover shows a "…" that opens the same menu.
+//! The host list, laid out as zeron's sidebar: a header with +, a search box, the Saved
+//! connections as one-line rows (ungrouped first, then a collapsible folder for each group), and
+//! a footer with the Sync pill and settings. Every row action lives in the menu a right-click or
+//! a control-click opens.
 
 use crate::theme::surface::{Fill, Ground, Surface, Text};
 
 use crate::hover::Accessible as _;
 use crate::hover::HoverFade as _;
+use crate::keymap::{CommandButton as _, ShortcutId};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
@@ -20,7 +22,7 @@ use crate::chrome_list::{
     ROW_PAD_X, RowFill, SyncPill,
 };
 use crate::connections::{Connection, Spot};
-use crate::host_description::{HostDescription, shorten};
+use crate::host_description::{HostDescription, format_address, shorten};
 use crate::icons::{self, icon};
 use crate::indicator::Dot;
 use crate::prod_mark;
@@ -73,13 +75,12 @@ pub fn group_names(connections: &[Connection]) -> Vec<String> {
 
 /// What the search matches a connection against: name, address, group and tags.
 pub fn search_label(connection: &Connection) -> String {
-    let d = HostDescription::saved(connection, None);
     format!(
         "{} {} {} {}",
-        d.name,
-        d.address,
-        d.group.as_deref().unwrap_or_default(),
-        d.tags.join(" ")
+        connection.name,
+        format_address(Some(&connection.user), &connection.host, connection.port),
+        connection.group.as_deref().unwrap_or_default(),
+        connection.tags.join(" ")
     )
 }
 
@@ -108,7 +109,7 @@ pub fn render(
     if sidebar.searching {
         let mut body = div().pt(px(8.)).flex().flex_col().gap(px(2.));
         for item in &sidebar.ungrouped {
-            body = body.child(row("found", item, meta_size, t, cx));
+            body = body.child(row("found", item, s.list.host(item), meta_size, t, cx));
         }
         list = list.child(body);
         if sidebar.ungrouped.is_empty() {
@@ -124,7 +125,7 @@ pub fn render(
     } else if !s.list.hosts.is_empty() {
         let mut body = div().pt(px(4.)).flex().flex_col().gap(px(2.));
         for item in &sidebar.ungrouped {
-            body = body.child(row("host", item, meta_size, t, cx));
+            body = body.child(row("host", item, s.list.host(item), meta_size, t, cx));
         }
         list = list.child(body);
         for (n, group) in sidebar.groups.iter().enumerate() {
@@ -160,7 +161,7 @@ pub fn render(
                     .flex_col()
                     .gap(px(2.));
                 for item in &group.rows {
-                    body = body.child(row("host", item, meta_size, t, cx));
+                    body = body.child(row("host", item, s.list.host(item), meta_size, t, cx));
                 }
                 list = list.child(body);
             }
@@ -277,7 +278,7 @@ fn header(t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
         )
         .child(
             icon_button("new-connection", icons::PLUS, 24., 16., t)
-                .command_button(crate::commands::ShortcutId::NewConnection, t)
+                .command_button(ShortcutId::NewConnection, t)
                 .on_click(cx.listener(|s, _, w, cx| s.open_form(None, None, w, cx))),
         )
 }
@@ -354,12 +355,12 @@ fn status_slot(ix: usize, status: Option<Dot>, t: &Theme) -> impl IntoElement + 
 fn row(
     scope: &'static str,
     host_row: &HostRow,
+    host: &HostDescription,
     meta_size: f32,
     t: &Theme,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let ix = host_row.ix;
-    let host = &host_row.host;
     let status = host.state;
     let active = host_row.fill == RowFill::Keyboard;
     let selected = host_row.fill == RowFill::Selected;
@@ -372,6 +373,9 @@ fn row(
         color: t.text_on(Text::Main, Surface::POPUP),
     };
     let accent = t.accent;
+    // A click finds its Host by this name, not by its place: the list may change before it.
+    let host_name = host.name.clone();
+    let right_click_name = host.name.clone();
     div()
         .id((scope, ix))
         .role(Role::Button)
@@ -386,11 +390,11 @@ fn row(
         .when(filled, |el| el.bg(colors::row_fill(t)))
         // Control-click is the secondary click on a Mac with one button.
         .on_click(cx.listener(move |shell, e: &gpui::ClickEvent, window, cx| {
-            let Some(host) = shell.hosts(cx).get(ix).cloned() else {
+            let Some((at, host)) = shell.host_named(&host_name, cx) else {
                 return;
             };
             if e.modifiers().control {
-                shell.open_host_menu(&host, ix, e.position(), cx);
+                shell.open_host_menu(&host, at, e.position(), cx);
             } else {
                 shell.connect_host(&host, window, cx);
             }
@@ -407,13 +411,12 @@ fn row(
             MouseButton::Right,
             cx.listener(move |shell, e: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                if let Some(host) = shell.hosts(cx).get(ix).cloned() {
-                    shell.open_host_menu(&host, ix, e.position, cx);
+                if let Some((at, host)) = shell.host_named(&right_click_name, cx) {
+                    shell.open_host_menu(&host, at, e.position, cx);
                 }
             }),
         )
         .child(status_slot(ix, status, t))
-        // The name, and a prod Host's mark straight after it.
         .child(
             div()
                 .flex_1()
@@ -496,7 +499,7 @@ fn footer(pill: &SyncPill, t: &Theme, cx: &mut Context<Shell>) -> impl IntoEleme
         )
         .child(
             icon_button("footer-settings", icons::SETTINGS, 28., 15., t)
-                .command_button(crate::commands::ShortcutId::Settings, t)
+                .command_button(ShortcutId::Settings, t)
                 .on_click(cx.listener(|s, _, w, cx| s.toggle_settings(w, cx))),
         )
 }

@@ -109,8 +109,8 @@ impl StartPage {
     }
 }
 
-/// The page's heights, in points. A text line is gpui's 1.618 times the text size, rounded
-/// up, so a row that holds `text_sm` is taller than its padding alone says.
+/// The page's heights, in points. A text line is gpui's 1.618 times the text size, rounded to
+/// the nearest point, so a row that holds `text_sm` is taller than its padding alone says.
 pub(crate) mod size {
     /// The column's gap between the heading, the buttons, the recent Hosts and the commands.
     pub const GAP: f32 = 16.;
@@ -120,9 +120,10 @@ pub(crate) mod size {
     pub const DETAIL_LINE: f32 = 23.;
     /// "New connection" and "Import from ~/.ssh/config…".
     pub const BUTTON: f32 = 28.;
-    /// The host picker row: at least 30, and a `text_sm` line with 4 above and below.
-    pub const RECENT_MIN: f32 = 30.;
-    pub const RECENT_PAD_Y: f32 = 4.;
+    /// The host picker's row: at least `row::MIN_HEIGHT`, and a `text_sm` line with `row::PAD_Y`
+    /// above and below.
+    pub const RECENT_MIN: f32 = crate::picker::row::MIN_HEIGHT;
+    pub const RECENT_PAD_Y: f32 = crate::picker::row::PAD_Y;
     pub const RECENT_ROW: f32 = {
         let row = DETAIL_LINE + 2. * RECENT_PAD_Y;
         if row > RECENT_MIN { row } else { RECENT_MIN }

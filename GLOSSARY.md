@@ -18,7 +18,7 @@ One live login to one host, with its terminal.
 _Avoid_: connection, shell (for the whole thing)
 
 **Prod**:
-A Host whose tag or group is named `prod` or `production`.
+A Host whose tag or group is named `prod` or `production`, ignoring case.
 _Avoid_: live, critical
 
 **Host description**:
@@ -63,7 +63,7 @@ _Avoid_: empty state, home, dashboard
 
 **Status dot**:
 The small dot that shows a Session's or a Host's state, drawn alike on a sidebar row, a Tab and
-the status line.
+the status line; the Sync pill's marker shows a sync's state the same way.
 _Avoid_: indicator, light, badge
 
 **Sync pill**:

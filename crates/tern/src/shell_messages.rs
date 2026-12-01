@@ -152,8 +152,8 @@ impl Shell {
         self.show_snackbar(alert, cx);
     }
 
-    /// The status line is drawn: the setting is on, Settings is closed and a session tab is in
-    /// front.
+    /// The status line is drawn: the setting is on, Settings is closed and a Tab with a Session
+    /// is in front.
     pub(super) fn status_line_showing(&self) -> bool {
         self.settings.show_status_line
             && !self.in_settings()

@@ -15,8 +15,8 @@ use crate::tab_set::Paned;
 pub struct ChromeList {
     /// Each Saved connection in saved order, described with its Host live state.
     pub hosts: Vec<HostDescription>,
-    /// What the sidebar lists: order, group headers, folded groups, and each row's description,
-    /// fill, width and fitted texts.
+    /// What the sidebar lists: order, group headers, folded groups, and each row's fill and
+    /// fitted texts (its description is `hosts[ix]`).
     pub sidebar: SidebarList,
     /// The sidebar footer's Sync pill.
     pub sync_pill: SyncPill,
@@ -100,12 +100,11 @@ impl SyncPill {
 /// One visible sidebar row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HostRow {
-    /// Index into the Saved connections list (`ChromeList::hosts[ix]`).
+    /// Index into the Saved connections list (`ChromeList::hosts[ix]`), which describes the Host.
     pub ix: usize,
-    pub host: HostDescription,
     pub fill: RowFill,
-    /// Row name, shortened once in the middle to what fits beside `address` (at most
-    /// [`NAME_MAX`]).
+    /// Row name, shortened once in the middle to what fits beside `address`, at most
+    /// [`NAME_MAX`] characters; the room left under five characters leaves it whole.
     pub name: String,
     /// Trailing address text: `short_address`, else bare `host`, else `None`; never cut.
     pub address: Option<String>,
@@ -146,6 +145,11 @@ impl ChromeList {
 }
 
 impl ChromeList {
+    /// The Host a sidebar row lists.
+    pub fn host(&self, row: &HostRow) -> &HostDescription {
+        &self.hosts[row.ix]
+    }
+
     /// Whether `pane` is a Session on a prod Host. A Pane whose name is no Saved connection's
     /// has no group and no tags, so it never is; nor is a Pane that is no Session (the Files
     /// tab), whatever Saved connection shares its name.
@@ -163,7 +167,7 @@ impl SidebarList {
     ) -> Self {
         let meta_size = meta_size(input.low_dpi);
         let make_row = |ix: usize, pos: usize, grouped: bool| {
-            let host = hosts[ix].clone();
+            let host = &hosts[ix];
             let state = live.host(&host.name);
             let fill = if state.has_keyboard() {
                 RowFill::Keyboard
@@ -179,12 +183,11 @@ impl SidebarList {
             } else {
                 width
             };
-            let address = fit_meta(&host, beside, meta_size);
+            let address = fit_meta(host, beside, meta_size);
             let name = fit_name(&host.name, beside, address.as_deref(), meta_size);
-            let tip = tip(&host, address.as_deref()).map(str::to_owned);
+            let tip = tip(host, address.as_deref()).map(str::to_owned);
             HostRow {
                 ix,
-                host,
                 fill,
                 name,
                 address,
@@ -273,13 +276,13 @@ const CHAR_EM: f32 = 0.6;
 pub(crate) const NAME_MAX: usize = 26;
 
 /// Trailing address text size for the current display density.
-pub(crate) fn meta_size(low_dpi: bool) -> f32 {
+fn meta_size(low_dpi: bool) -> f32 {
     if low_dpi { 12. } else { 11. }
 }
 
 /// What a row has to lay out: the sidebar less list padding, optional group indent, row padding,
 /// the status dot slot and the two gaps around the name.
-pub(crate) fn row_inner_width(sidebar_width: f32, grouped: bool) -> f32 {
+fn row_inner_width(sidebar_width: f32, grouped: bool) -> f32 {
     let indent = if grouped { GROUP_INDENT } else { 0. };
     (sidebar_width - 2. * LIST_PAD_X - indent - 2. * ROW_PAD_X - DOT_SLOT - 2. * ROW_GAP).max(0.)
 }
@@ -306,7 +309,10 @@ fn fit_meta(host: &HostDescription, inner: f32, size: f32) -> Option<String> {
 pub(crate) const NAME_SIZE: f32 = 13.;
 
 /// A row's name, shortened once in the middle to what the row has left beside `meta`, and to
-/// [`NAME_MAX`] at most, so the row never cuts it again at its end. Measured as `fit_meta` measures.
+/// [`NAME_MAX`] at most. The room is estimated as `fit_meta` estimates it, at [`CHAR_EM`] a
+/// character, so a name of glyphs wider than that can still overflow its box: the row's `truncate`
+/// then ends it in an ellipsis, which is the one case where a shortened name is cut again. A room
+/// under five characters leaves the name whole (see [`shorten`]).
 fn fit_name(name: &str, inner: f32, meta: Option<&str>, meta_size: f32) -> String {
     let beside = meta.map_or(0., |m| m.chars().count() as f32 * meta_size * CHAR_EM);
     let room = ((inner - beside) / (NAME_SIZE * CHAR_EM)).max(0.) as usize;
@@ -422,10 +428,10 @@ pub(crate) mod tests {
             width: crate::settings::SIDEBAR_DEFAULT,
             low_dpi: false,
         };
-        chrome_list(&[saved("web"), saved("db")], &live, &input)
-            .sidebar
+        let list = chrome_list(&[saved("web"), saved("db")], &live, &input);
+        list.sidebar
             .rows()
-            .map(|row| (row.host.state, row.fill))
+            .map(|row| (list.host(row).state, row.fill))
             .collect()
     }
 

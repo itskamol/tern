@@ -6,9 +6,10 @@
 use crate::hover::HoverFade as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Pixels, Role, ScrollHandle, SharedString, Size,
-    StatefulInteractiveElement, Styled, Window, actions, anchored, deferred, div, point, px,
+    AnyElement, App, Context, Div, ElementId, FocusHandle, FontWeight, Hsla, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, Pixels, Role, ScrollHandle, SharedString, Size,
+    Stateful, StatefulInteractiveElement, Styled, Window, actions, anchored, deferred, div, point,
+    px,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -168,6 +169,19 @@ impl Shell {
         }
     }
 
+    /// A listed Host picked by its name, as a click on its row does: the row finds the Host it
+    /// was drawn for by name, not by its place, which may have moved since the frame.
+    pub(crate) fn pick_host_named(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((_, host)) = self.host_named(name, cx) {
+            self.pick_host(&host, window, cx);
+        }
+    }
+
     pub fn on_picker_key(
         &mut self,
         event: &KeyDownEvent,
@@ -230,6 +244,77 @@ impl Shell {
     }
 }
 
+/// A Host's row as the host picker and the Start page's recent list both draw it. Its sizes are
+/// named here once; the Start page counts how many rows fit from the same constants.
+pub(crate) mod row {
+    pub const PAD_X: f32 = 12.;
+    pub const PAD_Y: f32 = 4.;
+    /// At least this tall: a `text_sm` line with `PAD_Y` above and below is a little taller.
+    pub const MIN_HEIGHT: f32 = 30.;
+    pub const RADIUS: f32 = 10.;
+    /// Between the name with its mark and the address.
+    pub const GAP: f32 = 10.;
+}
+
+/// The colours a Host row is asked for on the ground it sits on, and the fill it takes under the
+/// pointer, which the picker also lays on the row its arrows reached.
+#[derive(Clone, Copy)]
+pub(crate) struct HostRowColors {
+    pub name: Hsla,
+    pub address: Hsla,
+    pub fill: Hsla,
+}
+
+/// One Host's row: its name, then the `PROD` mark when it is prod, then its address. The caller
+/// sets the click, the margin and anything that follows the address.
+pub(crate) fn host_row(
+    id: impl Into<ElementId>,
+    hover_key: String,
+    host: &HostDescription,
+    active: bool,
+    colors: HostRowColors,
+    t: &Theme,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(host.label())
+        .px(px(row::PAD_X))
+        .py(px(row::PAD_Y))
+        .min_h(px(row::MIN_HEIGHT))
+        .rounded(px(row::RADIUS))
+        .flex()
+        .items_center()
+        .gap(px(row::GAP))
+        .cursor_pointer()
+        .hover_fade(hover_key, gpui::transparent_black(), colors.fill)
+        .when(active, |el| el.bg(colors.fill))
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(prod_mark::GAP))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(colors.name)
+                        .child(SharedString::from(host.name.clone())),
+                )
+                .when(host.prod, |el| el.child(prod_mark::mark(t))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(colors.address)
+                .child(SharedString::from(host.address.clone())),
+        )
+}
+
 /// Results list height: zeron's `palette_results_height`.
 pub(crate) fn results_height(viewport: Size<Pixels>) -> f32 {
     (f32::from(viewport.height) - 180.0).clamp(100.0, 360.0)
@@ -252,64 +337,34 @@ pub fn render(
         let host = &hosts[ix];
         // The row picks the Host it was drawn for, found by its name, not by its place.
         let name = host.name.clone();
-        div()
-            .id(("pick", row))
-            .role(Role::Button)
-            .aria_label(host.label())
-            .mx(px(4.))
-            .px(px(12.))
-            .py(px(4.))
-            .min_h(px(30.))
-            .rounded(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .cursor_pointer()
-            .hover_fade(
-                format!("pick-{row}"),
-                gpui::transparent_black(),
-                t.row_active,
-            )
-            .when(row == active, |el| el.bg(t.row_active))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                if let Some(host) = shell.hosts(cx).iter().find(|h| h.alias == name).cloned() {
-                    shell.pick_host(&host, window, cx);
-                }
-            }))
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(prod_mark::GAP))
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(SharedString::from(host.name.clone())),
-                    )
-                    .when(host.prod, |el| el.child(prod_mark::mark(t))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(t.text_on(Text::Muted, active_row))
-                    .child(SharedString::from(host.address.clone())),
-            )
-            .when(
-                picker.query.is_empty() && recent.contains(&host.name),
-                |el| {
-                    el.child(
-                        div()
-                            .text_xs()
-                            .text_color(t.text_on(Text::Secondary, active_row))
-                            .child("Recent"),
-                    )
-                },
-            )
+        let colors = HostRowColors {
+            name: t.text_on(Text::Main, popup),
+            address: t.text_on(Text::Muted, active_row),
+            fill: t.row_active,
+        };
+        host_row(
+            ("pick", row),
+            format!("pick-{row}"),
+            host,
+            row == active,
+            colors,
+            t,
+        )
+        .mx(px(4.))
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.pick_host_named(&name, window, cx);
+        }))
+        .when(
+            picker.query.is_empty() && recent.contains(&host.name),
+            |el| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(t.text_on(Text::Secondary, active_row))
+                        .child("Recent"),
+                )
+            },
+        )
     });
     let query: SharedString = if picker.query.is_empty() {
         "Connect to a host…".into()

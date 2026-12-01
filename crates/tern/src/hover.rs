@@ -20,8 +20,6 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Toggled, Window, div, px,
 };
 
-use crate::commands::{self, ShortcutId};
-use crate::keymap::{Keymap, badge};
 use crate::shell::CubicBezier;
 use crate::theme::{Surface, Text, Theme};
 
@@ -230,14 +228,19 @@ pub trait Accessible: StatefulInteractiveElement + Sized {
             })
     }
 
-    /// An icon button whose tooltip follows the command's current shortcut.
-    fn command_button(self, id: ShortcutId, t: &Theme) -> Self {
+    /// A button with no visible text: announced as `name`, with a tooltip made each time it is
+    /// shown, so it can follow something that changes (a command's chord).
+    fn live_tip_button(
+        self,
+        name: &'static str,
+        tip: impl Fn(&App) -> String + 'static,
+        t: &Theme,
+    ) -> Self {
         let theme = *t;
-        let name = command_name(id);
         self.role(Role::Button)
             .aria_label(name)
             .tooltip(move |_, cx: &mut App| -> AnyView {
-                let text = command_tip(name, id, cx.global::<Keymap>()).into();
+                let text = tip(cx).into();
                 cx.new(|_| Tip { text, theme }).into()
             })
     }
@@ -261,21 +264,6 @@ pub trait Accessible: StatefulInteractiveElement + Sized {
 }
 
 impl<T: StatefulInteractiveElement + Sized> Accessible for T {}
-
-/// A command's name in the Commands table.
-fn command_name(id: ShortcutId) -> &'static str {
-    commands::by_id(id).map_or("", |command| command.label)
-}
-
-/// A command's tip: its `name`, then its chord now, when it has one.
-fn command_tip(name: &str, id: ShortcutId, keymap: &Keymap) -> String {
-    let combo = keymap.combo(id);
-    if combo.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{name} {}", badge(combo))
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -366,43 +354,5 @@ mod tests {
         assert!((half.a - 0.05).abs() < 1e-5);
         // The wash keeps its own lightness while only the alpha rises.
         assert!((half.l - 0.92).abs() < 1e-3, "{}", half.l);
-    }
-
-    fn tip(id: ShortcutId, keymap: &Keymap) -> String {
-        super::command_tip(super::command_name(id), id, keymap)
-    }
-
-    #[test]
-    fn plus_button_tips_follow_the_current_chord() {
-        let mut keymap = Keymap::default();
-        let (picker, connection, rebound) = if cfg!(target_os = "macos") {
-            (
-                "New tab (pick a host) ⌘T",
-                "New connection ⌘N",
-                "New tab (pick a host) ⌘Y",
-            )
-        } else {
-            (
-                "New tab (pick a host) Ctrl+Shift+T",
-                "New connection Ctrl+Shift+N",
-                "New tab (pick a host) Ctrl+Y",
-            )
-        };
-
-        assert_eq!(tip(ShortcutId::HostPicker, &keymap), picker);
-        assert_eq!(tip(ShortcutId::NewConnection, &keymap), connection);
-
-        let combo = if cfg!(target_os = "macos") {
-            "cmd-y"
-        } else {
-            "ctrl-y"
-        };
-        keymap.set(ShortcutId::HostPicker, combo);
-        assert_eq!(tip(ShortcutId::HostPicker, &keymap), rebound);
-        keymap.set(ShortcutId::HostPicker, "");
-        assert_eq!(
-            tip(ShortcutId::HostPicker, &keymap),
-            "New tab (pick a host)"
-        );
     }
 }
