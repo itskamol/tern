@@ -2,8 +2,6 @@
 //! connection availability with `~/.ssh/config` guidance, and a copyable MCP config JSON snippet
 //! populated with tern's full executable path (ADR 0003, ADR 0004).
 
-use crate::theme::surface::{Status, Surface, Text};
-
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
@@ -225,7 +223,7 @@ impl Shell {
                         .into(),
                 ),
                 w::button(&t, "agents-revoke-all", "Revoke active Grants")
-                    .text_color(t.text_on(Text::Plain(Status::Danger), Surface::WINDOW))
+                    .text_color(t.danger)
                     .on_click(cx.listener(|s, _, _, cx| {
                         let count = s.revoke_all_agent_grants(cx);
                         if count.grants > 0 {
@@ -338,7 +336,7 @@ impl Shell {
                 "Let local Agents run commands on your Saved connections without sharing SSH keys or passwords. Agent settings (agents.json) stay on this Mac only and are never synced.",
             ))
             .when_some(store_error, |el, err| {
-                el.child(w::page_subtitle(&t, err).text_color(t.text_on(Text::Plain(Status::Danger), Surface::WINDOW)))
+                el.child(w::page_subtitle(&t, err).text_color(t.danger))
             })
             .child(w::section(&t, "Local MCP", mcp_card))
             .child(w::section(&t, "Active Grants", grants_card))
