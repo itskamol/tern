@@ -230,9 +230,10 @@ impl TestShell {
 
     /// Types `text` a character at a time, each a keystroke that produces it: `c->c` is the key
     /// `c` and the character it types. For a hyphen that reads `-->-`, which gpui parses as the
-    /// key `-` with no character (its parser takes the first `-` as the separator and the last as
-    /// the key); `dispatch_keystroke` then fills the character in from the key, so the `-` is
-    /// typed, as `web-01` in the host picker shows.
+    /// key `-` with no character (its parser splits on `-`, and an empty piece followed by another
+    /// in a keystroke that ends with `-` is taken as the key `-`, the rest, `>-` included, dropped);
+    /// `dispatch_keystroke` then fills the character in from the key, so the `-` is typed, as
+    /// `web-01` in the host picker shows.
     pub fn type_text(&mut self, text: &str) {
         for c in text.chars() {
             self.dispatch_keystroke(&format!("{c}->{c}"));

@@ -29,6 +29,7 @@ static NONE: HostState = HostState {
 };
 
 impl HostState {
+    /// Each Session on the Host with its state, in strip order and each Tab's reading order.
     pub fn sessions(&self) -> &[(PaneAt, Dot)] {
         &self.sessions
     }

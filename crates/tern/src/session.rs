@@ -77,7 +77,6 @@ pub struct Session {
     log: Option<SessionLog>,
     /// Sessions that get a copy of what is typed here (broadcast input).
     mirrors: Vec<WeakEntity<Session>>,
-    /// Every connection of this session is logged, as the settings ask.
     /// The folder "log every session" writes to; `None`: it is off.
     auto_log: Option<std::path::PathBuf>,
     size: TermSize,
@@ -336,7 +335,7 @@ impl Session {
         self.shell_folder.as_ref()
     }
 
-    /// `user@host:port` for the status line.
+    /// `user@host` for the status line, with `:port` when the port is not 22.
     pub fn label(&self) -> String {
         let spec = self.link.driver.spec();
         crate::statusline::dialled_address(&spec.user, &spec.host, spec.port)
