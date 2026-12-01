@@ -191,6 +191,10 @@ pub trait HoverFade: StatefulInteractiveElement + Styled + Sized {
 
 impl<T: StatefulInteractiveElement + Styled + Sized> HoverFade for T {}
 
+/// The widest a tip is: the width of the Agent Decision card (`shell_decision_card.rs`), the
+/// narrowest text column tern lays over the window. A longer tip wraps inside it.
+pub const TIP_WIDTH: f32 = 340.;
+
 struct Tip {
     text: SharedString,
     theme: Theme,
@@ -200,6 +204,7 @@ impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         div()
+            .max_w(px(TIP_WIDTH))
             .mt(px(6.))
             .px(px(8.))
             .py(px(4.))
