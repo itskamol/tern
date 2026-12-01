@@ -461,7 +461,7 @@ pub fn status_words(dot: Dot) -> Option<&'static str> {
 }
 
 /// A tab as VoiceOver reads it: the title, then what the badges and the dot show.
-pub(crate) fn tab_label(tab: &TabInfo) -> String {
+fn tab_label(tab: &TabInfo) -> String {
     let dropped = tab
         .dots
         .iter()

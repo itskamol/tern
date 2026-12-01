@@ -335,16 +335,10 @@ mod tests {
     }
 
     fn visible_order(query: &str, connections: &[Connection], folded: &[String]) -> Vec<usize> {
-        struct Nowhere;
-        impl crate::tab_set::TabStore for Nowhere {
-            fn save(&self, _: &crate::tabs_store::SavedTabs) {}
-        }
-        let tabs =
-            crate::tab_set::TabSet::<crate::tab_set::tests::P>::new(Box::new(Nowhere), false);
-        let live = crate::host_live::HostLive::of(&tabs, |p| Some(p.state));
-        crate::chrome_list::ChromeList::of(
+        use crate::tab_set::stand_in::{chrome_list, live_of, tabs_of};
+        chrome_list(
             connections,
-            &live,
+            &live_of(&tabs_of([])),
             &crate::chrome_list::SidebarInput {
                 query,
                 folded,
@@ -352,8 +346,6 @@ mod tests {
                 width: crate::settings::SIDEBAR_DEFAULT,
                 low_dpi: false,
             },
-            crate::chrome_list::SyncPill::of(false, &crate::sync_module::SyncState::default()),
-            None,
         )
         .sidebar
         .visible_order()

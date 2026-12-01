@@ -13,7 +13,7 @@ use crate::connections::{self, Connection};
 use crate::files_tab::Target;
 use crate::indicator::Dot;
 use crate::split::{Direction, Floor, PaneId};
-use crate::tab_set::{Paned, TabSet, TabStore};
+use crate::tab_set::{Paned, TabSet};
 use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
 
 const FIRST: &str = "web-01";
@@ -95,12 +95,6 @@ fn opened_from_a_split_tab_the_files_tab_opens_beside_the_focused_panes_host() {
     assert_eq!(right_target(&shell), Target::Host(SECOND.into()));
 }
 
-struct Nowhere;
-
-impl TabStore for Nowhere {
-    fn save(&self, _: &SavedTabs) {}
-}
-
 /// Stand-in Pane with a Host name, a Session state, a handle id, the address it dialled, and
 /// whether it is a Session.
 #[derive(Debug)]
@@ -165,7 +159,7 @@ impl Paned for StandIn {
 }
 
 fn tab_set() -> TabSet<StandIn> {
-    TabSet::new(Box::new(Nowhere), false)
+    crate::tab_set::stand_in::tab_set()
 }
 
 fn find_live(tabs: &TabSet<StandIn>, host: &str) -> Option<u32> {

@@ -4,7 +4,7 @@
 //! own connections, then `~/.ssh/config`), one-line rows, and a footer with sync and settings.
 //! Every row action lives in the right-click menu; hover shows a "…" that opens the same menu.
 
-use crate::theme::surface::{Fill as SurfaceFill, Ground, Surface, Text};
+use crate::theme::surface::{Fill, Ground, Surface, Text};
 
 use crate::hover::Accessible as _;
 use crate::hover::HoverFade as _;
@@ -15,7 +15,10 @@ use gpui::{
     percentage, px,
 };
 
-use crate::chrome_list::{ChromeList, Fill, HostRow, SyncPill};
+use crate::chrome_list::{
+    ChromeList, DOT_SLOT, GROUP_INDENT, HostRow, LIST_PAD_X, NAME_MAX, NAME_SIZE, ROW_GAP,
+    ROW_PAD_X, RowFill, SyncPill,
+};
 use crate::connections::{Connection, Spot};
 use crate::host_description::{HostDescription, shorten};
 use crate::icons::{self, icon};
@@ -127,7 +130,7 @@ pub fn render(
         for (n, group) in sidebar.groups.iter().enumerate() {
             let toggled = group.name.clone();
             let into = Spot::EndOf(Some(group.name.clone()));
-            let drop_fill = t.layer(SurfaceFill::DropTarget);
+            let drop_fill = t.layer(Fill::DropTarget);
             let header = section_header(
                 ("group-header", n),
                 SharedString::from(format!("{} · {}", group.name, group.count)),
@@ -205,11 +208,8 @@ fn empty_state(t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 .justify_center()
                 .rounded(px(8.))
                 .text_size(px(13.))
-                .bg(t.layer(SurfaceFill::Accent))
-                .text_color(t.text_on(
-                    Text::OnAccent,
-                    Surface::on(Ground::Window, SurfaceFill::Accent),
-                ))
+                .bg(t.layer(Fill::Accent))
+                .text_color(t.text_on(Text::OnAccent, Surface::on(Ground::Window, Fill::Accent)))
                 .on_click(cx.listener(|s, _, w, cx| s.open_form(None, None, w, cx)))
                 .child("New connection"),
         )
@@ -226,7 +226,7 @@ fn empty_state(t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 .rounded(px(8.))
                 .text_size(px(13.))
                 .hover_fade("import-ssh-config", t.row_hover, t.row_active)
-                .text_color(t.text_on(Text::Main, Surface::on(Ground::Window, SurfaceFill::Hover)))
+                .text_color(t.text_on(Text::Main, Surface::on(Ground::Window, Fill::Hover)))
                 .on_click(cx.listener(|s, _, w, cx| s.open_import(w, cx)))
                 .child("Import from ~/.ssh/config…"),
         )
@@ -295,10 +295,7 @@ fn section_header(
 ) -> gpui::Stateful<gpui::Div> {
     let label_color = colors::section_label(t);
     // A group's header a dragged Host would land on: secondary cannot hold on the accent.
-    let on_drop = t.text_on(
-        Text::Main,
-        Surface::on(Ground::Window, SurfaceFill::DropTarget),
-    );
+    let on_drop = t.text_on(Text::Main, Surface::on(Ground::Window, Fill::DropTarget));
     let id = id.into();
     let group = SharedString::from(format!("{id:?}"));
     div()
@@ -364,13 +361,13 @@ fn row(
     let ix = lit.ix;
     let host = &lit.host;
     let status = host.state;
-    let active = lit.fill == Fill::Keyboard;
-    let top = lit.fill == Fill::Selected;
+    let active = lit.fill == RowFill::Keyboard;
+    let top = lit.fill == RowFill::Selected;
     let filled = active || top;
     let name = SharedString::from(lit.name.clone());
     let dragged = DraggedHost {
         ix,
-        label: SharedString::from(shorten(&host.name, 26)),
+        label: SharedString::from(shorten(&host.name, NAME_MAX)),
         background: t.popup,
         color: t.text_on(Text::Main, Surface::POPUP),
     };
@@ -453,7 +450,7 @@ fn row(
 /// zeron's footer: a pill on the left (here: sync) and the settings gear on the right.
 fn footer(pill: &SyncPill, t: &Theme, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     // The pill takes its hover fill under the pointer; its word and icon are asked there.
-    let sync_hover = Surface::on(Ground::Window, SurfaceFill::SyncHover);
+    let sync_hover = Surface::on(Ground::Window, Fill::SyncHover);
     div()
         .px(px(8.))
         .py(px(8.))
@@ -479,7 +476,7 @@ fn footer(pill: &SyncPill, t: &Theme, cx: &mut Context<Shell>) -> impl IntoEleme
                 .hover_fade(
                     "footer-sync",
                     gpui::transparent_black(),
-                    t.layer(SurfaceFill::SyncHover),
+                    t.layer(Fill::SyncHover),
                 )
                 .on_click(cx.listener(|s, _, w, cx| s.open_settings_at_sync(w, cx)))
                 .child(
@@ -521,74 +518,13 @@ pub fn icon_button(
         .items_center()
         .justify_center()
         .rounded(px(6.))
-        .hover_fade(
-            key,
-            gpui::transparent_black(),
-            t.layer(SurfaceFill::Control),
-        )
+        .hover_fade(key, gpui::transparent_black(), t.layer(Fill::Control))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             icon(path)
                 .size(px(crate::theme::fit(box_size, icon_size)))
-                .text_color(t.text_on(
-                    Text::Icon,
-                    Surface::on(Ground::Window, SurfaceFill::Control),
-                )),
+                .text_color(t.text_on(Text::Icon, Surface::on(Ground::Window, Fill::Control))),
         )
-}
-
-/// Layout numbers shared by drawing and [`row_inner_width`] so the width budget matches the row.
-const LIST_PAD_X: f32 = 8.;
-const GROUP_INDENT: f32 = 12.;
-const ROW_PAD_X: f32 = 8.;
-const DOT_SLOT: f32 = 13.;
-const ROW_GAP: f32 = 8.;
-
-/// Trailing address text size for the current display density.
-pub fn meta_size(low_dpi: bool) -> f32 {
-    if low_dpi { 12. } else { 11. }
-}
-
-/// What a row has to lay out: the sidebar less list padding, optional group indent, row padding,
-/// the status dot slot and the two gaps around the name.
-pub fn row_inner_width(sidebar_width: f32, grouped: bool) -> f32 {
-    let indent = if grouped { GROUP_INDENT } else { 0. };
-    (sidebar_width - 2. * LIST_PAD_X - indent - 2. * ROW_PAD_X - DOT_SLOT - 2. * ROW_GAP).max(0.)
-}
-
-/// The widest the trailing meta may be, as a share of the row's inner width.
-const META_SHARE: f32 = 0.55;
-
-/// The meta that fits in a row `inner` px wide at `size` px text: the address, else the host
-/// without its port, else nothing. An address is never cut, so an IP never loses an octet; the
-/// full text stays in the row's hover tip. Digits in Geist run about 0.6 em.
-pub fn fit_meta(host: &HostDescription, inner: f32, size: f32) -> Option<String> {
-    let budget = inner * META_SHARE;
-    let fits = |s: &str| s.chars().count() as f32 * size * 0.6 <= budget;
-    let full = &host.short_address;
-    if full.is_empty() {
-        return None;
-    }
-    if fits(full) {
-        return Some(full.clone());
-    }
-    (host.host != host.name && fits(&host.host)).then(|| host.host.clone())
-}
-
-/// The row name's text size.
-const NAME_SIZE: f32 = 13.;
-
-/// A row's name, shortened once in the middle to what the row has left beside `meta`, and to
-/// 26 at most, so the row never cuts it again at its end. Measured as `fit_meta` measures.
-pub fn fit_name(name: &str, inner: f32, meta: Option<&str>, meta_size: f32) -> String {
-    let beside = meta.map_or(0., |m| m.chars().count() as f32 * meta_size * 0.6);
-    let room = ((inner - beside) / (NAME_SIZE * 0.6)).max(0.) as usize;
-    shorten(name, room.min(26))
-}
-
-/// The row's hover tip: the full address, whenever the row does not show its address whole.
-pub fn tip<'a>(host: &'a HostDescription, meta: Option<&str>) -> Option<&'a str> {
-    (meta != Some(host.short_address.as_str())).then_some(host.address.as_str())
 }
 
 #[path = "sidebar_a11y.rs"]

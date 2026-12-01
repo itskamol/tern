@@ -187,6 +187,7 @@ impl Snackbars {
         self.showing.as_ref().map(|(a, _)| a.text())
     }
 
+    #[cfg(test)]
     pub(super) fn showing_action(&self) -> Option<Action> {
         self.showing
             .as_ref()

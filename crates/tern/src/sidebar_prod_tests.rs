@@ -3,19 +3,11 @@
 #![allow(clippy::unwrap_used)]
 
 use super::a11y::host_label;
-use crate::chrome_list::{ChromeList, HostRow, SidebarInput, SyncPill};
+use crate::chrome_list::{HostRow, SidebarInput};
 use crate::connections::Connection;
 use crate::host_description::HostDescription;
-use crate::host_live::HostLive;
 use crate::indicator::Dot;
-use crate::tab_set::{TabSet, TabStore};
-use crate::tabs_store::SavedTabs;
-
-struct Nowhere;
-
-impl TabStore for Nowhere {
-    fn save(&self, _: &SavedTabs) {}
-}
+use crate::tab_set::stand_in::{chrome_list, live_of, tabs_of};
 
 fn conn(name: &str, host: &str, tags: &[&str]) -> Connection {
     Connection {
@@ -30,8 +22,7 @@ fn conn(name: &str, host: &str, tags: &[&str]) -> Connection {
 
 /// The one row of a sidebar `width` wide listing `c`.
 fn row(c: &Connection, width: f32) -> HostRow {
-    let tabs = TabSet::<crate::tab_set::tests::P>::new(Box::new(Nowhere), false);
-    let live = HostLive::of(&tabs, |p| Some(p.state));
+    let live = live_of(&tabs_of([]));
     let input = SidebarInput {
         query: "",
         folded: &[],
@@ -39,13 +30,7 @@ fn row(c: &Connection, width: f32) -> HostRow {
         width,
         low_dpi: false,
     };
-    let list = ChromeList::of(
-        std::slice::from_ref(c),
-        &live,
-        &input,
-        SyncPill::of(false, &crate::sync_module::SyncState::default()),
-        None,
-    );
+    let list = chrome_list(std::slice::from_ref(c), &live, &input);
     list.sidebar.rows().next().unwrap().clone()
 }
 

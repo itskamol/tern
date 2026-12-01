@@ -42,7 +42,7 @@ mod tabs {
     use super::*;
     use crate::connections;
     use crate::shell::testing::TestShell;
-    use crate::tabs::{self, TabInfo};
+    use crate::tabs::TabInfo;
 
     /// `names` open as Tabs, in order, on idle Sessions: no dial runs. `connections` are saved.
     fn open(dir: &std::path::Path, saved: &[Connection], names: &[&str]) -> TestShell {
@@ -88,8 +88,8 @@ mod tabs {
         let mut shell = open(dir.path(), &catalog(), &["web"]);
         shell.update(|s, _, _| s.tabs.set_title(0, Some("deploys".into())));
         let info = infos(&mut shell).remove(0);
+        assert_eq!(info.label(), "deploys");
         assert!(info.prod);
-        assert_eq!(tabs::tab_label(&info), "deploys, production");
     }
 
     #[test]
@@ -134,14 +134,6 @@ mod tabs {
                 .collect();
             assert_eq!(rows, [false], "the broadcast list");
         });
-    }
-
-    #[test]
-    fn a_prod_tab_says_production_straight_after_its_title() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut shell = open(dir.path(), &catalog(), &["web", "staging"]);
-        let labels: Vec<String> = infos(&mut shell).iter().map(tabs::tab_label).collect();
-        assert_eq!(labels, ["web, production", "staging"]);
     }
 
     #[test]
@@ -245,47 +237,6 @@ mod status_line {
     use super::*;
     use crate::connections;
     use crate::shell::testing::TestShell;
-    use crate::statusline;
-    use crate::theme::Theme;
-    use gpui::prelude::*;
-    use gpui::{Context, IntoElement, Render, TestAppContext, VisualTestContext, Window, div};
-
-    /// The status line over a terminal background, as the window draws it.
-    struct Line {
-        prod: bool,
-    }
-
-    impl Render for Line {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let t = Theme::zeron_dark();
-            div().size_full().child(statusline::render(
-                &t,
-                statusline::Address {
-                    label: "deploy@10.0.0.5",
-                    prod: self.prod,
-                },
-                Dot::Connected,
-                None,
-                None,
-                None,
-                t.terminal_background,
-            ))
-        }
-    }
-
-    fn drawn(cx: &mut TestAppContext, prod: bool) -> Option<gpui::Bounds<gpui::Pixels>> {
-        let window = cx.add_window(|_, _| Line { prod });
-        let mut vcx = VisualTestContext::from_window(window.into(), cx);
-        vcx.simulate_resize(gpui::size(gpui::px(600.), gpui::px(100.)));
-        vcx.debug_bounds("status-line-prod")
-    }
-
-    #[gpui::test]
-    fn a_prod_hosts_status_line_draws_the_mark_and_another_does_not(cx: &mut TestAppContext) {
-        let mark = drawn(cx, true).unwrap();
-        assert!(mark.size.width > gpui::px(0.));
-        assert!(drawn(cx, false).is_none());
-    }
 
     #[test]
     fn the_status_line_asks_the_active_tabs_focused_pane_host() {

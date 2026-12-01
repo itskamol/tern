@@ -561,13 +561,15 @@ impl Session {
     }
 
     /// The dial is under way and has not answered: the state a window test cannot wait for on
-    /// a real network.
+    /// a real network, and has no other way to.
     #[cfg(test)]
     pub(crate) fn connecting_for_test(&mut self, cx: &mut Context<Self>) {
         self.life.start(false);
         cx.notify();
     }
 
+    /// The Session ended as a server ends it: a window test has no server to end it, and no
+    /// other way to the closed state.
     #[cfg(test)]
     pub(crate) fn close_for_test(&mut self, cx: &mut Context<Self>) {
         self.on_session_event(

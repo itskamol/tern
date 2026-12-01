@@ -66,7 +66,6 @@ impl Broadcast {
 pub(super) struct BroadcastRow {
     /// The Tab's slot.
     pub ix: usize,
-    pub id: TabId,
     pub label: String,
     /// The Focused pane's Host is prod.
     pub prod: bool,
@@ -227,7 +226,6 @@ impl Shell {
             .filter(|(_, tab)| tab.id != source)
             .map(|(ix, tab)| BroadcastRow {
                 ix,
-                id: tab.id,
                 label: tab.heading().text,
                 prod: list.is_prod(tab.front()),
                 live: tab
