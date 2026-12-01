@@ -1,5 +1,7 @@
 //! Main window rendering: titlebar, sidebar/main tiles, empty state and top-level action wiring.
 
+use std::rc::Rc;
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
@@ -159,8 +161,8 @@ impl Render for Shell {
         let active_alias = infos.get(self.tabs.active()).map(|i| i.alias.clone());
         let strip = tabs::strip(&infos, self.tabs.active(), &self.tab_scroll, &t, cx);
         let query = self.search_query(cx);
-        let hosts = Self::saved(cx).hosts().to_vec();
-        let connections = Self::saved(cx).list().to_vec();
+        let hosts = Rc::clone(Self::saved(cx).hosts());
+        let connections = Rc::clone(Self::saved(cx).list());
         let sidebar = sidebar::render(
             &sidebar::SidebarState {
                 hosts: &hosts,
@@ -329,7 +331,7 @@ impl Render for Shell {
             .children(activity_list)
             .when_some(toast, |el, t| el.child(t))
             .when_some(self.picker.as_ref(), |el, p| {
-                let hosts = Self::saved(cx).hosts().to_vec();
+                let hosts = Rc::clone(Self::saved(cx).hosts());
                 let matches = self.picker_matches(cx);
                 el.child(picker::render(
                     p,

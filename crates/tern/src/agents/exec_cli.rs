@@ -339,7 +339,10 @@ mod tests {
         let sock = dir.path().join("agent.sock");
         let listener = UnixListener::bind(&sock).unwrap();
         let broker = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
+            let (stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
             let (read_half, _write_half) = stream.into_split();
             let _req = BufReader::new(read_half).lines().next_line().await.unwrap();
         });
@@ -357,7 +360,10 @@ mod tests {
         let sock = dir.path().join("agent.sock");
         let listener = UnixListener::bind(&sock).unwrap();
         let broker = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
+            let (stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
             let (read_half, mut write_half) = stream.into_split();
             let _req = BufReader::new(read_half).lines().next_line().await.unwrap();
             write_half.write_all(b"\xff\xfe\n").await.unwrap();

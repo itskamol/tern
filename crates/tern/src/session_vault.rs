@@ -9,7 +9,9 @@ use tern_ssh::{ConnectSpec, ExposeSecret, Prompt, SecretString};
 use tern_vault::{Key, Vault};
 
 use super::Session;
-use crate::keeper::{Answer, Ask, Keeper, Opening, Tried, Typed, declined};
+use crate::keeper::{
+    ASKING_KEYCHAIN, Answer, Ask, Keeper, Opening, Tried, Typed, UNLOCKING, declined,
+};
 use crate::login::Login;
 use crate::login_ladder::{self, KeeperVault, Note, Outcome, Step};
 use crate::password_command::{self as pc, Question};
@@ -120,7 +122,7 @@ impl Session {
             cx,
             |s, cx| {
                 s.attempt.vault_busy = true;
-                s.note("Asking the Keychain…", cx);
+                s.note(ASKING_KEYCHAIN, cx);
             },
             Self::login_keychain_resolved,
         );
@@ -151,7 +153,7 @@ impl Session {
             cx,
             |s, cx| {
                 s.attempt.vault_busy = true;
-                s.note("Asking the Keychain…", cx);
+                s.note(ASKING_KEYCHAIN, cx);
             },
             move |s, answer, cx| s.fill_keychain_resolved(answer, seq, cx),
         );
@@ -297,7 +299,7 @@ impl Session {
 
     fn unlock_for_login(&mut self, typed: Typed, cx: &mut Context<Self>) {
         self.attempt.vault_busy = true;
-        self.note("Unlocking the vault…", cx);
+        self.note(UNLOCKING, cx);
         let work = Keeper::attempt(Some(typed), cx);
         cx.spawn(async move |this, cx| {
             let tried = Tried::from(work.await);
@@ -312,7 +314,7 @@ impl Session {
 
     fn unlock_for_fill(&mut self, typed: Typed, seq: u64, cx: &mut Context<Self>) {
         self.attempt.vault_busy = true;
-        self.note("Unlocking the vault…", cx);
+        self.note(UNLOCKING, cx);
         let work = Keeper::attempt(Some(typed), cx);
         cx.spawn(async move |this, cx| {
             let tried = Tried::from(work.await);

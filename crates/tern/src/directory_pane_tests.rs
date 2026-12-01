@@ -284,9 +284,9 @@ async fn dotfiles_and_sorting_apply_to_every_listing() {
         rig.list(&mut pane, Place::Path(rig.dir.clone())).await;
         assert_eq!(shown(&pane), ["beta.txt", "alpha.txt", ".env"]);
 
-        pane.click_row(2, false, false);
+        pane.click_row(0, false, false);
         pane.set_show_hidden(false);
-        assert!(pane.picked().is_empty(), "a row hidden is no longer picked");
+        assert!(pane.picked().is_empty(), "the pick goes with the toggle");
     })
     .await;
 }

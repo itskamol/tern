@@ -35,6 +35,17 @@ pub trait Installable: std::fmt::Debug + Send {
     fn install(&self) -> Result<(), String>;
 }
 
+/// How often the daily check runs on a build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Daily {
+    /// Never: no feed, or a debug build against GitHub.
+    Never,
+    /// On every launch: a test feed.
+    EveryLaunch,
+    /// Once a day.
+    OnceADay,
+}
+
 /// What the sequence needs from outside: the feed, the download and (through
 /// [`Installable`]) the install. The real ones are [`Live`].
 pub trait Steps: std::fmt::Debug + Send + Sync {
@@ -44,9 +55,8 @@ pub trait Steps: std::fmt::Debug + Send + Sync {
     /// Seconds since the epoch: the daily stamp and when the next check is due.
     fn now(&self) -> u64;
 
-    /// How the daily check runs on this build: `None` never (no feed, or a debug build against
-    /// GitHub), `Some(true)` on every launch (a test feed), `Some(false)` once a day.
-    fn daily(&self) -> Option<bool>;
+    /// How the daily check runs on this build.
+    fn daily(&self) -> Daily;
 
     /// Asks the feed for a release newer than the running one. Blocking; runs on the
     /// background executor.
@@ -150,13 +160,13 @@ impl Updates {
     /// now when one is due, then one a day after the last (a manual check counts), with one
     /// timer that wakes once a day. Telling it the same again changes nothing.
     pub fn set_daily_check(&mut self, on: bool, cx: &mut Context<Self>) {
-        let every_launch = self
-            .steps
-            .daily()
-            .filter(|_| on && self.config_dir.is_some());
-        let Some(every_launch) = every_launch else {
-            self.schedule = None;
-            return;
+        let every_launch = match self.steps.daily() {
+            Daily::EveryLaunch if on && self.config_dir.is_some() => true,
+            Daily::OnceADay if on && self.config_dir.is_some() => false,
+            _ => {
+                self.schedule = None;
+                return;
+            }
         };
         if self.schedule.is_some() {
             return;

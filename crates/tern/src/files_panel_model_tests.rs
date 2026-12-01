@@ -339,7 +339,7 @@ fn picking_keeps_surviving_rows_on_refresh_and_clears_when_changing_folder() {
 }
 
 #[test]
-fn showing_dotfiles_is_kept_per_pane_and_trims_hidden_picks() {
+fn showing_dotfiles_is_kept_per_pane_and_drops_what_was_picked_and_an_unfinished_edit() {
     let mut m = FilesPanelModel::default();
     m.pane(1, "web", Link::Connected, None);
     m.pane(2, "db", Link::Connected, None);
@@ -350,13 +350,16 @@ fn showing_dotfiles_is_kept_per_pane_and_trims_hidden_picks() {
         m.shown(),
         Some(Shown::Folder { hidden: true, .. })
     ));
-    // Pick both `.env` and `a`, then hide dotfiles: `.env` is trimmed, `a` stays.
+    // Pick both rows, then hide dotfiles: the pick goes, `a` with it, and so does a rename.
     m.click_row(0, false, false);
     m.click_row(1, true, false);
     assert_eq!(m.picked(), ["/x/.env", "/x/a"]);
     m.toggle_hidden();
-    assert_eq!(m.picked(), ["/x/a"]);
+    assert!(m.picked().is_empty());
+    m.click_row(0, false, false);
+    assert!(m.start_rename().is_some());
     m.toggle_hidden();
+    assert!(m.picked().is_empty() && m.edit().is_none());
     m.focus(Some(2));
     assert!(matches!(
         m.shown(),

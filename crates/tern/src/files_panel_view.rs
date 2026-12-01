@@ -19,7 +19,7 @@ use crate::files_panel::{FilesPanel, Load};
 use crate::files_panel_edit::{EditKey, edit_key};
 use crate::files_panel_model::{Edit, Mode, SNIPPET, Shown, crumbs};
 use crate::files_panel_send::send_button;
-use crate::files_tab_parts::{action, icon_button};
+use crate::files_tab_parts::{action, dotfiles_toggle, icon_button};
 use crate::files_text;
 use crate::icons::{self, icon};
 use crate::text_input::TextInput;
@@ -174,20 +174,7 @@ impl FilesPanel {
                     .on_click(cx.listener(|this, _, w, cx| this.start_new_folder(w, cx))),
             )
             .child(
-                div()
-                    .id("files-panel-dotfiles")
-                    .flex_none()
-                    .h(px(22.))
-                    .px(px(6.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(5.))
-                    .cursor_pointer()
-                    .text_size(px(11.))
-                    .text_color(if hidden { t.accent } else { t.muted })
-                    .when(hidden, |el| el.bg(t.row_active))
-                    .hover(|s| s.bg(t.row_hover))
-                    .child("Dotfiles")
+                dotfiles_toggle("files-panel-dotfiles", hidden, &t)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_hidden(cx))),
             )
             .into_any_element()

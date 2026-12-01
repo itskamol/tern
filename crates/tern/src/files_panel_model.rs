@@ -415,7 +415,7 @@ impl FilesPanelModel {
         if let Some(p) = self.view() {
             let next = !p.dir.show_hidden();
             p.dir.set_show_hidden(next);
-            p.keep_edit();
+            p.edit = None;
         }
     }
 

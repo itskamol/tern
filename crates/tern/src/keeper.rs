@@ -10,22 +10,26 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{App, AppContext, Global, Task};
-use tern_ssh::{SecretString, oneshot};
+use tern_ssh::SecretString;
 use tern_vault::{Key, Vault};
 
 #[cfg(test)]
 pub(crate) use crate::keeper_gate::Pending;
 pub use crate::keeper_gate::{Ask, Opening, Tried, Typed};
-use crate::keeper_gate::{Gate, Need, Read, Waiter, adopt, open_typed, store_due};
+use crate::keeper_gate::{Gate, Need, Read, Waiter, adopt, store_due};
 use crate::keeper_recover::{KeychainRecovery, Recovery};
 pub(crate) use crate::keeper_store::{CredentialStore, OsCredentialStore, keychain};
-pub use crate::keeper_unlock::{Answer, Asked, declined, nothing_typed};
-use crate::{keeper_unlock, vault_pin};
+pub use crate::keeper_unlock::{ASKING_KEYCHAIN, Answer, UNLOCKING, declined, nothing_typed};
+use crate::vault_pin;
 
 // The operations that change the vault along with a copy of it kept elsewhere: they reach the
 // keeper's own fields, so they are its child.
 #[path = "keeper_ops.rs"]
 mod ops;
+
+// The unlock attempt, which asks the keeper's gate and keeps what opens the vault.
+#[path = "keeper_attempt.rs"]
+mod attempt;
 
 /// Lifecycle transition emitted by [`Keeper`] whenever the vault opens or locks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,92 +244,15 @@ impl Keeper {
         (since, work)
     }
 
-    /// The unlock attempt: opens the vault with what the person typed, or with nothing typed
-    /// yet asks what comes next (the Keychain gets its one try this run first). Scrypt runs off
-    /// the UI thread. The vault it opens is kept, unless one is open already (it may hold edits)
-    /// or a lock came since. A PIN that was wiped or is gone is forgotten, so the passphrase is
-    /// asked next.
-    pub fn attempt(typed: Option<Typed>, cx: &mut App) -> Task<Answer> {
-        let Some(typed) = typed else {
-            return Self::first_question(false, cx).task();
-        };
-        let (since, work) =
-            Self::open_off_thread(cx, move |store, path| open_typed(typed, path, store));
-        cx.spawn(async move |cx| {
-            let outcome = work.await;
-            cx.update(|cx| Self::unlock_done(outcome, since, cx))
-        })
-    }
-
-    /// [`Keeper::attempt`] as the keeper's older tests call it; no caller in the app is left.
-    #[cfg(test)]
-    pub fn try_unlock(typed: Typed, cx: &mut App) -> Task<Tried> {
-        let answer = Self::attempt(Some(typed), cx);
-        cx.spawn(async move |_| Tried::from(answer.await))
-    }
-
-    /// The first question of an unlock attempt: the Keychain gets its one try this run, and
-    /// the answer comes back at once when it is not being asked, so a caller keeps its
-    /// synchronous steps.
-    pub fn ask_first(cx: &mut App) -> Asked {
-        Self::first_question(false, cx)
-    }
-
-    /// [`Keeper::attempt`] with nothing typed, for a person's own click on "Unlock with the
-    /// Keychain": a spent try is given again, so the Keychain is read once more. Only an action
-    /// of the person's may call it (ADR 0003); an Agent's request never does.
-    pub fn attempt_by_click(cx: &mut App) -> Task<Answer> {
-        Self::first_question(true, cx).task()
-    }
-
-    fn first_question(click: bool, cx: &mut App) -> Asked {
-        let (tell, told) = oneshot::channel();
-        let ask = move |cx: &mut App, _| {
-            let _ = tell.send(Self::question(cx));
-        };
-        let waiting = if click {
-            Self::unlock_with_keychain(cx, ask)
-        } else {
-            Self::keychain_then(cx, ask)
-        };
-        if !waiting {
-            return Asked::Now(Self::question(cx));
-        }
-        // The gate always runs what waits on it; tern's own question is the safe answer if not.
-        Asked::Later(
-            cx.spawn(async move |_| told.await.unwrap_or(Answer::AskPassphrase { why: None })),
-        )
-    }
-
-    /// What is asked of a person who has typed nothing yet, without reading the Keychain.
-    fn question(cx: &App) -> Answer {
-        let k = cx.global::<Self>();
-        let left =
-            Self::pin_set(cx).then(|| k.dir().map_or(vault_pin::MAX_WRONG, vault_pin::tries_left));
-        keeper_unlock::asking(k.open.is_some(), left, k.gate.refused)
-    }
-
-    fn unlock_done(outcome: vault_pin::Outcome, since: u64, cx: &mut App) -> Answer {
-        if matches!(
-            outcome,
-            vault_pin::Outcome::Wiped | vault_pin::Outcome::Gone
-        ) {
-            cx.global_mut::<Self>().pin = false;
-        }
-        let (answer, vault) = keeper_unlock::typed(outcome, cx.global::<Self>().locks != since);
-        if let Some(vault) = vault {
-            Self::adopt(vault, cx);
-        }
-        answer
-    }
-
-    pub fn keychain_enabled(cx: &App) -> bool {
-        cx.global::<Self>().keychain
+    /// A person's click can recover the passphrase: the Keychain opt-in is on and the vault is
+    /// locked.
+    pub fn click_can_recover(cx: &App) -> bool {
+        cx.global::<Self>().keychain && Self::locked(cx)
     }
 
     /// Called only from a person's unlock action. Automatic needs retain their one-shot policy.
     pub fn unlock_with_keychain(cx: &mut App, then: impl FnOnce(&mut App, bool) + 'static) -> bool {
-        if !Self::keychain_enabled(cx) || !Self::locked(cx) {
+        if !Self::click_can_recover(cx) {
             return false;
         }
         cx.global_mut::<Self>().gate.allow_explicit_retry();
@@ -515,9 +442,9 @@ impl Keeper {
     /// Changes the open vault and writes it off the UI thread, in order with every other write.
     /// The task says whether the write reached the disk. `None`, with nothing changed, when the
     /// vault is locked.
-    pub fn change<R>(
+    pub fn change(
         cx: &mut App,
-        change: impl FnOnce(&mut Vault) -> R,
+        change: impl FnOnce(&mut Vault),
     ) -> Option<Task<Result<(), String>>> {
         change(cx.global_mut::<Self>().open.as_mut()?);
         Self::persist(cx)

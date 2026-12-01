@@ -42,8 +42,11 @@ impl AgentVaultPromptUi {
             return false;
         }
         self.busy = false;
-        self.fields.follow(answer.ask());
-        self.manual |= answer.ask().is_some();
+        // A Keychain that gave nothing leaves the Keychain button where it is, to click again.
+        if !answer.retry_by_click() {
+            self.fields.follow(answer.ask());
+            self.manual |= answer.ask().is_some();
+        }
         self.error = answer.message();
         *answer == Answer::Opened
     }
@@ -115,7 +118,7 @@ impl Shell {
         let Some(ui) = self.agents.vault_prompt.as_mut() else {
             return;
         };
-        let keychain = Keeper::keychain_enabled(cx) && !ui.manual;
+        let keychain = Keeper::click_can_recover(cx) && !ui.manual;
         if ui.busy || (keychain && !clicked) {
             return;
         }
@@ -189,7 +192,7 @@ impl Shell {
     ) -> Option<AnyElement> {
         self.ensure_agent_vault_prompt(cx);
         let pin_set = Keeper::pin_set(cx);
-        let keychain = Keeper::keychain_enabled(cx) && !self.agents.vault_prompt.as_ref()?.manual;
+        let keychain = Keeper::click_can_recover(cx) && !self.agents.vault_prompt.as_ref()?.manual;
         let window_active = window.is_window_active();
         let (active_input, by_pin, busy, error, should_focus) = {
             let ui = self.agents.vault_prompt.as_mut()?;

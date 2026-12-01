@@ -87,10 +87,17 @@ fn only_a_test_feed_is_checked_on_every_launch_and_a_debug_build_calls_github_ne
     let github = Live {
         feed: Feed::github("https://github.com/x/tern"),
     };
-    assert_eq!(github.daily(), (!cfg!(debug_assertions)).then_some(false));
+    assert_eq!(
+        github.daily(),
+        if cfg!(debug_assertions) {
+            Daily::Never
+        } else {
+            Daily::OnceADay
+        }
+    );
     let test_feed = Live {
         feed: Some(Feed::custom("http://127.0.0.1:1")),
     };
-    assert_eq!(test_feed.daily(), Some(true));
-    assert_eq!(Live { feed: None }.daily(), None);
+    assert_eq!(test_feed.daily(), Daily::EveryLaunch);
+    assert_eq!(Live { feed: None }.daily(), Daily::Never);
 }

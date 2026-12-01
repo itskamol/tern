@@ -82,7 +82,7 @@ pub(crate) fn icon_button(id: String, glyph: &'static str, t: &Theme) -> gpui::S
         .child(icon(glyph).size(px(15.)).text_color(t.muted))
 }
 
-/// The Dotfiles toggle pill, matching the Files panel's control.
+/// The Dotfiles toggle pill, shared by the Files panel and the Files tab.
 pub(crate) fn dotfiles_toggle(
     id: impl Into<gpui::ElementId>,
     shown: bool,

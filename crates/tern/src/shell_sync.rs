@@ -231,6 +231,7 @@ impl Shell {
         self.reapply(old.reapply(&self.settings), cx);
         self.snippets.reload(&dir);
         self.tell_sync(cx);
+        self.tell_daily_check(cx);
     }
 
     pub(super) fn sync_page(&self, cx: &mut Context<Self>) -> gpui::Div {

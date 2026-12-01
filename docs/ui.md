@@ -91,7 +91,8 @@ Reference screenshot: `apps/landing/public/assets/app-screenshot.jpg`.
 ## Messages (ADR 0002)
 
 Every message is one of three kinds, and the code shows none without its kind: `Shell::activity`,
-`Shell::alert` (the only way to a snackbar) and a Decision card.
+`Shell::alert` (an Alert shown as a snackbar; a failure raised in the Activity log, and what an
+update check found, show as one too) and a Decision card.
 
 | Feature | Value | Source |
 | --- | --- | --- |

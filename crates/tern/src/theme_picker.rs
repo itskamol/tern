@@ -141,24 +141,6 @@ impl ThemePicker {
         (self.target.clone(), self.saved.clone())
     }
 
-    #[cfg(test)]
-    pub(crate) fn query(&self) -> &str {
-        &self.query
-    }
-
-    #[cfg(test)]
-    pub(crate) fn active(&self) -> usize {
-        self.active
-    }
-
-    #[cfg(test)]
-    pub(crate) fn match_labels(&self) -> Vec<String> {
-        self.matches()
-            .into_iter()
-            .map(|c| c.label(self.theme.light))
-            .collect()
-    }
-
     fn matches(&self) -> Vec<Choice> {
         let all = choices(&self.target);
         let labels: Vec<String> = all.iter().map(|c| c.label(self.theme.light)).collect();
@@ -422,6 +404,15 @@ mod tests {
     use super::{ThemePicker, ThemePickerEvent, ThemeTarget};
     use crate::theme::{Theme, themes};
 
+    /// The labels of the choices the query leaves, best first.
+    fn match_labels(picker: &ThemePicker) -> Vec<String> {
+        picker
+            .matches()
+            .into_iter()
+            .map(|c| c.label(picker.theme.light))
+            .collect()
+    }
+
     fn open_picker(
         cx: &mut TestAppContext,
         target: ThemeTarget,
@@ -467,23 +458,23 @@ mod tests {
         let (handle, mut vcx, _) = open_picker(cx, ThemeTarget::Default, None);
         let root = handle.root(&mut vcx).expect("root");
         root.read_with(&vcx, |picker, _| {
-            assert_eq!(picker.active(), 0);
-            assert_eq!(picker.match_labels()[0], themes::default_name(false));
+            assert_eq!(picker.active, 0);
+            assert_eq!(match_labels(picker)[0], themes::default_name(false));
         });
 
         let (handle, mut vcx, _) = open_picker(cx, ThemeTarget::Default, Some(third_name.clone()));
         let root = handle.root(&mut vcx).expect("root");
         root.read_with(&vcx, |picker, _| {
             // Row 0 is the built-in default; bundled schemes start at row 1.
-            assert_eq!(picker.active(), 3);
-            assert_eq!(picker.match_labels()[picker.active()], third_name);
+            assert_eq!(picker.active, 3);
+            assert_eq!(match_labels(picker)[picker.active], third_name);
         });
 
         let (handle, mut vcx, _) = open_picker(cx, ThemeTarget::Host("prod".into()), None);
         let root = handle.root(&mut vcx).expect("root");
         root.read_with(&vcx, |picker, _| {
-            assert_eq!(picker.active(), 0);
-            assert_eq!(picker.match_labels()[0], "Use the default theme");
+            assert_eq!(picker.active, 0);
+            assert_eq!(match_labels(picker)[0], "Use the default theme");
         });
 
         let (handle, mut vcx, _) = open_picker(
@@ -493,8 +484,8 @@ mod tests {
         );
         let root = handle.root(&mut vcx).expect("root");
         root.read_with(&vcx, |picker, _| {
-            assert_eq!(picker.active(), 3);
-            assert_eq!(picker.match_labels()[picker.active()], third_name);
+            assert_eq!(picker.active, 3);
+            assert_eq!(match_labels(picker)[picker.active], third_name);
         });
     }
 
@@ -566,9 +557,9 @@ mod tests {
         }
 
         let top_after_type = root.read_with(&vcx, |picker, _| {
-            assert_eq!(picker.query(), prefix);
-            assert_eq!(picker.active(), 0);
-            let labels = picker.match_labels();
+            assert_eq!(picker.query, prefix);
+            assert_eq!(picker.active, 0);
+            let labels = match_labels(picker);
             assert!(!labels.is_empty());
             labels[0].clone()
         });
@@ -582,8 +573,8 @@ mod tests {
 
         vcx.simulate_keystrokes("backspace");
         root.read_with(&vcx, |picker, _| {
-            assert_eq!(picker.query(), &prefix[..prefix.len() - 1]);
-            assert_eq!(picker.active(), 0);
+            assert_eq!(picker.query, &prefix[..prefix.len() - 1]);
+            assert_eq!(picker.active, 0);
         });
     }
 

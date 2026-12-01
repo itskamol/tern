@@ -84,6 +84,8 @@ mod menu;
 mod messages_ui;
 #[path = "shell_open.rs"]
 mod open;
+#[path = "shell_overlay.rs"]
+mod overlay_ui;
 #[path = "shell_sample.rs"]
 mod sample_ui;
 #[path = "shell_settings.rs"]
@@ -347,7 +349,7 @@ pub struct Shell {
     sidebar_tween: Option<WidthTween>,
     /// The Settings sample terminal, alive only while a page showing it is open.
     sample: Option<Entity<tern_term::TerminalView>>,
-    theme_picker: Option<(Entity<crate::theme_picker::ThemePicker>, Subscription)>,
+    theme_picker: Option<overlay_ui::Mounted<crate::theme_picker::ThemePicker>>,
     /// The shortcut being recorded in Settings → Shortcuts, and why the last one was refused.
     recording: Option<crate::keymap::ShortcutId>,
     record_notice: Option<String>,
@@ -364,7 +366,7 @@ pub struct Shell {
     hostlist: hostlist::HostList,
     settings_search: settings_ui::SettingsSearch,
     snippets: snippets_ui::SnippetsUi,
-    import: Option<import_ui::ImportHandle>,
+    import: Option<overlay_ui::Mounted<crate::import_sheet::ImportSheet>>,
     frame: look::FrameState,
     /// Whether macOS is in its light appearance; what `Appearance: System` follows.
     system_light: bool,
@@ -549,14 +551,17 @@ impl Shell {
         match overlay {
             Overlay::Picker => self.picker.as_ref().map(|p| p.focus().clone()),
             Overlay::ConnectionForm => self.form.as_ref().map(|f| f.first_focus(cx)),
-            Overlay::Import => self.import.as_ref().map(|i| i.focus(cx)),
+            Overlay::Import => self
+                .import
+                .as_ref()
+                .map(|m| gpui::Focusable::focus_handle(&m.entity, cx)),
             Overlay::SnippetPicker => self.snippets.picker_focus(),
             Overlay::SnippetForm => self.snippets.form_focus(cx),
             Overlay::History => self.history.window_focus(cx),
             Overlay::Theme => self
                 .theme_picker
                 .as_ref()
-                .map(|(p, _)| gpui::Focusable::focus_handle(p, cx)),
+                .map(|m| gpui::Focusable::focus_handle(&m.entity, cx)),
             Overlay::Broadcast | Overlay::ContextMenu | Overlay::QuitAsk => None,
         }
     }
@@ -617,7 +622,7 @@ impl Shell {
 
     fn fail(&mut self, error: String, cx: &mut Context<Self>) {
         tracing::warn!(error = %error, "connect_target_invalid");
-        if self.tabs.active_tab().is_some() || self.in_settings() {
+        if self.tabs.active_tab().is_some() {
             self.alert_failed(format!("{}: {error}", Self::COULD_NOT_OPEN), cx);
         } else {
             self.error = Some(error);

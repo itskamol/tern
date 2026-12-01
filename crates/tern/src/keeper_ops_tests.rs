@@ -64,7 +64,11 @@ fn an_edit_is_written_to_the_vault_file_in_the_same_call() {
     assert!(on_disk(&dir, "p").unwrap().get(&login("added")).is_some());
 
     let task = app
-        .update(|cx| Keeper::change(cx, |v| v.remove(&login("saved"))))
+        .update(|cx| {
+            Keeper::change(cx, |v| {
+                v.remove(&login("saved"));
+            })
+        })
         .unwrap();
     assert_eq!(finish(&mut app, task), Ok(()));
     let saved = on_disk(&dir, "p").unwrap();
@@ -76,8 +80,10 @@ fn an_edit_of_a_locked_vault_changes_nothing() {
     let (mut app, dir) = open(false, &Arc::new(MemoryStore::default()));
     app.update(Keeper::lock);
     assert!(
-        app.update(|cx| Keeper::change(cx, |v| v.remove(&login("saved"))))
-            .is_none()
+        app.update(|cx| Keeper::change(cx, |v| {
+            v.remove(&login("saved"));
+        }))
+        .is_none()
     );
     assert!(on_disk(&dir, "p").unwrap().get(&login("saved")).is_some());
 }
@@ -227,6 +233,29 @@ fn a_keychain_that_refuses_the_new_passphrase_is_reported_and_the_vault_stays_in
         .unwrap();
     finish(&mut app, task).unwrap();
     assert!(on_disk(&dir, "q").unwrap().get(&login("added")).is_some());
+}
+
+#[test]
+fn a_keychain_that_was_refused_this_run_is_reported_stale_when_the_passphrase_changes() {
+    let store = Arc::new(MemoryStore::holding("p"));
+    let (mut app, dir) = open(true, &store);
+    // The person refused the Keychain this run, then opened the vault by typing.
+    store.refuse_reads();
+    app.update(Keeper::lock);
+    app.update(|cx| Keeper::unlock_with_keychain(cx, |_, _| {}));
+    app.run_until_parked();
+    let task = app.update(|cx| Keeper::try_unlock(Typed::Passphrase(secret("p")), cx));
+    assert_eq!(finish(&mut app, task), Tried::Opened);
+
+    let task = app
+        .update(|cx| Keeper::change_passphrase(secret("p"), secret("q"), cx))
+        .unwrap();
+    let done = finish(&mut app, task).unwrap();
+    // The item the person refused to hand over is not written over, and the call says so.
+    assert_eq!(store.held().as_deref(), Some("p"));
+    assert_eq!(done.stale.len(), 1, "{done:?}");
+    assert!(done.stale[0].contains("Keychain"));
+    assert!(on_disk(&dir, "q").is_ok());
 }
 
 /// A caller that does not wait for the task still gets all of the call.

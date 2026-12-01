@@ -72,14 +72,9 @@ impl Shell {
     }
 
     fn on_agent_event(&mut self, event: &AgentEvent, cx: &mut Context<Self>) {
-        match event {
-            #[cfg(test)]
-            AgentEvent::Activity(_) => {}
-            AgentEvent::AttentionNeeded(cue) => {
-                if cue.kind == AttentionKind::Vault {
-                    self.prepare_agent_vault_prompt(cx);
-                }
-            }
+        let AgentEvent::AttentionNeeded(cue) = event;
+        if cue.kind == AttentionKind::Vault {
+            self.prepare_agent_vault_prompt(cx);
         }
     }
 

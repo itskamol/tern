@@ -170,12 +170,22 @@ impl FilesPanel {
         }
         self.panes = next;
         self.keep_clip();
-        if self.model.focused() != focused {
-            self.send_menu = None;
-        }
-        self.model.focus(focused);
+        self.focus_pane(focused);
         self.update_listing(cx);
         cx.notify();
+    }
+
+    /// Puts `focused` in view. A pane that gains the focus is listed again, as the folder may
+    /// have changed while it was away; its sort, dotfiles choice, picked rows and unfinished
+    /// edit stay in its directory pane.
+    fn focus_pane(&mut self, focused: Option<PaneId>) {
+        if self.model.focused() != focused {
+            self.send_menu = None;
+            if let Some(load) = focused.and_then(|id| self.loads.get_mut(&id)) {
+                load.asked = None;
+            }
+        }
+        self.model.focus(focused);
     }
 
     fn on_session_changed(

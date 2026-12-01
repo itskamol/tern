@@ -13,7 +13,6 @@ use tern_sync::RemoteBundle;
 use super::*;
 use crate::agents::attention::{AgentAttention, AttentionCue};
 use crate::agents::coordinator::AgentCoordinator;
-use crate::agents::grants::GrantFingerprint;
 use crate::decision_center::DecisionCenter;
 use crate::keymap::{Keymap, ShortcutId};
 use crate::messages::Kind;
@@ -171,12 +170,7 @@ impl Mac {
                 cx,
             );
             let saved = SavedConnections::global(cx).read(cx).list().to_vec();
-            coordinator.update(cx, |c, cx| {
-                for conn in &saved {
-                    let fingerprint = GrantFingerprint::for_connection(conn, &saved);
-                    c.record_grant(&conn.name, fingerprint, cx);
-                }
-            });
+            coordinator.update(cx, |c, cx| c.grant_all(&saved, cx));
             coordinator
         })
     }
@@ -541,6 +535,25 @@ fn a_sync_that_is_running_is_not_started_twice() {
         m.sync_now(PASS, cx);
     });
     assert_eq!(a.log(), [(Kind::Activity, "Uploaded to the remote".into())]);
+}
+
+#[test]
+fn telling_the_module_a_configuration_it_has_does_not_look_at_the_files_again() {
+    let hub = Hub::default();
+    let mut a = Mac::new(&hub);
+    a.write("hosts.json", HOSTS);
+    a.sync_now();
+    // No git remote, an earlier sync: that is what keeps the timer.
+    a.with(|m, cx| m.configure(true, None, cx));
+    assert!(a.timer());
+    // The record of the earlier sync is gone. The same settings again change nothing, so the
+    // module does not read and hash the synced files to find that out.
+    std::fs::remove_file(a.path("sync.json")).unwrap();
+    a.with(|m, cx| m.configure(true, None, cx));
+    assert!(a.timer(), "nothing was looked at");
+    // A different setting is looked at.
+    a.with(|m, cx| m.configure(false, None, cx));
+    assert!(!a.timer());
 }
 
 #[test]

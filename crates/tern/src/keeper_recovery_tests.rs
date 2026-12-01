@@ -308,6 +308,58 @@ fn a_refused_keychain_is_said_and_tern_s_own_question_comes_next() {
     assert_eq!(attempt(&mut app, None), ask_pin(5, false));
 }
 
+/// One person's click on the Keychain button, to its end.
+fn click(app: &mut gpui::TestApp) -> Answer {
+    let said = Rc::new(RefCell::new(None));
+    let slot = Rc::clone(&said);
+    app.update(|cx| {
+        let task = Keeper::attempt_by_click(cx);
+        cx.spawn(async move |_| *slot.borrow_mut() = Some(task.await))
+            .detach();
+    });
+    app.run_until_parked();
+    said.borrow_mut().take().unwrap()
+}
+
+#[test]
+fn a_click_says_what_its_own_read_came_to_not_what_an_earlier_one_did() {
+    let store = Arc::new(MemoryStore::holding("p"));
+    store.refuse_reads();
+    let (mut app, _dir) = locked(true, &store);
+    assert_eq!(click(&mut app), ask_passphrase(Some(Why::ClickRefused)));
+    // Allowed this time, but the item is gone: that is not a refusal.
+    store.allow_reads();
+    store.delete_passphrase().unwrap();
+    let said = click(&mut app);
+    assert_eq!(said, ask_passphrase(Some(Why::ClickFoundNothing)));
+    assert!(said.retry_by_click());
+    // A stale item says the same, and an item that opens the vault opens it.
+    store
+        .store_passphrase(&SecretString::from("changed".to_owned()))
+        .unwrap();
+    assert_eq!(
+        click(&mut app),
+        ask_passphrase(Some(Why::ClickFoundNothing))
+    );
+    store
+        .store_passphrase(&SecretString::from("p".to_owned()))
+        .unwrap();
+    assert_eq!(click(&mut app), Answer::Opened);
+    assert!(has_saved(&mut app));
+    assert_eq!(store.reads(), 4);
+}
+
+#[test]
+fn a_click_with_a_pin_set_names_the_keychain_and_does_not_ask_the_pin() {
+    let store = Arc::new(MemoryStore::default());
+    let (mut app, _dir) = locked(true, &store);
+    with_pin_set(&mut app);
+    store.refuse_reads();
+    assert_eq!(click(&mut app), ask_passphrase(Some(Why::ClickRefused)));
+    // Nothing that is not a click moves the answer: the attempt asks the PIN, as it always did.
+    assert_eq!(attempt(&mut app, None), ask_pin(5, false));
+}
+
 #[test]
 fn a_vault_that_cannot_be_read_or_was_locked_meanwhile_cannot_be_opened() {
     let store = Arc::new(MemoryStore::default());

@@ -3,12 +3,12 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Context, Entity, FocusHandle, Focusable as _,
-    IntoElement, ParentElement, StatefulInteractiveElement, Styled, Subscription, Window, actions,
-    div, px,
+    App, BorrowAppContext as _, Context, Entity, FocusHandle, Focusable as _, IntoElement,
+    ParentElement, StatefulInteractiveElement, Styled, Window, actions, div, px,
 };
 
 use super::Shell;
+use super::overlay_ui::Mounted;
 use crate::command_history::{CommandHistory, Scope};
 use crate::command_history_window::{CommandHistoryWindow, HistoryWindowEvent};
 use crate::session::Put;
@@ -18,8 +18,7 @@ actions!(tern, [ToggleCommandHistory]);
 
 #[derive(Default)]
 pub(super) struct HistoryUi {
-    window: Option<Entity<CommandHistoryWindow>>,
-    _sub: Option<Subscription>,
+    window: Option<Mounted<CommandHistoryWindow>>,
     /// The clear button waiting for a second press, in Settings.
     confirm: Option<Clear>,
 }
@@ -27,11 +26,10 @@ pub(super) struct HistoryUi {
 impl HistoryUi {
     pub(super) fn clear_window(&mut self) {
         self.window = None;
-        self._sub = None;
     }
 
     pub(super) fn window_focus(&self, cx: &App) -> Option<FocusHandle> {
-        self.window.as_ref().map(|w| w.focus_handle(cx))
+        self.window.as_ref().map(|m| m.entity.focus_handle(cx))
     }
 }
 
@@ -55,25 +53,23 @@ impl Shell {
             return self.activity("Open a session to see its command history", cx);
         };
         let alias = session.read(cx).alias().to_owned();
-        if !self.open_overlay(crate::main_area::Overlay::History, cx) {
-            return;
-        }
         let theme = self.theme;
-        let handle = cx.new(|cx| CommandHistoryWindow::new(alias, theme, cx));
-        let sub = cx.subscribe_in(&handle, window, |shell, _, event, window, cx| {
-            shell.on_history_event(event, window, cx);
-        });
-        self.history.window = Some(handle);
-        self.history._sub = Some(sub);
-        self.apply_focus(window, cx);
+        self.mount_overlay(
+            crate::main_area::Overlay::History,
+            window,
+            cx,
+            |cx| CommandHistoryWindow::new(alias, theme, cx),
+            Self::on_history_event,
+            |shell, mounted| shell.history.window = Some(mounted),
+        );
     }
 
     pub(super) fn history_window(&self) -> Option<Entity<CommandHistoryWindow>> {
-        self.history.window.clone()
+        self.history.window.as_ref().map(|m| m.entity.clone())
     }
 
     pub(super) fn retheme_history(&self, cx: &mut Context<Self>) {
-        if let Some(window) = self.history.window.clone() {
+        if let Some(window) = self.history_window() {
             let theme = self.theme;
             window.update(cx, |w, cx| w.set_theme(theme, cx));
         }
@@ -81,7 +77,6 @@ impl Shell {
 
     fn close_command_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.history.window.take().is_some() {
-            self.history._sub = None;
             self.close_overlay(crate::main_area::Overlay::History);
             self.apply_focus(window, cx);
         }

@@ -1,6 +1,6 @@
 # Keyboard
 
-The defaults, from `crates/tern/src/keymap.rs`. Every shortcut can be rebound in Settings → Shortcuts.
+The defaults, from `crates/tern/src/command_rows.rs`. Every shortcut can be rebound in Settings → Shortcuts.
 
 | Action | macOS | Windows / Linux |
 | --- | --- | --- |

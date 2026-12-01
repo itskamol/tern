@@ -247,15 +247,14 @@ impl DirectoryPane {
         self.rebuild_visible();
     }
 
-    /// Shows or hides dotfiles and trims any newly hidden rows out of the current selection.
+    /// Shows or hides dotfiles; the pick is cleared, as the rows it was made on change.
     pub fn set_show_hidden(&mut self, on: bool) {
         if self.show_hidden == on {
             return;
         }
         self.show_hidden = on;
         self.rebuild_visible();
-        let visible_paths = self.paths();
-        self.selection.keep_only(&visible_paths);
+        self.selection.clear();
     }
 
     #[must_use]

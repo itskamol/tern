@@ -267,6 +267,24 @@ fn turning_check_for_updates_off_in_the_window_stops_the_daily_check() {
 }
 
 #[test]
+fn a_sync_that_turns_check_for_updates_off_stops_the_daily_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = crate::updates::fake::Fake::new();
+    let mut shell = TestShell::open_with(dir.path(), fake.clone());
+    assert_eq!(fake.checks(), 1);
+    Settings {
+        check_for_updates: false,
+        ..Settings::default()
+    }
+    .save(dir.path())
+    .unwrap();
+    shell.update(|s, _, cx| s.reload_synced(cx));
+    fake.pass(std::time::Duration::from_secs(3 * 24 * 60 * 60));
+    shell.advance_clock(std::time::Duration::from_secs(3 * 24 * 60 * 60));
+    assert_eq!(fake.checks(), 1);
+}
+
+#[test]
 fn failed_open_with_a_tab_in_front_raises_an_alert() {
     let dir = tempfile::tempdir().unwrap();
     seed(dir.path(), "front", 300.0);
@@ -358,7 +376,7 @@ fn failed_open_with_no_tab_shows_the_empty_window_text() {
 }
 
 #[test]
-fn failed_open_while_settings_is_open_raises_an_alert() {
+fn failed_open_with_no_tab_while_settings_is_open_is_kept_for_the_empty_window() {
     let dir = tempfile::tempdir().unwrap();
     let mut shell = TestShell::open(dir.path());
     shell.update(|s, window, cx| s.toggle_settings(window, cx));
@@ -366,23 +384,18 @@ fn failed_open_while_settings_is_open_raises_an_alert() {
 
     shell.update(|s, window, cx| s.connect_target("deploy@example.com:notaport", window, cx));
 
-    let expected = "Could not open that: invalid port in connection target: notaport";
-    let entries: Vec<_> = shell.read(|_, cx| {
+    let kept = shell.read(|_, cx| {
         crate::activity_log::ActivityLog::global(cx)
             .read(cx)
             .entries()
-            .map(|e| (e.kind, e.text.clone(), e.failed))
-            .collect()
+            .count()
     });
+    assert_eq!(kept, 0, "nothing is raised for the Activity list");
     assert_eq!(
-        entries,
-        [(crate::messages::Kind::Alert, expected.to_owned(), true)]
+        shell.read(|s, _| s.error.clone()),
+        Some("invalid port in connection target: notaport".to_owned()),
+        "the empty window shows it when Settings closes"
     );
-    assert_eq!(
-        shell.read(|s, _| s.snackbar_text().map(str::to_owned)),
-        Some(expected.to_owned())
-    );
-    assert_eq!(shell.read(|s, _| s.error.clone()), None);
 }
 
 #[test]
@@ -434,7 +447,9 @@ fn overlay_open_state_comes_from_the_overlay_slot() {
     assert!(shell.read(|s, _| s.is_overlay_open(Overlay::Picker)));
 
     // Opening another overlay replaces the picker in the single slot.
-    shell.update(|s, window, cx| s.open_import(window, cx));
+    shell.update(|s, window, cx| {
+        s.open_import_with_hosts(Vec::new(), String::new(), window, cx);
+    });
     assert!(shell.read(|s, _| s.has_overlay()));
     assert!(!shell.read(|s, _| s.is_overlay_open(Overlay::Picker)));
     assert!(shell.read(|s, _| s.is_overlay_open(Overlay::Import)));

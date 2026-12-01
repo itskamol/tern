@@ -141,39 +141,77 @@ fn a_click_reads_the_keychain_again_after_the_one_try_of_the_run_is_spent() {
     click_unlock(&mut shell);
     assert_eq!(store.reads(), 1);
     // The person gave the Keychain access this time: a second click tries it again.
-    shell.update(|s, _, _| s.agents.vault_prompt.as_mut().unwrap().manual = false);
     store.allow_reads();
     click_unlock(&mut shell);
     assert_eq!(store.reads(), 2);
     assert!(!locked(&shell));
 }
 
+/// Whether the card still offers the Keychain button (the person has not moved to typing).
+fn offers_the_keychain(shell: &TestShell) -> bool {
+    shell.read(|s, cx| {
+        Keeper::click_can_recover(cx) && !s.agents.vault_prompt.as_ref().unwrap().manual
+    })
+}
+
 #[test]
-fn a_refused_keychain_says_what_the_unlock_attempt_says_and_asks_the_passphrase() {
+fn a_refused_keychain_says_so_and_the_button_can_be_clicked_again() {
     let store = Arc::new(MemoryStore::holding("p"));
     store.refuse_reads();
     let (mut shell, _dir, _pending) = waiting(true, &store);
     click_unlock(&mut shell);
-    let (ask, error) = asked(&shell);
-    assert_eq!(ask, Ask::Passphrase);
+    let error = asked(&shell).1;
+    assert_eq!(
+        error.as_deref(),
+        Some(
+            "Keychain access was cancelled or unavailable. Retry or enter your vault credentials."
+        )
+    );
     assert_eq!(
         error,
         Answer::AskPassphrase {
-            why: Some(Why::KeychainRefused)
+            why: Some(Why::ClickRefused)
         }
         .message()
     );
-    assert!(locked(&shell));
+    assert!(locked(&shell) && offers_the_keychain(&shell));
 }
 
 #[test]
-fn a_keychain_without_the_passphrase_shows_the_field_with_nothing_to_say() {
+fn a_keychain_without_a_usable_passphrase_says_so_and_the_person_can_type() {
+    for store in [
+        MemoryStore::default(),
+        MemoryStore::holding("changed elsewhere"),
+    ] {
+        let store = Arc::new(store);
+        let (mut shell, _dir, _pending) = waiting(true, &store);
+        click_unlock(&mut shell);
+        assert_eq!(
+            asked(&shell).1.as_deref(),
+            Some("No usable vault passphrase in Keychain. Enter your vault credentials.")
+        );
+        assert!(locked(&shell));
+        // "Use passphrase" moves the card to the field; what is typed opens the vault.
+        shell.update(|s, _, _| s.agents.vault_prompt.as_mut().unwrap().manual = true);
+        type_and_enter(&mut shell, "p");
+        assert!(!locked(&shell));
+    }
+}
+
+#[test]
+fn a_click_with_a_pin_set_still_says_what_the_keychain_did() {
     let store = Arc::new(MemoryStore::default());
-    let (mut shell, _dir, _pending) = waiting(true, &store);
+    let (mut shell, _dir, _pending) = waiting_with(true, &store, with_pin_set);
+    store.refuse_reads();
     click_unlock(&mut shell);
-    assert_eq!(asked(&shell), (Ask::Passphrase, None));
-    type_and_enter(&mut shell, "p");
-    assert!(!locked(&shell));
+    assert_eq!(
+        asked(&shell).1,
+        Answer::AskPassphrase {
+            why: Some(Why::ClickRefused)
+        }
+        .message()
+    );
+    assert!(offers_the_keychain(&shell));
 }
 
 #[test]

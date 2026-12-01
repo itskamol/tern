@@ -61,8 +61,9 @@ struct Config {
 /// otherwise. Called off the UI thread.
 type RemoteFor = Arc<dyn Fn(&Path, Option<&str>) -> Result<Box<dyn Remote>, String> + Send + Sync>;
 
-/// Who started a sync. Only a person's may type a passphrase.
-#[derive(Debug, Clone)]
+/// Who started a sync. Only a person's may type a passphrase. It holds that passphrase, so it
+/// has no `Debug`.
+#[derive(Clone)]
 enum Who {
     Background,
     Person { passphrase: Option<String> },
@@ -150,7 +151,12 @@ impl SyncModule {
         remote_url: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.config = Config { auto, remote_url };
+        let config = Config { auto, remote_url };
+        // The same settings again change nothing; looking would read and hash the synced files.
+        if self.config == config {
+            return;
+        }
+        self.config = config;
         self.watch(cx);
     }
 
@@ -214,7 +220,9 @@ impl SyncModule {
     fn look(&mut self, snap: &Snapshot, cx: &mut Context<Self>) {
         let facts = Facts {
             now: Instant::now(),
-            enabled: self.config.auto && (self.config.remote_url.is_some() || snap.last.is_some()),
+            enabled: watch::wanted(self.config.auto, self.config.remote_url.is_some(), || {
+                snap.last.is_some()
+            }),
             local: &snap.local,
             last: snap.last.as_deref(),
             busy: self.busy || self.ask.is_some(),

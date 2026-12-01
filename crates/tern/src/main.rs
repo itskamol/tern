@@ -1,8 +1,8 @@
 //! tern: a fast, low-memory SSH terminal.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-#[cfg(target_os = "macos")]
 mod activity_log;
+#[cfg(target_os = "macos")]
 mod agent_menu;
 mod agents;
 mod alloc;

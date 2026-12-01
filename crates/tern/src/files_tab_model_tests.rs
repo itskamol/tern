@@ -184,14 +184,12 @@ fn a_panel_shows_dotfiles_until_toggled_and_keeps_the_choice_across_listings() {
     assert!(m.show_hidden());
     assert_eq!(shown(&m), vec!["/a/.env", "/a/alpha.txt"]);
 
-    m.click_row(0, false, false);
+    m.click_row(1, false, false);
+    assert_eq!(m.picked().len(), 1);
     m.toggle_hidden();
     assert!(!m.show_hidden());
     assert_eq!(shown(&m), vec!["/a/alpha.txt"]);
-    assert!(
-        m.picked().is_empty(),
-        "a hidden dotfile is no longer picked"
-    );
+    assert!(m.picked().is_empty(), "the pick goes with the toggle");
 
     let (t, path) = list_ticket(m.open("/b".into()));
     m.listed(answer(&t, &path, Ok(rows(&["/b/.secret", "/b/beta.txt"]))));

@@ -12,9 +12,7 @@
 )]
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -30,15 +28,15 @@ use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 
 use super::attention::{AgentAttention, AttentionCue};
 use super::broker::{
-    AgentDecision, AgentOutcome, CHOICE_ALLOW_ONCE, CHOICE_ALLOW_UNTIL_LOCK, CHOICE_DENY,
-    WAITING_FOR_APPROVAL_MESSAGE, WAITING_FOR_VAULT_UNLOCK_MESSAGE, format_activity,
+    CHOICE_ALLOW_ONCE, CHOICE_ALLOW_UNTIL_LOCK, CHOICE_DENY, WAITING_FOR_APPROVAL_MESSAGE,
+    WAITING_FOR_VAULT_UNLOCK_MESSAGE,
 };
-use super::broker_exec::AgentOutcomeKind;
-use super::coordinator::{AgentCoordinator, AgentEvent};
+use super::coordinator::AgentCoordinator;
 use super::grants::GrantFingerprint;
 use super::mcp;
 use super::protocol::{MAX_COMMAND_BYTES, UserActionReason};
 use super::socket_path;
+use crate::activity_log::ActivityLog;
 use crate::connections::Connection;
 use crate::decision_center::{DecisionCenter, DecisionKind};
 use crate::decisions::{DecisionId, DecisionPrompt};
@@ -320,8 +318,6 @@ struct CoordinatorRig {
     coordinator: Entity<AgentCoordinator>,
     decisions: Entity<DecisionCenter>,
     attention: Arc<SpyAttention>,
-    outcomes: Rc<RefCell<Vec<AgentOutcome>>>,
-    activities: Rc<RefCell<Vec<String>>>,
 }
 
 /// Edits the Saved connections, through the catalog's one write path, until they are `next`
@@ -349,12 +345,11 @@ impl CoordinatorRig {
         connections: impl AsRef<[Connection]>,
     ) -> Self {
         let attention = SpyAttention::new(false);
-        let outcomes = Rc::new(RefCell::new(Vec::new()));
-        let activities = Rc::new(RefCell::new(Vec::new()));
-        let outcomes_sub = Rc::clone(&outcomes);
-        let activities_sub = Rc::clone(&activities);
         let attention_for_coord: Arc<dyn AgentAttention> = attention.clone();
         let (decisions, coordinator) = app.update(|cx| {
+            if ActivityLog::try_global(cx).is_none() {
+                ActivityLog::install(cx);
+            }
             SavedConnections::install_seeded(&dir, connections.as_ref(), cx);
             let decisions = DecisionCenter::install(cx);
             let coordinator = AgentCoordinator::install_for_test(
@@ -365,22 +360,29 @@ impl CoordinatorRig {
                 true,
                 cx,
             );
-            cx.subscribe(&coordinator, move |_, event: &AgentEvent, _| {
-                if let AgentEvent::Activity(outcome) = event {
-                    activities_sub.borrow_mut().push(format_activity(outcome));
-                    outcomes_sub.borrow_mut().push(outcome.clone());
-                }
-            })
-            .detach();
             (decisions, coordinator)
         });
         Self {
             coordinator,
             decisions,
             attention,
-            outcomes,
-            activities,
         }
+    }
+
+    /// What the Agent's work raised in the Activity list, oldest first: the outcomes, not the
+    /// notices that an approval or a vault unlock is waiting.
+    fn outcomes(&self, app: &TestApp) -> Vec<String> {
+        app.read(|cx| {
+            ActivityLog::global(cx)
+                .read(cx)
+                .entries()
+                .filter(|e| e.kind == crate::messages::Kind::Activity)
+                .map(|e| e.text.clone())
+                .filter(|t| {
+                    !t.starts_with("Approval needed for ") && !t.starts_with("Unlock vault for ")
+                })
+                .collect()
+        })
     }
 
     fn answer(&self, app: &mut TestApp, id: DecisionId, choice: &str) {
@@ -431,7 +433,7 @@ impl McpHarness {
             let (mut client_tx, server_rx) = tokio::io::duplex(256 * 1024);
             let (server_tx, client_rx) = tokio::io::duplex(256 * 1024);
             let mcp_task = tokio::spawn(async move {
-                let _ = mcp::serve_stdio(BufReader::new(server_rx), server_tx, sock).await;
+                let _ = mcp::serve_stdio_in(BufReader::new(server_rx), server_tx, sock, None).await;
             });
             let writer = tokio::spawn(async move {
                 while let Some(msg) = in_rx.recv().await {
@@ -652,15 +654,15 @@ fn end_to_end_run_command_grant_reuse_invalidation_and_activity() {
     assert_eq!(res2["result"]["structuredContent"]["exit_code"], 2);
     assert_eq!(res2["result"]["structuredContent"]["stderr"], "boom\n");
 
-    {
-        let outcomes = rig.outcomes.borrow();
-        let activities = rig.activities.borrow();
-        assert_eq!(outcomes.len(), 2);
-        assert_eq!(outcomes[0].decision, AgentDecision::AllowUntilLock);
-        assert_eq!(outcomes[1].decision, AgentDecision::GrantReused);
-        assert_eq!(activities[0], "Claude Code ran command on staging (exit 0)");
-        assert_eq!(activities[1], "Claude Code ran command on staging (exit 2)");
-    }
+    // The second command asked nothing: the first one's Grant carried it.
+    assert!(app.read(|cx| rig.decisions.read(cx).is_empty()));
+    assert_eq!(
+        rig.outcomes(&app),
+        [
+            "Claude Code ran command on staging (exit 0)",
+            "Claude Code ran command on staging (exit 2)"
+        ]
+    );
     assert_eq!(
         *server.commands.lock().unwrap(),
         vec![script.to_owned(), "python3 ./fail.py".to_owned()]
@@ -805,7 +807,7 @@ fn decision_expiry_pre_dispatch_cancel_and_post_dispatch_unknown_outcome() {
     assert_eq!(server.connections.load(Ordering::SeqCst), 0);
 
     // 2. Pre-dispatch notifications/cancelled dismisses pending Decision cleanly and records no outcome.
-    let outcomes_before_cancel = rig.outcomes.borrow().len();
+    let outcomes_before_cancel = rig.outcomes(&app).len();
     mcp.send(json!({
         "jsonrpc": "2.0",
         "id": "can-1",
@@ -826,7 +828,7 @@ fn decision_expiry_pre_dispatch_cancel_and_post_dispatch_unknown_outcome() {
     });
     app.run_until_parked();
     assert_eq!(
-        rig.outcomes.borrow().len(),
+        rig.outcomes(&app).len(),
         outcomes_before_cancel,
         "pre-dispatch caller cancel must leave no outcome"
     );
@@ -850,11 +852,10 @@ fn decision_expiry_pre_dispatch_cancel_and_post_dispatch_unknown_outcome() {
         "method": "notifications/cancelled",
         "params": { "requestId": "can-2" }
     }));
-    wait_until(&mut app, |_| {
-        rig.outcomes
-            .borrow()
+    wait_until(&mut app, |app| {
+        rig.outcomes(app)
             .iter()
-            .any(|o| o.kind == AgentOutcomeKind::UnknownOutcome)
+            .any(|t| t.ends_with("disconnected during command on staging"))
     });
 }
 
@@ -978,6 +979,82 @@ fn headless_login_fails_closed_on_locked_vault_unknown_host_key_and_2fa() {
         c1["result"]["structuredContent"]["reason"],
         serde_json::to_value(UserActionReason::InteractiveAuthRequired).unwrap()
     );
+}
+
+/// ADR 0003: an Agent's own request for a locked vault waits for the person; it never starts a
+/// Keychain read. The keeper sits over an in-memory store that would answer, to count the reads.
+#[cfg(unix)]
+#[test]
+fn an_agents_request_for_a_locked_vault_does_not_read_the_keychain() {
+    let dir = tempfile::tempdir().unwrap();
+    let user_key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let key_server =
+        TestSshServer::start(ServerAuth::PublicKey(user_key.public_key().clone()), |_| {
+            ExecReply::ok("vault-ok\n")
+        });
+    let known_hosts = key_server.write_known_hosts(dir.path());
+    let vault_conn = Connection {
+        name: "vault-host".into(),
+        host: "127.0.0.1".into(),
+        port: key_server.port,
+        user: "deploy".into(),
+        vault_key: Some("deploy-key".into()),
+        ..Connection::default()
+    };
+    let store = Arc::new(crate::keeper_store::MemoryStore::holding("master-pass"));
+
+    let mut app = TestApp::new();
+    app.update(|cx| {
+        SshRuntime::install(cx).unwrap();
+        let mut vault = Vault::new(SecretString::from("master-pass"));
+        vault.set(
+            Key::SshKey {
+                name: "deploy-key".into(),
+            },
+            SecretString::from("key".to_owned()),
+        );
+        let path = dir.path().join("vault.age");
+        std::fs::write(&path, b"locked fixture").unwrap();
+        Keeper::install_at_with_store(
+            path,
+            true,
+            Arc::clone(&store) as Arc<dyn crate::keeper_store::CredentialStore>,
+            cx,
+        );
+        Keeper::adopt(vault, cx);
+        Keeper::lock(cx);
+    });
+    let rig = CoordinatorRig::install(
+        &mut app,
+        dir.path().to_path_buf(),
+        known_hosts,
+        vec![vault_conn],
+    );
+    let mcp = McpHarness::start(socket_path(dir.path()), &app);
+
+    mcp.send(json!({
+        "jsonrpc": "2.0",
+        "id": "v-1",
+        "method": "tools/call",
+        "params": {
+            "name": "run_command",
+            "arguments": { "host": "vault-host", "command": "id" }
+        }
+    }));
+    let (id, _) = rig.wait_for_decision(&mut app);
+    rig.answer(&mut app, id, CHOICE_ALLOW_ONCE);
+    wait_until(&mut app, |app| rig.has_vault_unlock(app));
+    assert_eq!(store.reads(), 0, "the Agent's request waits for the person");
+    app.update(|cx| {
+        rig.decisions
+            .update(cx, |d, cx| d.cancel_agent_vault_unlocks(cx));
+    });
+    let v1 = mcp.recv_id("v-1", &app);
+    assert_eq!(
+        v1["result"]["structuredContent"]["error"],
+        "user_action_required"
+    );
+    assert_eq!(store.reads(), 0, "and giving up does not read it either");
 }
 
 #[cfg(unix)]
@@ -1588,7 +1665,7 @@ fn tern_exec_streams_before_exit_separates_stdout_stderr_preserves_exit_code_and
     assert_eq!(format!("{first_out}{rest_out}"), "first-line\n");
     assert_eq!(stderr_text, "warn-line\n");
     assert_eq!(
-        rig.activities.borrow().last().map(String::as_str),
+        rig.outcomes(&app).last().map(String::as_str),
         Some("tern exec ran command on alpha (exit 7)")
     );
 

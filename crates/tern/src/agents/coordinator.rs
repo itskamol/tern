@@ -6,6 +6,7 @@
 //! `tern mcp` and `tern exec` stay reachable without a hidden window.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -52,8 +53,6 @@ pub struct AgentSnapshot {
 /// UI notifications emitted by [`AgentCoordinator`] for any open `Shell` window.
 #[derive(Debug, Clone)]
 pub enum AgentEvent {
-    #[cfg(test)]
-    Activity(AgentOutcome),
     AttentionNeeded(AttentionCue),
 }
 
@@ -127,7 +126,7 @@ impl AgentCoordinator {
                 async {}
             })
             .detach();
-            this.follow_catalog(cx);
+            this.follow_saved_connections(cx);
             if let Some(dir_path) = this.dir.clone()
                 && let Err(msg) = this.load_and_start(&dir_path, cx)
             {
@@ -412,21 +411,21 @@ impl AgentCoordinator {
         count
     }
 
-    /// Hears the app-global catalog, so a Host that changes in any way (the form, a drag, an
+    /// Hears the Saved connections, so a Host that changes in any way (the form, a drag, an
     /// import, Undo or Redo, a sync), with or without a window, is checked here.
-    fn follow_catalog(&self, cx: &mut Context<Self>) {
-        let catalog = SavedConnections::global(cx);
-        cx.subscribe(&catalog, |this, _, changed: &CatalogChanged, cx| {
+    fn follow_saved_connections(&self, cx: &mut Context<Self>) {
+        let saved = SavedConnections::global(cx);
+        cx.subscribe(&saved, |this, _, changed: &CatalogChanged, cx| {
             this.on_connections_changed(&changed.before, cx);
         })
         .detach();
     }
 
     /// Invalidates every edited, renamed, deleted, or transitively changed (`ProxyJump`) host
-    /// since `before`, comparing with the catalog as it is now: revoking both Grants AND pending
-    /// Agent Decisions for each affected host.
+    /// since `before`, comparing with the Saved connections as they are now: revoking both Grants
+    /// AND pending Agent Decisions for each affected host.
     fn on_connections_changed(&mut self, before: &[Connection], cx: &mut Context<Self>) {
-        let next = SavedConnections::global(cx).read(cx).list().to_vec();
+        let next = Rc::clone(SavedConnections::global(cx).read(cx).list());
         let mut affected: Vec<String> = Vec::new();
         for old in before {
             let old_fp = GrantFingerprint::for_connection(old, before);
@@ -485,7 +484,7 @@ impl AgentCoordinator {
         valid
     }
 
-    pub(crate) fn record_grant(
+    pub(super) fn record_grant(
         &mut self,
         host: &str,
         fingerprint: GrantFingerprint,
@@ -507,10 +506,8 @@ impl AgentCoordinator {
             d.enqueue_agent_approval(host, prompt, Some(timeout), cx)
         })?;
         attention::notify_if_inactive(self.attention.as_ref(), &cue);
-        if let Some(log) = ActivityLog::try_global(cx) {
-            let title = cue.title.clone();
-            log.update(cx, |log, cx| log.activity(title, cx));
-        }
+        let title = cue.title.clone();
+        ActivityLog::raise(cx, |log, cx| log.activity(title, cx));
         cx.emit(AgentEvent::AttentionNeeded(cue));
         Ok(pending)
     }
@@ -530,21 +527,15 @@ impl AgentCoordinator {
             .ok()?;
         let cue = AttentionCue::for_vault_unlock(caller, host);
         attention::notify_if_inactive(self.attention.as_ref(), &cue);
-        if let Some(log) = ActivityLog::try_global(cx) {
-            let title = cue.title.clone();
-            log.update(cx, |log, cx| log.activity(title, cx));
-        }
+        let title = cue.title.clone();
+        ActivityLog::raise(cx, |log, cx| log.activity(title, cx));
         cx.emit(AgentEvent::AttentionNeeded(cue));
         Some(pending)
     }
 
     pub(super) fn report_outcome(&mut self, outcome: &AgentOutcome, cx: &mut Context<Self>) {
-        if let Some(log) = ActivityLog::try_global(cx) {
-            let text = format_activity(outcome);
-            log.update(cx, |log, cx| log.activity(text, cx));
-        }
-        #[cfg(test)]
-        cx.emit(AgentEvent::Activity(outcome.clone()));
+        let text = format_activity(outcome);
+        ActivityLog::raise(cx, |log, cx| log.activity(text, cx));
     }
 
     #[cfg(test)]
@@ -577,7 +568,7 @@ impl AgentCoordinator {
                 #[cfg(target_os = "macos")]
                 menu: None,
             };
-            this.follow_catalog(cx);
+            this.follow_saved_connections(cx);
             if start_broker
                 && let Ok(handle) = BrokerHandle::start(sock, cx.entity().downgrade(), cx)
             {
@@ -600,6 +591,15 @@ impl AgentCoordinator {
 
         cx.set_global(GlobalAgentCoordinator(entity.clone()));
         entity
+    }
+
+    /// A Grant on each of `saved`, as an Agent would hold after approving them all.
+    #[cfg(test)]
+    pub(crate) fn grant_all(&mut self, saved: &[Connection], cx: &mut Context<Self>) {
+        for conn in saved {
+            let fingerprint = GrantFingerprint::for_connection(conn, saved);
+            self.record_grant(&conn.name, fingerprint, cx);
+        }
     }
 
     #[cfg(test)]

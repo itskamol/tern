@@ -11,7 +11,9 @@ use tern_ssh::{
 };
 use tern_vault::{Key, Vault};
 
-use crate::keeper::{Answer, Ask as VaultAsk, Keeper, Opening, Tried, Typed};
+use crate::keeper::{
+    ASKING_KEYCHAIN, Answer, Ask as VaultAsk, Keeper, Opening, Tried, Typed, UNLOCKING,
+};
 use crate::login_ladder::{self, KeeperVault, LoginDriver, Note, Outcome, Step as DriverStep};
 use crate::password_command::{self as pc, Approvals, Auth};
 use crate::platform::SshRuntime;
@@ -229,7 +231,7 @@ impl PanelLogin {
             cx,
             |s, _| {
                 s.step = s.between();
-                s.note = Some("Asking the Keychain…".into());
+                s.note = Some(ASKING_KEYCHAIN.into());
             },
             Self::vault_resolved,
         );
@@ -483,7 +485,7 @@ impl PanelLogin {
                     VaultAsk::Pin => Typed::Pin(typed),
                     VaultAsk::Passphrase => Typed::Passphrase(SecretString::from(typed)),
                 };
-                self.note = Some("Unlocking the vault…".into());
+                self.note = Some(UNLOCKING.into());
                 let work = Keeper::attempt(Some(typed), cx);
                 cx.spawn(async move |this, cx| {
                     let tried = Tried::from(work.await);

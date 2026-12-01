@@ -7,6 +7,16 @@ use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use super::*;
 use crate::agents::protocol::{AgentError, AgentErrorCode, BrokerMessage};
 
+/// [`serve_stdio_in`] with no Agent settings to look at: a closed tern is never "MCP disabled".
+/// The end-to-end tests dial a socket and nothing else.
+async fn serve_stdio<R, W>(reader: R, writer: W, socket_path: PathBuf) -> io::Result<()>
+where
+    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    serve_stdio_in(reader, writer, socket_path, None).await
+}
+
 /// The one fake broker of these tests. It listens on `sock`, takes a connection per step, reads
 /// the request and does what the step says. `finish` gives the requests it was sent, in order.
 #[cfg(unix)]

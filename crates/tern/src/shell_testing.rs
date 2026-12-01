@@ -14,7 +14,7 @@ use crate::agents::attention::{AgentAttention, AttentionCue};
 use crate::agents::coordinator::AgentCoordinator;
 use crate::decision_center::DecisionCenter;
 use crate::keeper::Keeper;
-use crate::keeper_store::{CredentialStore, OsCredentialStore};
+use crate::keeper_store::{CredentialStore, MemoryStore};
 use crate::keymap::Keymap;
 use crate::platform::SshRuntime;
 use crate::saved_connections::SavedConnections;
@@ -42,7 +42,8 @@ pub(crate) struct TestShell {
 }
 
 impl TestShell {
-    /// Opens the main window with `dir` as its configuration folder, tabs kept in `dir` too.
+    /// Opens the main window with `dir` as its configuration folder, tabs kept in `dir` too, and
+    /// the keeper over an in-memory credential store: no test reaches the real Keychain.
     /// The update feed is not asked on its own: a test asks for a check when it wants one.
     pub fn open(dir: &Path) -> Self {
         Self::open_with(dir, Fake::without_daily_check())
@@ -50,7 +51,7 @@ impl TestShell {
 
     /// Like [`Self::open`], over the update feed `updates` (a daily check that runs, say).
     pub fn open_with(dir: &Path, updates: Arc<Fake>) -> Self {
-        Self::open_over(dir, updates, false, Arc::new(OsCredentialStore))
+        Self::open_over(dir, updates, false, Arc::new(MemoryStore::default()))
     }
 
     /// [`Self::open`] with the Keychain opt-in `keychain` and the keeper over `store`, so a test

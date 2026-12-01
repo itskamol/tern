@@ -17,6 +17,7 @@
 
 use std::io;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global};
 use tern_ssh::HostEntry;
@@ -39,7 +40,6 @@ pub enum Origin {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     pub what: String,
-    pub hosts_changed: bool,
 }
 
 /// Sent once for each change to the list of Saved connections: save, delete, move, import,
@@ -47,7 +47,7 @@ pub struct Change {
 #[derive(Debug, Clone)]
 pub struct CatalogChanged {
     /// The list as it was before the change.
-    pub before: Vec<Connection>,
+    pub before: Rc<[Connection]>,
 }
 
 /// Why a catalog mutation was refused or failed.
@@ -71,8 +71,8 @@ impl From<StoreError> for CatalogError {
 
 #[derive(Debug, Clone)]
 struct Edit {
-    before: Vec<Connection>,
-    after: Vec<Connection>,
+    before: Rc<[Connection]>,
+    after: Rc<[Connection]>,
     what: String,
 }
 
@@ -84,7 +84,7 @@ struct HostHistory {
 }
 
 impl HostHistory {
-    fn record(&mut self, before: Vec<Connection>, after: Vec<Connection>, what: String) {
+    fn record(&mut self, before: Rc<[Connection]>, after: Rc<[Connection]>, what: String) {
         if before == after {
             return;
         }
@@ -99,9 +99,9 @@ impl HostHistory {
         self.redo.clear();
     }
 
-    fn undo(&mut self, now: &[Connection]) -> Option<(Vec<Connection>, String)> {
+    fn undo(&mut self, now: &[Connection]) -> Option<(Rc<[Connection]>, String)> {
         let edit = self.undo.pop()?;
-        if edit.after != now {
+        if *edit.after != *now {
             self.clear();
             return None;
         }
@@ -110,9 +110,9 @@ impl HostHistory {
         Some(back)
     }
 
-    fn redo(&mut self, now: &[Connection]) -> Option<(Vec<Connection>, String)> {
+    fn redo(&mut self, now: &[Connection]) -> Option<(Rc<[Connection]>, String)> {
         let edit = self.redo.pop()?;
-        if edit.before != now {
+        if *edit.before != *now {
             self.clear();
             return None;
         }
@@ -131,8 +131,8 @@ impl HostHistory {
 #[derive(Debug)]
 pub struct SavedConnections {
     dir: Option<PathBuf>,
-    connections: Vec<Connection>,
-    hosts: Vec<HostEntry>,
+    connections: Rc<[Connection]>,
+    hosts: Rc<[HostEntry]>,
     store_error: Option<String>,
     history: HostHistory,
 }
@@ -182,7 +182,7 @@ impl SavedConnections {
         let hosts = derive_hosts(&connections);
         Self {
             dir,
-            connections,
+            connections: connections.into(),
             hosts,
             store_error,
             history: HostHistory::default(),
@@ -190,12 +190,12 @@ impl SavedConnections {
     }
 
     #[must_use]
-    pub fn list(&self) -> &[Connection] {
+    pub fn list(&self) -> &Rc<[Connection]> {
         &self.connections
     }
 
     #[must_use]
-    pub fn hosts(&self) -> &[HostEntry] {
+    pub fn hosts(&self) -> &Rc<[HostEntry]> {
         &self.hosts
     }
 
@@ -228,7 +228,7 @@ impl SavedConnections {
     }
 
     fn commit(&mut self, next: Vec<Connection>, what: String, cx: &mut Context<Self>) -> Change {
-        let before = std::mem::replace(&mut self.connections, next);
+        let before = std::mem::replace(&mut self.connections, next.into());
         self.history
             .record(before.clone(), self.connections.clone(), what.clone());
         self.replaced(before, what, cx)
@@ -238,20 +238,16 @@ impl SavedConnections {
     /// change notification when the list differs.
     fn replaced(
         &mut self,
-        before: Vec<Connection>,
+        before: Rc<[Connection]>,
         what: String,
         cx: &mut Context<Self>,
     ) -> Change {
-        let hosts_changed = self.connections != before;
-        self.hosts = derive_hosts(&self.connections);
-        if hosts_changed {
+        if *self.connections != *before {
+            self.hosts = derive_hosts(&self.connections);
             cx.emit(CatalogChanged { before });
         }
         cx.notify();
-        Change {
-            what,
-            hosts_changed,
-        }
+        Change { what }
     }
 
     /// Adds a new connection (`ix == None`) or replaces `connections[ix]`.
@@ -267,7 +263,7 @@ impl SavedConnections {
         cx: &mut Context<Self>,
     ) -> Result<Change, CatalogError> {
         self.guard_writable()?;
-        let mut next = self.connections.clone();
+        let mut next = self.connections.to_vec();
         let (what, target_ix) = match ix.filter(|&i| i < next.len()) {
             Some(i) => {
                 let what = format!("Edit {}", connection.name);
@@ -299,7 +295,7 @@ impl SavedConnections {
         if ix >= self.connections.len() {
             return Ok(None);
         }
-        let mut next = self.connections.clone();
+        let mut next = self.connections.to_vec();
         let removed = next.remove(ix);
         self.write_disk(&next)?;
         let what = format!("Remove {}", removed.name);
@@ -319,7 +315,7 @@ impl SavedConnections {
         cx: &mut Context<Self>,
     ) -> Result<Option<Change>, CatalogError> {
         self.guard_writable()?;
-        let mut next = self.connections.clone();
+        let mut next = self.connections.to_vec();
         if !connections::move_to(&mut next, from, to) {
             return Ok(None);
         }
@@ -349,7 +345,7 @@ impl SavedConnections {
         }
         let start = self.connections.len();
         let count = fresh.len();
-        let mut next = self.connections.clone();
+        let mut next = self.connections.to_vec();
         next.extend(fresh);
         self.write_disk(&next)?;
         for conn in &next[start..] {
@@ -378,7 +374,7 @@ impl SavedConnections {
         if self.connections[ix].clipboard_always {
             return Ok(None);
         }
-        let mut next = self.connections.clone();
+        let mut next = self.connections.to_vec();
         next[ix].clipboard_always = true;
         self.write_disk(&next)?;
         Ok(Some(self.commit(
@@ -432,26 +428,20 @@ impl SavedConnections {
         match self.dir.as_deref().map(connections::load) {
             Some(Ok(list)) => {
                 self.store_error = None;
-                let before = std::mem::replace(&mut self.connections, list);
+                let before = std::mem::replace(&mut self.connections, list.into());
                 self.replaced(before, what, cx)
             }
             Some(Err(e)) => {
                 self.store_error = Some(e.to_string());
                 cx.notify();
-                Change {
-                    what,
-                    hosts_changed: false,
-                }
+                Change { what }
             }
-            None => Change {
-                what,
-                hosts_changed: false,
-            },
+            None => Change { what },
         }
     }
 }
 
-fn derive_hosts(connections: &[Connection]) -> Vec<HostEntry> {
+fn derive_hosts(connections: &[Connection]) -> Rc<[HostEntry]> {
     connections
         .iter()
         .map(|c| c.entry_in(connections))
@@ -492,7 +482,7 @@ mod tests {
                 let catalog = SavedConnections::install(Some(dir.to_path_buf()), cx);
                 let sink = Rc::clone(&heard);
                 cx.subscribe(&catalog, move |_, changed: &CatalogChanged, _| {
-                    sink.borrow_mut().push(changed.before.clone());
+                    sink.borrow_mut().push(changed.before.to_vec());
                 })
                 .detach();
                 catalog
@@ -646,10 +636,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut rig = Rig::new(dir.path());
         rig.edit(|cat, cx| cat.save(None, conn("local"), Origin::Local, cx).unwrap());
+        assert_eq!(rig.notifications(), 1, "the save");
 
         connections::save(dir.path(), &[conn("synced-host")]).unwrap();
-        let change = rig.edit(|cat, cx| cat.reload(cx));
-        assert!(change.hosts_changed);
+        rig.edit(|cat, cx| cat.reload(cx));
+        assert_eq!(rig.notifications(), 1, "the reload changed the list");
         assert_eq!(rig.names(), ["synced-host"]);
         assert_eq!(rig.read(|c| c.hosts()[0].alias.clone()), "synced-host");
         assert!(
@@ -754,7 +745,7 @@ mod tests {
     #[test]
     fn history_keeps_only_newest_edits_and_drops_on_external_divergence() {
         let mut h = HostHistory::default();
-        let list = |names: &[&str]| -> Vec<Connection> { names.iter().map(|n| conn(n)).collect() };
+        let list = |names: &[&str]| -> Rc<[Connection]> { names.iter().map(|n| conn(n)).collect() };
         h.record(list(&["a"]), list(&["a", "b"]), "Add b".into());
         assert_eq!(h.undo(&list(&["b", "synced"])), None);
 

@@ -9,6 +9,12 @@ use tern_vault::Vault;
 use crate::keeper_gate::Ask;
 use crate::vault_pin::{Outcome, WIPED};
 
+/// Said while the Keychain is being asked, wherever the unlock attempt runs.
+pub const ASKING_KEYCHAIN: &str = "Asking the Keychain…";
+
+/// Said while what the person typed is being tried against the vault.
+pub const UNLOCKING: &str = "Unlocking the vault…";
+
 /// What an unlock attempt came to, and so what to ask or say next.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
@@ -36,6 +42,10 @@ pub enum Why {
     WrongPassphrase,
     /// The Keychain would not hand the passphrase over.
     KeychainRefused,
+    /// A person's click on the Keychain button: the Keychain refused, and a click can try again.
+    ClickRefused,
+    /// A person's click on the Keychain button: it has no passphrase that opens the vault.
+    ClickFoundNothing,
 }
 
 impl Answer {
@@ -46,6 +56,17 @@ impl Answer {
             Self::AskPassphrase { .. } => Some(Ask::Passphrase),
             Self::Opened | Self::CannotOpen(_) => None,
         }
+    }
+
+    /// The Keychain read a person's click started came to nothing, so the click can be made
+    /// again, as well as typing.
+    pub fn retry_by_click(&self) -> bool {
+        matches!(
+            self,
+            Self::AskPassphrase {
+                why: Some(Why::ClickRefused | Why::ClickFoundNothing)
+            }
+        )
     }
 
     /// What to tell the person before asking; `None` when there is nothing to say.
@@ -72,6 +93,14 @@ impl Why {
             Self::WrongPassphrase => "Wrong vault passphrase.".into(),
             Self::KeychainRefused => format!(
                 "{} access was cancelled or unavailable.",
+                crate::keeper::keychain::STORE_NAME
+            ),
+            Self::ClickRefused => format!(
+                "{} access was cancelled or unavailable. Retry or enter your vault credentials.",
+                crate::keeper::keychain::STORE_NAME
+            ),
+            Self::ClickFoundNothing => format!(
+                "No usable vault passphrase in {}. Enter your vault credentials.",
                 crate::keeper::keychain::STORE_NAME
             ),
         }
@@ -164,4 +193,18 @@ pub(crate) fn asking(open: bool, pin_left: Option<u32>, refused: bool) -> Answer
             why: refused.then_some(Why::KeychainRefused),
         },
     }
+}
+
+/// The answer to a person's click on the Keychain button, once its read is over: `refused` is
+/// what that read came to, not what an earlier one did.
+pub(crate) fn after_click(open: bool, refused: bool) -> Answer {
+    if open {
+        return Answer::Opened;
+    }
+    let why = if refused {
+        Why::ClickRefused
+    } else {
+        Why::ClickFoundNothing
+    };
+    Answer::AskPassphrase { why: Some(why) }
 }
