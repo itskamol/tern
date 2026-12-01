@@ -16,6 +16,7 @@ use gpui::{
 };
 
 use super::*;
+use crate::tab_set::Paned as _;
 use crate::theme::Look;
 
 impl Shell {
@@ -115,19 +116,24 @@ impl Shell {
     pub(super) fn restyle_tabs(&self, cx: &mut Context<Self>) {
         self.restyle_sample(cx);
         for tab in &self.tabs {
-            for session in tab.panes().iter().filter_map(Pane::session) {
-                let theme = self.terminal_theme(&tab.alias);
+            for pane in tab.panes() {
+                let Some(session) = pane.session() else {
+                    continue;
+                };
+                let theme = self.terminal_theme(pane.host());
                 let view = session.read(cx).view.clone();
                 view.update(cx, |v, cx| v.set_theme(theme, cx));
             }
         }
     }
 
-    /// Background of the main panel: the active tab's scheme, so no seam shows around it.
+    /// Background of the main panel: the Focused pane's Host's scheme, so no seam shows around
+    /// it. Behind a Files tab, and with no tab, it is the default: a Saved connection named
+    /// like the Files tab lends it nothing.
     pub(super) fn panel_background(&self) -> gpui::Hsla {
         match self.tabs.active_tab() {
-            Some(tab) => self.terminal_theme(&tab.alias).background,
-            None => self.theme.terminal_background,
+            Some(tab) if tab.is_session() => self.terminal_theme(tab.front().host()).background,
+            _ => self.theme.terminal_background,
         }
     }
 

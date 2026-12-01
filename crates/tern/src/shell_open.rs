@@ -117,23 +117,20 @@ impl Shell {
         let repaint = cx.observe(&session, move |shell, session, cx| {
             let status = session.read(cx).status();
             if status == Status::Closed && last != Status::Closed {
-                let ix = shell
-                    .tabs
-                    .iter()
-                    .position(|t| t.panes().iter().any(|p| p.session() == Some(&session)));
-                if let Some(ix) = ix.filter(|ix| *ix != shell.tabs.active() || shell.in_settings())
+                let found = shell.tabs.iter().enumerate().find_map(|(ix, tab)| {
+                    let pane = tab.panes().iter().find(|p| p.session() == Some(&session))?;
+                    Some((ix, tab.id, pane.id, pane.host.clone()))
+                });
+                if let Some((_, tab_id, pane_id, host)) =
+                    found.filter(|(ix, _, _, _)| *ix != shell.tabs.active() || shell.in_settings())
                 {
-                    let alias = shell.tabs[ix].alias.clone();
                     shell.alert(
-                        Alert::failure(format!("{alias} disconnected")).action(
+                        Alert::failure(format!("{host} disconnected")).action(
                             "Show",
                             move |s, window, cx| {
-                                if let Some(ix) = s
-                                    .tabs
-                                    .iter()
-                                    .position(|t| t.is_session() && t.alias == alias)
-                                {
+                                if let Some(ix) = s.tabs.iter().position(|t| t.id == tab_id) {
                                     s.show_tab(ix, window, cx);
+                                    s.focus_pane(pane_id, window, cx);
                                 }
                             },
                         ),

@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/demo.gif" alt="⌘K finds web-01, tern connects, runs docker ps, then ⌘\ fills the sudo password" width="900">
+  <img src="docs/screenshots/demo.gif" alt="⌘T finds web-01, tern connects, runs docker ps, then ⌘\ fills the sudo password" width="900">
 </p>
 
 ```sh

@@ -64,6 +64,19 @@ pub(super) struct BroadcastPicker {
 }
 
 impl Shell {
+    pub(super) fn toggle_active_broadcast(&mut self, cx: &mut Context<Self>) {
+        let Some(ix) = self.active_session_tab() else {
+            return;
+        };
+        let id = self.tabs[ix].id;
+        if self.is_broadcasting(id) || self.is_overlay_open(crate::main_area::Overlay::Broadcast) {
+            self.stop_broadcast(cx);
+            return;
+        }
+        let position = self.main_area_popover_origin();
+        self.open_broadcast_picker(ix, position, cx);
+    }
+
     pub(crate) fn is_broadcasting(&self, id: TabId) -> bool {
         self.broadcast
             .as_ref()

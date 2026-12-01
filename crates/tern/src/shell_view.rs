@@ -15,8 +15,9 @@ use super::hostlist::{FocusHostSearch, RedoHosts, UndoHosts};
 use super::snippets_ui::ToggleSnippets;
 use super::split_ui;
 use super::{
-    CheckForUpdates, DecreaseFontSize, IncreaseFontSize, NewConnection, OpenFiles, OpenSettings,
-    ResetFontSize, Shell, ShowAbout, ToggleFilesPanel, ToggleSidebar,
+    CheckForUpdates, DecreaseFontSize, IncreaseFontSize, NewConnection, OpenFiles,
+    OpenPortForwards, OpenSettings, OpenThemePicker, RenameTab, ResetFontSize, Shell, ShowAbout,
+    ToggleBroadcast, ToggleFilesPanel, ToggleSessionLogging, ToggleSidebar,
 };
 use crate::chrome::{self, SidebarResize};
 use crate::picker::{self, ToggleHostPicker};
@@ -235,6 +236,17 @@ impl Render for Shell {
             .on_action(cx.listener(|s, _: &ToggleFilesPanel, _, cx| s.toggle_files_panel(cx)))
             .on_action(cx.listener(|s, _: &FillPassword, w, cx| s.fill_password(w, cx)))
             .on_action(cx.listener(|s, _: &ClearTerminal, _, cx| s.clear_terminal(cx)))
+            .on_action(
+                cx.listener(|s, _: &OpenPortForwards, w, cx| s.open_active_forwards_panel(w, cx)),
+            )
+            .on_action(cx.listener(|s, _: &ToggleBroadcast, _, cx| s.toggle_active_broadcast(cx)))
+            .on_action(
+                cx.listener(|s, _: &ToggleSessionLogging, _, cx| s.toggle_active_logging(cx)),
+            )
+            .on_action(cx.listener(|s, _: &RenameTab, w, cx| s.rename_active_tab(w, cx)))
+            .on_action(
+                cx.listener(|s, _: &OpenThemePicker, w, cx| s.open_active_theme_picker(w, cx)),
+            )
             .on_action(cx.listener(|s, _: &NewConnection, w, cx| s.open_form(None, None, w, cx)))
             .on_action(cx.listener(|s, _: &OpenSettings, w, cx| s.toggle_settings(w, cx)))
             .on_action(cx.listener(|s, _: &ShowAbout, w, cx| s.open_settings_at_about(w, cx)))

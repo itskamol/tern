@@ -7,6 +7,14 @@ use super::Shell;
 use crate::theme_picker::{ThemePicker, ThemePickerEvent, ThemeTarget};
 
 impl Shell {
+    pub(super) fn open_active_theme_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.active_session_tab() else {
+            return;
+        };
+        let host = self.tabs[ix].front().host.clone();
+        self.open_theme_picker(ThemeTarget::Host(host), window, cx);
+    }
+
     pub(crate) fn open_theme_picker(
         &mut self,
         target: ThemeTarget,

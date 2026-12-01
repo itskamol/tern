@@ -125,6 +125,9 @@ impl Keymap {
     }
 
     fn refusal_on(&self, id: ShortcutId, combo: &str, mac: bool) -> Option<String> {
+        if combo.is_empty() {
+            return None;
+        }
         if reserved_on(combo, mac) {
             return Some(format!(
                 "{} is one of tern's fixed shortcuts",
@@ -450,7 +453,11 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for cmd in crate::commands::rebindable() {
             let combo = cmd.default_combo();
-            assert!(seen.insert(combo), "{:?} repeats a chord", cmd.id);
+            assert!(
+                combo.is_empty() || seen.insert(combo),
+                "{:?} repeats a chord",
+                cmd.id
+            );
             assert!(
                 !reserved_on(combo, cfg!(target_os = "macos")),
                 "{:?} is reserved",
@@ -472,7 +479,10 @@ mod tests {
             let mut seen = std::collections::BTreeSet::new();
             for cmd in crate::commands::rebindable() {
                 let combo = cmd.default_combo_on(mac);
-                assert!(seen.insert(combo), "{combo} is bound twice");
+                assert!(
+                    combo.is_empty() || seen.insert(combo),
+                    "{combo} is bound twice"
+                );
                 assert!(!reserved_on(combo, mac), "{combo} is reserved");
             }
         }
@@ -502,17 +512,25 @@ mod tests {
     #[test]
     fn every_default_binds() {
         let k = Keymap::default();
-        let expected_count = crate::commands::rebindable().count();
+        let expected_count = crate::commands::rebindable()
+            .filter(|cmd| !cmd.default_combo().is_empty())
+            .count();
         let bindings = k.bindings();
         assert_eq!(bindings.len(), expected_count);
         let bound_actions: Vec<&str> = bindings.iter().map(|b| b.action().name()).collect();
         let table_actions: Vec<&str> = crate::commands::rebindable()
+            .filter(|cmd| !cmd.default_combo().is_empty())
             .filter_map(|cmd| Some((cmd.action?)().name()))
             .collect();
         assert_eq!(bound_actions, table_actions);
         let mut k2 = Keymap::default();
         k2.set(ShortcutId::CloseTab, "");
         assert_eq!(k2.bindings().len(), expected_count - 1);
+        k2.set(ShortcutId::PortForwards, "cmd-shift-p");
+        assert_eq!(k2.bindings().len(), expected_count);
+        assert!(k2.refusal(ShortcutId::Theme, "").is_none());
+        k2.set(ShortcutId::PortForwards, "");
+        assert!(k2.is_default(ShortcutId::PortForwards));
     }
 
     /// The fixed chords of each platform as they were before the command table listed them:
@@ -594,3 +612,7 @@ mod tests {
         assert_eq!(Keymap::load(dir.path()), k);
     }
 }
+
+#[cfg(test)]
+#[path = "keyboard_doc_tests.rs"]
+mod keyboard_doc_tests;

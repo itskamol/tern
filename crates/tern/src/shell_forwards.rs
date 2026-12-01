@@ -30,7 +30,7 @@ pub(super) struct Panels {
 }
 
 pub(super) struct ForwardsPanel {
-    tab: TabId,
+    pub(super) tab: TabId,
     position: Point<Pixels>,
     input: Entity<TextInput>,
     error: Option<String>,
@@ -52,6 +52,18 @@ fn describe(forward: &Forward, bound_port: u16) -> String {
 }
 
 impl Shell {
+    pub(super) fn open_active_forwards_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ix) = self.active_session_tab() else {
+            return;
+        };
+        let position = self.main_area_popover_origin();
+        self.open_forwards_panel(ix, position, window, cx);
+    }
+
     pub(crate) fn open_forwards_panel(
         &mut self,
         ix: usize,
@@ -137,11 +149,20 @@ impl Shell {
         self.render_forwards_panel(cx).into_iter().collect()
     }
 
+    /// Title shown at the top of the open port forwards popover.
+    pub(super) fn forwards_panel_title(&self) -> Option<String> {
+        let panel = self.panels.forwards.as_ref()?;
+        let tab = self.tabs.iter().find(|tab| tab.id == panel.tab)?;
+        let _ = tab.session()?;
+        let label = tab.heading().text;
+        Some(format!("Port forwards on {label}"))
+    }
+
     fn render_forwards_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let panel = self.panels.forwards.as_ref()?;
         let t = self.theme;
         let tab = self.tabs.iter().find(|tab| tab.id == panel.tab)?;
-        let label = tab.title().map_or_else(|| tab.alias.clone(), str::to_owned);
+        let title = self.forwards_panel_title()?;
         let session = tab.session()?.clone();
         let running = session.read(cx).active_forwards();
         let mut card = div()
@@ -167,7 +188,7 @@ impl Shell {
                     .py(px(4.))
                     .text_size(px(11.))
                     .text_color(t.muted)
-                    .child(SharedString::from(format!("Port forwards on {label}"))),
+                    .child(SharedString::from(title)),
             );
         if running.is_empty() {
             card = card.child(

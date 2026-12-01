@@ -140,13 +140,13 @@ pub fn render_titlebar(
                 .gap(px(2.))
                 .child(
                     control("toggle-sidebar", t)
-                        .icon_button("Toggle sidebar", t)
+                        .command_button(crate::commands::ShortcutId::ToggleSidebar, t)
                         .on_click(cx.listener(|s, _, _, cx| s.toggle_sidebar(cx)))
                         .child(crate::icons::sidebar_glyph(sidebar_open, 16., t.muted)),
                 )
                 .child(
                     control("find-host", t)
-                        .icon_button("New tab: find a host", t)
+                        .command_button(crate::commands::ShortcutId::HostPicker, t)
                         .on_click(cx.listener(|s, _, w, cx| s.toggle_picker(w, cx)))
                         .child(
                             crate::icons::icon(crate::icons::PLUS)
@@ -342,6 +342,7 @@ mod tests {
                 "Bigger Text | tern::IncreaseFontSize | cmd-= | -",
                 "Smaller Text | tern::DecreaseFontSize | cmd-- | -",
                 "Actual Size | tern::ResetFontSize | cmd-0 | -",
+                "Theme… | tern::OpenThemePicker |  | -",
                 "-",
                 "Enter Full Screen | tern::ToggleFullScreen | ctrl-cmd-f | -",
             ],
@@ -364,6 +365,11 @@ mod tests {
                 "-",
                 "Snippets… | tern::ToggleSnippets | cmd-shift-s | -",
                 "Fill Password | tern::FillPassword | cmd-\\ | -",
+                "Port Forwards… | tern::OpenPortForwards |  | -",
+                "Start or Stop Broadcasting… | tern::ToggleBroadcast |  | -",
+                "Start or Stop Logging | tern::ToggleSessionLogging |  | -",
+                "-",
+                "Rename Tab… | tern::RenameTab |  | -",
             ],
         ),
         (

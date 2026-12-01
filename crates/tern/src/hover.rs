@@ -20,6 +20,8 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Toggled, Window, div, px,
 };
 
+use crate::commands::{self, ShortcutId};
+use crate::keymap::{Keymap, badge};
 use crate::shell::CubicBezier;
 use crate::theme::Theme;
 
@@ -228,6 +230,18 @@ pub trait Accessible: StatefulInteractiveElement + Sized {
             })
     }
 
+    /// An icon button whose tooltip follows the command's current shortcut.
+    fn command_button(self, id: ShortcutId, t: &Theme) -> Self {
+        let theme = *t;
+        let name = commands::by_id(id).map_or("", |command| command.label);
+        self.role(Role::Button)
+            .aria_label(name)
+            .tooltip(move |_, cx: &mut App| -> AnyView {
+                let text = command_tip(id, cx.global::<Keymap>()).into();
+                cx.new(|_| Tip { text, theme }).into()
+            })
+    }
+
     /// Hover text on something that already has visible text (a row's full address).
     fn hint(self, text: impl Into<SharedString>, t: &Theme) -> Self {
         let text = text.into();
@@ -339,3 +353,17 @@ mod tests {
         assert!((half.l - 0.92).abs() < 1e-3, "{}", half.l);
     }
 }
+
+fn command_tip(id: ShortcutId, keymap: &Keymap) -> String {
+    let name = commands::by_id(id).map_or("", |command| command.label);
+    let combo = keymap.combo(id);
+    if combo.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} {}", badge(combo))
+    }
+}
+
+#[cfg(test)]
+#[path = "command_hint_tests.rs"]
+mod command_hint_tests;

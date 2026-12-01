@@ -49,6 +49,11 @@ pub enum ShortcutId {
     ClearTerminal,
     CommandHistory,
     ZoomPane,
+    PortForwards,
+    BroadcastInput,
+    SessionLogging,
+    RenameTab,
+    Theme,
     // Fixed commands: the menu's own, the clipboard's and the terminal's.
     Quit,
     Hide,
