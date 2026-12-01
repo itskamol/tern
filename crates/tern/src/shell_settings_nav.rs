@@ -162,9 +162,16 @@ fn label_color(th: &Theme, t: f32, hover_key: &str) -> gpui::Hsla {
     hover::blend(hover_key, hover::mix(muted, main, t), main)
 }
 
-/// A section's icon: a mark, the icon colour on each of the tab's surfaces.
-fn nav_icon(th: &Theme) -> gpui::Hsla {
-    th.mark_on_each(Mark::Icon, &NAV)
+/// A section's icon at its two ends, as its label's: a mark, the icon colour on each of the
+/// tab's surfaces, and the label's main once picked or under the pointer.
+fn icon_ends(th: &Theme) -> (gpui::Hsla, gpui::Hsla) {
+    (th.mark_on_each(Mark::Icon, &NAV), label_ends(th).1)
+}
+
+/// A section's icon: brightening with its label as the selection (`t`) or the pointer arrives.
+fn icon_color(th: &Theme, t: f32, hover_key: &str) -> gpui::Hsla {
+    let (rest, end) = icon_ends(th);
+    hover::blend(hover_key, hover::mix(rest, end, t), end)
 }
 
 pub(super) fn render(
@@ -244,7 +251,7 @@ pub(super) fn render(
                 reduced,
             );
             let handles = handles.clone();
-            let glyph = nav_icon(&th);
+            let glyph = icon_color(&th, t, &hover_key);
             list = list.child(
                 tab(&th, selected, t, item.id(), hover_key)
                     .role(gpui::Role::Tab)
@@ -329,7 +336,7 @@ mod tests {
         use crate::theme::tests::{every_look, ratio_on};
         for th in every_look() {
             let (muted, main) = label_ends(&th);
-            let icon = nav_icon(&th);
+            let (icon, _) = icon_ends(&th);
             for on in NAV {
                 for color in [muted, main] {
                     let r = ratio_on(&th, color, on);
@@ -338,7 +345,22 @@ mod tests {
                 let r = ratio_on(&th, icon, on);
                 assert!(r >= 3.0, "{:?} icon on {on:?}: {r:.2}", th.look());
             }
-            assert_eq!(icon, th.mark_on(Mark::Icon, Surface::WINDOW));
+        }
+    }
+
+    #[test]
+    fn a_sections_icon_is_the_icon_colour_at_rest_and_its_labels_main_picked() {
+        use crate::theme::tests::{every_look, rgb_u32};
+        for th in every_look() {
+            let rest = if th.light { 0x62626a } else { 0xa9a9ae };
+            let key = "a-section-the-pointer-is-not-over";
+            assert_eq!(rgb_u32(icon_color(&th, 0.0, key)), rest, "{:?}", th.look());
+            assert_eq!(
+                icon_color(&th, 1.0, key),
+                label_ends(&th).1,
+                "{:?}",
+                th.look()
+            );
         }
     }
 
