@@ -44,14 +44,8 @@ impl HostDescription {
         port: u16,
         state: Option<Dot>,
     ) -> Self {
-        let short_address = match port {
-            22 => host.to_owned(),
-            port => format!("{host}:{port}"),
-        };
-        let address = match user.filter(|u| !u.is_empty()) {
-            Some(user) => format!("{user}@{short_address}"),
-            None => short_address.clone(),
-        };
+        let short_address = format_address(None, host, port);
+        let address = format_address(user, host, port);
         Self {
             name: name.to_owned(),
             address,
@@ -67,6 +61,19 @@ impl HostDescription {
             state,
         }
     }
+}
+
+/// Writes an SSH address, omitting the user when absent and the port when it is 22.
+pub fn format_address(user: Option<&str>, host: &str, port: u16) -> String {
+    let mut address = match user.filter(|user| !user.is_empty()) {
+        Some(user) => format!("{user}@{host}"),
+        None => host.to_owned(),
+    };
+    if port != 22 {
+        use std::fmt::Write as _;
+        let _ = write!(address, ":{port}");
+    }
+    address
 }
 
 fn is_prod(word: &str) -> bool {

@@ -568,11 +568,7 @@ impl Shell {
             ));
         }
         for (ix, c) in Self::saved(cx).list().iter().enumerate() {
-            let address = if c.port == 22 {
-                format!("{}@{}", c.user, c.host)
-            } else {
-                format!("{}@{}:{}", c.user, c.host, c.port)
-            };
+            let host = crate::host_description::HostDescription::saved(c, None);
             let confirming = self.confirm_delete == Some(ix);
             let actions = div()
                 .flex()
@@ -599,8 +595,8 @@ impl Shell {
             list = list.child(w::row(
                 &t,
                 ix == 0,
-                c.name.clone(),
-                Some(SharedString::from(address)),
+                host.name,
+                Some(SharedString::from(host.address)),
                 actions,
             ));
         }
