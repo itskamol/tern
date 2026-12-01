@@ -31,16 +31,14 @@ if ! git merge -q --no-ff --no-edit "$head"; then
 fi
 merged=$(git rev-parse HEAD)
 
-# pre-push reads the pushed refs on stdin; this line makes it see the merge as a push to main,
-# so its changed-line mutation check covers what the pull request changes.
+# The checks a push of the merge onto main would face, so the changed-line mutation check covers
+# what the pull request changes. A build-dir keyed on the checkout path would give this worktree
+# its own; pin it to this checkout's so the dependencies are reused.
 mkdir -p target
-# A build-dir keyed on the checkout path would give this worktree its own; pin it to this
-# checkout's so the dependencies are reused.
 build_dir=$(cd "$root" && cargo metadata -q --format-version 1 --no-deps \
   | python3 -c 'import json,sys; print(json.load(sys.stdin).get("build_directory", ""))')
-printf 'refs/heads/check-merge %s refs/heads/main %s\n' "$merged" "$base" \
-  | CARGO_TARGET_DIR="$root/target" CARGO_BUILD_BUILD_DIR="${build_dir:-$root/target}" \
-    scripts/hooks/pre-push
+CARGO_TARGET_DIR="$root/target" CARGO_BUILD_BUILD_DIR="${build_dir:-$root/target}" \
+  scripts/gates.sh --as-push "$base..$merged"
 
 repo=$(git remote get-url fork | sed -E 's#^.*github\.com[:/]##; s#\.git$##')
 echo "check-merge: #$pr passes on top of main ($(git rev-parse --short "$base")). To merge:"
