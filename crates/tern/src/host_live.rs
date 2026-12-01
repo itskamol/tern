@@ -45,7 +45,7 @@ impl HostState {
                 .filter(move |(_, dot)| rank(*dot) == top)
         };
         let active = self.front.map(|(tab, _)| tab);
-        let last = shown().last().map(|((tab, _), _)| *tab);
+        let last = shown().next_back().map(|((tab, _), _)| *tab);
         shown()
             .find(|(at, _)| Some(*at) == self.front)
             .or_else(|| shown().find(|((tab, _), _)| Some(*tab) == active))
