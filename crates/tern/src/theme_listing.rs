@@ -174,7 +174,10 @@ pub(super) fn listed(surface: Surface) -> Listed {
             | Fill::HoverOnActive,
         ) => texts(&[Main]),
         // The Send to… button on a Files row: its icon.
-        (Ground::Terminal, Fill::Badge | Fill::HoverBadge | Fill::DoubleHover) => marks(&[Icon]),
+        (
+            Ground::Terminal,
+            Fill::Badge | Fill::HoverBadge | Fill::DoubleHover | Fill::ControlOnActive,
+        ) => marks(&[Icon]),
         // A menu row's key chip under the pointer: the chip's hover fill on the row's.
         (Ground::Popup, Fill::HoverOnActive) => texts(&[Muted]),
         (Ground::Window, Fill::Control) => marks(&[Faint, Icon]),
@@ -222,6 +225,7 @@ pub(super) fn listed(surface: Surface) -> Listed {
         | (Ground::Popup, Fill::Badge | Fill::HoverBadge | Fill::DoubleHover)
         | (Ground::Popup | Ground::Terminal, Fill::DropBadge)
         | (Ground::Terminal, Fill::HoverOnActive)
+        | (Ground::Window | Ground::Popup, Fill::ControlOnActive)
         | (Ground::Popup | Ground::Terminal, Fill::CardControl)
         | (
             Ground::Popup | Ground::Terminal,

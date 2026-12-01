@@ -401,6 +401,24 @@ impl FilesPanel {
 /// The button that opens Send to…, over the row's end while the row is hovered or picked. It
 /// floats, on the row's own colour, so Size and Modified stay under their titles: its fill is
 /// laid over the row's, and the active fill over the row's under the pointer.
+/// What the Send to… button is drawn on, at rest and under the pointer (its own fill gives way
+/// to the pointed one): on a picked row, the active fill over the row's, then ink at 0.16 over
+/// the row's; on a row under the pointer, the hover fill over the row's, then the active fill.
+fn send_surfaces(selected: bool) -> (Surface, Surface) {
+    let on = |fill| Surface::on(Ground::Terminal, fill);
+    if selected {
+        (on(Fill::Badge), on(Fill::ControlOnActive))
+    } else {
+        (on(Fill::DoubleHover), on(Fill::HoverBadge))
+    }
+}
+
+/// The button's arrow: the icon colour, at rest and under the pointer.
+fn send_icon(t: &crate::theme::Theme, selected: bool) -> gpui::Hsla {
+    let (rest, pointed) = send_surfaces(selected);
+    t.mark_on_hover(Mark::Icon, rest, pointed)
+}
+
 pub(crate) fn send_button(
     ix: usize,
     selected: bool,
@@ -408,12 +426,7 @@ pub(crate) fn send_button(
     cx: &mut Context<FilesPanel>,
 ) -> gpui::Stateful<gpui::Div> {
     use crate::hover::Accessible as _;
-    let on = |fill| Surface::on(Ground::Terminal, fill);
-    let (rest, pointed) = if selected {
-        (on(Fill::Badge), on(Fill::Badge))
-    } else {
-        (on(Fill::DoubleHover), on(Fill::HoverBadge))
-    };
+    let (rest, pointed) = send_surfaces(selected);
     let t = *t;
     div()
         .id(("files-panel-send", ix))
@@ -431,7 +444,7 @@ pub(crate) fn send_button(
         .child(
             icon(icons::ARROW_UP)
                 .size(px(13.))
-                .text_color(t.mark_on_hover(Mark::Icon, rest, pointed))
+                .text_color(send_icon(&t, selected))
                 // Solar's arrow-up, turned to point right: the arrow-right of the same set.
                 .with_transformation(gpui::Transformation::rotate(gpui::radians(
                     std::f32::consts::FRAC_PI_2,
@@ -506,6 +519,27 @@ mod tests {
         assert_eq!(jobs[1].item.name, "logs");
         let copies = send_jobs(&host, vec![entry("a", false)], &mac, "/", false);
         assert!(!copies[0].moving);
+    }
+
+    #[test]
+    fn the_send_buttons_fill_answers_the_pointer_and_its_icon_holds_picked_or_not() {
+        use crate::theme::tests::{every_look, ratio_on, rgb_u32};
+        for t in every_look() {
+            for selected in [true, false] {
+                let (rest, pointed) = send_surfaces(selected);
+                assert_ne!(
+                    rgb_u32(t.fill(rest)),
+                    rgb_u32(t.fill(pointed)),
+                    "{:?} picked {selected}",
+                    t.look()
+                );
+                let icon = send_icon(&t, selected);
+                for on in [rest, pointed] {
+                    let r = ratio_on(&t, icon, on);
+                    assert!(r >= 3.0, "{:?} {on:?}: {r:.2}", t.look());
+                }
+            }
+        }
     }
 
     #[test]

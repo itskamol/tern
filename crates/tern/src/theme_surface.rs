@@ -90,6 +90,9 @@ walked! {
         /// The hover fill over the active fill: the active Tab's close button under the pointer, a
         /// menu row's key chip under the pointer.
         HoverOnActive,
+        /// A control under the pointer on the active fill, the Send to… button on a picked Files
+        /// row: ink at 0.16 over it.
+        ControlOnActive,
         /// A titlebar control under the pointer: ink at 0.11.
         Control,
         /// A control under the pointer on the Files clipboard row: the hover fill over the row.
@@ -160,6 +163,7 @@ impl Fill {
             | Fill::DropBadge
             | Fill::DoubleHover
             | Fill::HoverOnActive
+            | Fill::ControlOnActive
             | Fill::Control
             | Fill::ClipboardControl
             | Fill::Button
@@ -197,6 +201,7 @@ impl Fill {
             Fill::UploadClipboardControl => Some(Fill::UploadClipboard),
             Fill::DoubleHover => Some(Fill::Hover),
             Fill::HoverOnActive => Some(Fill::Active),
+            Fill::ControlOnActive => Some(Fill::Active),
             Fill::ConflictControl => Some(Fill::TransferConflict),
             Fill::CardFieldSearchHit | Fill::CardControl => Some(Fill::CardField),
             Fill::None
@@ -432,6 +437,7 @@ impl Theme {
             | Fill::DropBadge
             | Fill::UploadPicked => self.row_active,
             Fill::Card => self.ink(0.045),
+            Fill::ControlOnActive => self.ink(0.16),
             Fill::Control => self.ink(0.11),
             Fill::CardControl => self.ink(0.10),
             Fill::Button => self.ink(0.06),
