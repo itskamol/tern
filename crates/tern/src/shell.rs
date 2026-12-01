@@ -121,6 +121,9 @@ pub(crate) use crate::theme_picker::ThemeTarget;
 #[cfg(test)]
 #[path = "shell_command_tests.rs"]
 mod command_tests;
+#[cfg(test)]
+#[path = "shell_connect_tests.rs"]
+mod connect_tests;
 #[path = "shell_connections.rs"]
 pub(crate) mod connections_ui;
 #[path = "shell_hostlist.rs"]
