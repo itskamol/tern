@@ -125,9 +125,13 @@ impl Shell {
             .py(px(size::MARGIN))
             .child(
                 div()
+                    // Held to the lists' column, and centred in it, so a long reason wraps there.
+                    .w(px(LIST_WIDTH))
+                    .max_w_full()
                     .flex()
                     .flex_col()
                     .items_center()
+                    .text_center()
                     .gap(px(size::HEADING_GAP))
                     .child(
                         div()
@@ -140,6 +144,7 @@ impl Shell {
                         el.child(
                             div()
                                 .id("start-detail")
+                                .max_w_full()
                                 .text_sm()
                                 .line_height(px(size::DETAIL_LINE))
                                 .line_clamp(detail_lines)
