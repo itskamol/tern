@@ -27,7 +27,8 @@ longer form such as `#[cfg(all(test, unix))] mod`) in any other file.
    that reads a palette colour straight off the theme (`t.muted`, `th.text`, `self.theme.danger`
    and the like). A text asks `Theme::text_on` for its colour on a named surface, so the
    theme's contrast test knows it. A colour put in a variable first is not seen. The Agents'
-   files keep the palette they read and are left out by name.
+   files keep the palette they read and are left out by name; the snackbar and the drag of
+   files draw on colours of their own, not the palette's.
 
 Run from the repository root. Prints one line per break and exits 1 when there is one.
 """

@@ -209,7 +209,7 @@ impl Theme {
     /// The colours a text field draws with.
     pub fn input_colors(&self) -> crate::text_input::InputColors {
         crate::text_input::InputColors {
-            text: self.text,
+            text: self.text_on(Text::Main, Surface::SEARCH_FIELD),
             placeholder: self.text_on(Text::Placeholder, Surface::SEARCH_FIELD),
             cursor: self.accent,
             selection: self.accent.opacity(0.35),
