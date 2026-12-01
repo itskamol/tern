@@ -66,7 +66,8 @@ state. A loop over a pattern such as `t3/*` takes another run's work with it.
 - **Work nobody may see before the person says how it lands** is such a run. Its folder
   holds the plan and the tickets, nothing is pushed, no issue or pull request is opened,
   and no `#<n>` goes into a branch name, a merge message or a commit: on the tracker it
-  would link to an unrelated issue.
+  would link to an unrelated issue. `scripts/gates.sh --as-push` checks the branch as a push
+  would, without pushing.
 - **One issue, no run.** `brief.py --issue <n> --repo <owner/name> --base <branch> --seed
   <worktree> --branch <name> [--notes <folder>]` prints the task for one implementer and
   needs no run folder.
@@ -105,9 +106,9 @@ leave something open, decide it in the spirit of the spec and say so in your rep
 ### Before you report
 
 1. `scripts/gates.sh` passes. Run it in the foreground with a ten-minute limit on the command.
-   If you changed `crates/tern-vault` or `crates/tern-sync`, also
-   `cargo mutants -p tern-vault -p tern-sync --in-diff <(git diff <integration>...HEAD -- crates/tern-vault crates/tern-sync)`
-   with nothing missed.
+   If you changed `crates/tern-vault` or `crates/tern-sync`, run
+   `scripts/gates.sh --as-push <integration>` in its place: the same gates, then the mutation
+   run on the lines you changed, with nothing missed.
 2. A test your change cannot have touched fails: run it alone twice
    (`cargo test -q -p <crate> -- <name>`). If it passes both times, run the gates again and
    name the test under NOTES. A test you did not break is not yours to change.
@@ -144,5 +145,6 @@ NOTES
 - `sed -i` takes a suffix argument here: `sed -i '' -e 's/a/b/' file`.
 - A command that takes minutes runs in the foreground with its time limit raised, and is not
   started in the background and then polled.
-- Under an agent's sandbox `TMPDIR` is long. `scripts/test-gate.sh` shortens it for the test
-  run; a test started by hand may need `TMPDIR="$(getconf DARWIN_USER_TEMP_DIR)"`.
+- Under an agent's sandbox `TMPDIR` is long, and macOS allows a Unix socket path 104 bytes.
+  `scripts/test-gate.sh` shortens it for the test run; a test that binds a socket (`agents::*`,
+  `single_instance`) started by hand needs `TMPDIR="$(getconf DARWIN_USER_TEMP_DIR)"`.

@@ -2,8 +2,9 @@
 
 - Rules every change is held to, and the scripts that enforce them: `CRAFT.md`.
 - Gates: `scripts/gates.sh` runs them by hand, one line each. `scripts/hooks/pre-commit` checks
-  formatting and the craft rules in seconds; `scripts/hooks/pre-push` runs what CI runs. Wire
-  both once per clone with `git config core.hooksPath scripts/hooks`.
+  formatting and the craft rules in seconds; `scripts/hooks/pre-push` runs what CI runs, and
+  `scripts/gates.sh --as-push` runs the same without pushing. Wire both hooks once per clone
+  with `git config core.hooksPath scripts/hooks`.
 - What a review holds code to: `CODING_STANDARDS.md`.
 - Testing: how tests are judged, scoped, and mutated: `docs/testing.md`.
 - UI changes are checked by eye (`docs/testing.md` § 5): `scripts/dev-check.sh` runs a debug
