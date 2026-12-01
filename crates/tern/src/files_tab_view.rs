@@ -2,6 +2,8 @@
 //! The Files tab's window: two panels (source, path bar, column titles, rows, footer), the transfer
 //! list, and the dialogs. The state and what the buttons do live in `files_tab.rs`.
 
+use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
+
 use std::time::SystemTime;
 
 use gpui::prelude::FluentBuilder;
@@ -211,7 +213,7 @@ impl FilesView {
             .border_b_1()
             .border_color(t.hairline)
             .text_size(px(11.))
-            .text_color(t.faint)
+            .text_color(t.text_on(Text::Secondary, Surface::TERMINAL))
             .child(div().w(px(ICON_WIDTH)).flex_none())
             .child(div().flex_1().min_w_0().child(title("Name", SortKey::Name)))
             .child(
@@ -249,9 +251,9 @@ impl FilesView {
                     .truncate()
                     .text_size(px(11.))
                     .text_color(if p.notice.is_some() {
-                        t.danger
+                        t.text_on(Text::Plain(Status::Danger), Surface::TERMINAL)
                     } else {
-                        t.faint
+                        t.text_on(Text::Secondary, Surface::TERMINAL)
                     })
                     .child(SharedString::from(footer_text(
                         p.notice.as_deref(),
@@ -448,6 +450,13 @@ impl FilesView {
                         vec![e.clone()]
                     },
                 };
+                let surface = if selected {
+                    Surface::on(Ground::Terminal, Fill::Active)
+                } else {
+                    Surface::TERMINAL
+                };
+                let secondary = t.text_on(Text::Secondary, surface);
+
                 div()
                     .id(("files-row", side * 1_000_000 + ix))
                     // A uniform_list lays each row out on its own; without a width it shrinks to
@@ -461,8 +470,10 @@ impl FilesView {
                     .gap(px(8.))
                     .cursor_pointer()
                     .text_size(px(12.))
-                    .when(selected, |el| el.bg(t.row_active))
-                    .when(!selected, |el| el.hover(|s| s.bg(t.row_hover)))
+                    .when(selected, |el| el.bg(t.fill(surface)))
+                    .when(!selected, |el| {
+                        el.hover(|s| s.bg(t.fill(Surface::on(Ground::Terminal, Fill::Hover))))
+                    })
                     .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         window.focus(&this.focus, cx);
                         if ev.click_count() >= 2 {
@@ -500,7 +511,7 @@ impl FilesView {
                             .flex_none()
                             .flex()
                             .justify_end()
-                            .text_color(t.muted)
+                            .text_color(secondary)
                             .child(SharedString::from(if e.is_dir {
                                 String::new()
                             } else {
@@ -512,7 +523,7 @@ impl FilesView {
                             .w(px(MODIFIED_WIDTH))
                             .flex_none()
                             .truncate()
-                            .text_color(t.muted)
+                            .text_color(secondary)
                             .child(SharedString::from(modified)),
                     )
                     .into_any_element()

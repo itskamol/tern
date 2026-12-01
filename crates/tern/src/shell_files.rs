@@ -2,6 +2,8 @@
 //! be answered wherever the person is, because copies outlive the tab: a name that is taken, a
 //! batch that ended, and quitting while copies run.
 
+use crate::theme::surface::Ground;
+
 use gpui::{
     AnyElement, App, AppContext, Context, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px,
@@ -241,7 +243,8 @@ impl Shell {
         let transfers = self.transfers.read(cx);
         let (question, row) = transfers.question()?;
         let label = row.label.clone();
-        let prompt = crate::transfer_rows::conflict_prompt(&self.transfers, row, question, t);
+        let prompt =
+            crate::transfer_rows::conflict_prompt(&self.transfers, row, question, t, Ground::Popup);
         let card = div()
             .id("conflict-sheet")
             .w(px(420.))

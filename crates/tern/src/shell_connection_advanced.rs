@@ -1,5 +1,7 @@
 //! The connection form's collapsed "Advanced" section, and the rule for when it opens by itself.
 
+use crate::theme::surface::{Status, Surface, Text};
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
@@ -146,7 +148,7 @@ impl Shell {
                         .py(px(2.))
                         .rounded(px(6.))
                         .text_xs()
-                        .text_color(t.accent)
+                        .text_color(t.text_on(Text::Plain(Status::Accent), Surface::POPUP))
                         .cursor_pointer()
                         .hover(|s| s.bg(t.row_hover))
                         .on_click(

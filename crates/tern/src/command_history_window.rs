@@ -8,6 +8,10 @@
 //! field's own: one word) and ⌃U (all of it). The matches are found when the query, the scope or
 //! the history changes, never while drawing.
 
+use crate::theme::surface::{Fill, Ground};
+
+use crate::theme::surface::{Surface, Text};
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter,
@@ -230,7 +234,17 @@ impl Render for CommandHistoryWindow {
                         .flex()
                         .justify_end()
                         .text_xs()
-                        .text_color(t.faint)
+                        .text_color(t.text_on(
+                            Text::Secondary,
+                            Surface::on(
+                                Ground::Popup,
+                                if row == active {
+                                    Fill::Active
+                                } else {
+                                    Fill::None
+                                },
+                            ),
+                        ))
                         .child(SharedString::from(ago(now, e.at))),
                 )
         });
