@@ -265,7 +265,7 @@ fn two_in_step(hub: &Hub) -> (Mac, tempfile::TempDir) {
 }
 
 #[test]
-fn an_outcome_becomes_the_status_and_the_activity_a_person_reads() {
+fn an_outcome_becomes_the_last_outcome_and_the_activity_a_person_reads() {
     let hub = Hub::default();
     let mut a = Mac::new(&hub);
     a.write("hosts.json", HOSTS);
@@ -625,7 +625,55 @@ fn an_automatic_sync_with_the_vault_locked_records_waiting_for_vault() {
     let mut a = Mac::new(&hub);
     a.with(|m, cx| m.configure(true, Some("git@example.test:tern.git".into()), cx));
     a.polls(1);
-    assert!(a.app.read(|cx| a.module.read(cx).state().waiting_for_vault));
+    assert!(a.waiting());
+}
+
+const REMOTE: &str = "git@example.test:tern.git";
+
+impl Mac {
+    /// Automatic sync on with a remote, the vault locked, one poll: the module is waiting for it.
+    fn waiting_for_the_vault(hub: &Hub) -> Self {
+        let mut a = Self::new(hub);
+        a.with(|m, cx| m.configure(true, Some(REMOTE.into()), cx));
+        a.polls(1);
+        assert!(a.waiting(), "set up: the wait is on");
+        a
+    }
+
+    fn waiting(&self) -> bool {
+        self.app
+            .read(|cx| self.module.read(cx).state().waiting_for_vault)
+    }
+}
+
+#[test]
+fn turning_automatic_sync_off_ends_the_wait_for_the_vault() {
+    let hub = Hub::default();
+    let mut a = Mac::waiting_for_the_vault(&hub);
+    a.with(|m, cx| m.configure(false, Some(REMOTE.into()), cx));
+    assert!(!a.waiting());
+}
+
+#[test]
+fn removing_the_remote_ends_the_wait_for_the_vault() {
+    let hub = Hub::default();
+    let mut a = Mac::waiting_for_the_vault(&hub);
+    a.with(|m, cx| m.configure(true, None, cx));
+    assert!(!a.waiting());
+}
+
+#[test]
+fn a_sync_that_starts_after_the_unlock_is_no_longer_waiting_for_the_vault() {
+    let hub = Hub::default();
+    let mut a = Mac::waiting_for_the_vault(&hub);
+    a.with(|m, cx| {
+        m.sync_now(PASS, cx);
+        assert!(m.busy(), "it started");
+        assert!(
+            !m.state().waiting_for_vault,
+            "the sync runs now, so the tip is not to say it waits for the vault"
+        );
+    });
 }
 
 #[test]
@@ -653,6 +701,19 @@ fn waiting_for_the_vault_keeps_the_last_failure_until_a_sync_succeeds() {
         pill.tip,
         "Sync, Automatic sync is waiting for the vault to be unlocked"
     );
+
+    // The remote is back and the person unlocks the vault by syncing: the failure goes, with
+    // the wait.
+    hub.down(None);
+    a.sync_now();
+    assert_eq!(a.outcome(), SyncOutcome::Uploaded);
+    assert!(!a.waiting());
+    let pill = a.app.read(|cx| {
+        let m = a.module.read(cx);
+        crate::chrome_list::SyncPill::of(m.busy(), m.state())
+    });
+    assert_eq!(pill.dot, None, "the danger marker is gone");
+    assert_eq!(pill.tip, "Sync, Uploaded this Mac's changes");
 }
 
 #[test]
