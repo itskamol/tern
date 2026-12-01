@@ -370,6 +370,16 @@ impl ConnectSpec {
     pub fn parse(target: &str) -> Result<Self> {
         parse_target(target, load_config().as_ref())
     }
+
+    /// [`Self::parse`] with no `~/.ssh/config` read: the target is `[user@]host[:port]` and
+    /// nothing else (a missing user is the local user name, as in `parse`).
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::parse`].
+    pub fn parse_without_config(target: &str) -> Result<Self> {
+        parse_target(target, None)
+    }
 }
 
 #[cfg(test)]
@@ -409,6 +419,23 @@ mod tests {
             (s.user.as_str(), s.host.as_str(), s.port),
             ("alice", "example.com", 2200)
         );
+    }
+
+    #[test]
+    fn a_target_read_without_the_ssh_config_is_read_as_the_real_parser_reads_it() {
+        for target in ["alice@example.com:2200", "u@[::1]:2200", "u@::1", "web"] {
+            let plain = ConnectSpec::parse_without_config(target).unwrap();
+            let by_parse = parse_target(target, None).unwrap();
+            assert_eq!(
+                (plain.user, plain.host, plain.port),
+                (by_parse.user, by_parse.host, by_parse.port),
+                "{target}"
+            );
+        }
+        assert!(matches!(
+            ConnectSpec::parse_without_config("h:0"),
+            Err(Error::InvalidPort(_))
+        ));
     }
 
     #[test]
