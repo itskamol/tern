@@ -23,7 +23,8 @@ A test we keep:
 
 1. **Can fail.** A surviving `cargo-mutants` mutant in the code it covers means it cannot;
    fix the test, not the mutant. On money/state/wire code, also hand-mutate once (flip a sign,
-   swap two args, drop a branch) and watch it go red.
+   swap two args, drop a branch) and watch it go red: `scripts/mutate.py` breaks the line,
+   runs the tests you name, says `caught` or `MISSED`, and puts the file back.
 2. **Tests behaviour through the public API, not the implementation.** It asserts what a
    caller observes, not which private function ran or in what order. Google calls the opposite
    a *change-detector test* — "a transformation of the same information in the code under
@@ -121,11 +122,28 @@ does not. See `docs/ui.md` and the project memory on verifying by eye.
   with `#![allow(clippy::unwrap_used)]` (see `merge.rs`). A test must pass **both**
   `cargo test -p <crate>` and `cargo clippy -p <crate> --all-targets`.
 - **No network, no real home dir.** Use `tempfile::TempDir`; never touch `~/.ssh` or a real
-  gist in a test.
+  gist in a test. `scripts/check-craft.sh` refuses a test that calls `home_dir()` or reads the
+  SSH config itself; a test that gets there through the code under test is for a reviewer to
+  find. The one marked exception: a Files tab opens on "This Mac", which lists the home folder.
 - **Loopback/socket suites.** `cargo test -p tern-ssh --test exec` and
   `cargo test -p tern -- agents::` bind loopback TCP and Unix sockets; run them where local
   sockets are permitted, and bound fake-server `accept()` calls with a short timeout so socket
-  errors fail fast instead of hanging.
+  errors fail fast instead of hanging (`scripts/check-craft.sh` refuses an awaited
+  `listener.accept()` without one).
+- **One test.** `cargo test -q -p tern -- <name>`. `tern` is a binary crate, so `--lib` finds
+  nothing to run.
+- **The main window in a test.** Open it with `TestShell::open` (`shell_testing.rs`). It is the
+  one place that installs every app global the window needs; a test that installs them by hand
+  breaks when the next one is added.
+- **gpui's test API** is not documented beyond its source, which cargo has already fetched:
+  `ls -d ~/.cargo/registry/src/*/gpui-pre-*/src`, then `app/test_app.rs` and
+  `app/test_context.rs`.
+- **Slow under load.** Three Session scenario tests wait on real time and can fail while the
+  machine builds something else: `nothing_typed_at_a_password_prompt_is_recorded_shown_or_not`,
+  `fill_with_a_locked_vault_asks_the_pin_first_and_a_wrong_one_again` and
+  `a_locked_vault_asks_for_its_passphrase_before_the_fill_types_anything`. One that passes
+  alone twice is not a regression. When the gate stops at its limit on a busy machine, raise it
+  (`TERN_TEST_LIMIT=1800`).
 - **Parallel `tracing` capture.** A unit test that installs a scoped subscriber with
   `tracing::subscriber::set_default` must also keep a second `tracing::Dispatch` (such as
   `NoSubscriber`) alive so `tracing-core` leaves `has_just_one` mode and parallel test threads
@@ -134,8 +152,10 @@ does not. See `docs/ui.md` and the project memory on verifying by eye.
 ## Running everything
 
 ```sh
+scripts/gates.sh                             # what a push must pass, one line per gate (about three minutes)
 cargo test --workspace                       # the suite
 scripts/test-gate.sh                         # the suite as the push gate runs it: a hung test is stopped and named
+scripts/slow-tests.sh                        # the same run with every test timed: which ones take the time
 cargo clippy --workspace --all-targets       # the craft gates
 scripts/check-deny.sh                        # advisories, licenses, bans and sources without duplicate-crate noise
 cargo mutants -p tern-vault -p tern-sync     # prove the critical tests can fail

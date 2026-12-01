@@ -1,9 +1,10 @@
 # tern
 
 - Rules every change is held to, and the scripts that enforce them: `CRAFT.md`.
-- Gates: `scripts/hooks/pre-commit` checks formatting and the craft rules in seconds;
-  `scripts/hooks/pre-push` runs what CI runs. Wire both once per clone with
-  `git config core.hooksPath scripts/hooks`.
+- Gates: `scripts/gates.sh` runs them by hand, one line each. `scripts/hooks/pre-commit` checks
+  formatting and the craft rules in seconds; `scripts/hooks/pre-push` runs what CI runs. Wire
+  both once per clone with `git config core.hooksPath scripts/hooks`.
+- What a review holds code to: `CODING_STANDARDS.md`.
 - Testing: how tests are judged, scoped, and mutated: `docs/testing.md`.
 - UI changes are checked by eye (`docs/testing.md` § 5): `scripts/dev-check.sh` runs a debug
   build as its own app (bundle id `dev.tern.check`) against a seeded config and a local demo SSH
@@ -31,3 +32,13 @@ The five default roles, each label named as its role. See `docs/agents/triage-la
 ### Domain docs
 
 Single-context: `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
+
+### Spec runs
+
+A spec's tickets built on one integration branch, one implementer per ticket: the scripts, the
+brief and the working agreement. See `docs/agents/spec-run.md`.
+
+### Worktrees
+
+A new worktree builds cold unless `scripts/worktree-build.sh seed` runs in it first; `drop`
+removes its build directory with it.
