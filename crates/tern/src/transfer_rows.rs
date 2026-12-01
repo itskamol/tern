@@ -207,7 +207,7 @@ pub fn conflict_prompt(
         .flex_col()
         .gap(px(6.))
         .rounded(px(7.))
-        .bg(t.fill(surface))
+        .bg(t.layer(surface.fill))
         .child(
             div()
                 .text_color(t.text_on(Text::Main, surface))

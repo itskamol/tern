@@ -3,7 +3,7 @@
 //! The Settings page. ⌘, swaps the window body for it, as zeron does; Escape or Back returns.
 //! Every control writes `settings.json` at once.
 
-use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
+use crate::theme::surface::{Fill, Status, Surface, Text};
 
 use crate::hover::Accessible as _;
 use gpui::prelude::FluentBuilder;
@@ -299,7 +299,7 @@ impl Shell {
             appearance_modes = appearance_modes.child(
                 w::button(&t, id, label)
                     .when(selected, |el| {
-                        el.bg(t.fill(Surface::on(Ground::Window, Fill::ButtonSelected)))
+                        el.bg(t.layer(Fill::ButtonSelected))
                             .font_weight(gpui::FontWeight::MEDIUM)
                     })
                     .on_click(cx.listener(move |s, _, _, cx| {

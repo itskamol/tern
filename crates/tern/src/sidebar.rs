@@ -4,7 +4,7 @@
 //! own connections, then `~/.ssh/config`), one-line rows, and a footer with sync and settings.
 //! Every row action lives in the right-click menu; hover shows a "…" that opens the same menu.
 
-use crate::theme::surface::{Fill as SurfaceFill, Ground, Surface, Text};
+use crate::theme::surface::{Fill as SurfaceFill, Surface, Text};
 
 use crate::hover::Accessible as _;
 use crate::hover::HoverFade as _;
@@ -460,7 +460,7 @@ fn footer(pill: &SyncPill, t: &Theme, cx: &mut Context<Shell>) -> impl IntoEleme
                 .hover_fade(
                     "footer-sync",
                     gpui::transparent_black(),
-                    t.fill(Surface::on(Ground::Window, SurfaceFill::SyncHover)),
+                    t.layer(SurfaceFill::SyncHover),
                 )
                 .on_click(cx.listener(|s, _, w, cx| s.open_settings_at_sync(w, cx)))
                 .child(icon(icons::CLOUD).size(px(16.)).text_color(t.muted))
@@ -568,6 +568,9 @@ mod colors;
 #[path = "sidebar_drag.rs"]
 mod drag;
 
+#[cfg(test)]
+#[path = "fill_layer_tests.rs"]
+mod fill_layer_tests;
 #[cfg(test)]
 #[path = "sidebar_prod_tests.rs"]
 mod prod_tests;

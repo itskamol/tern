@@ -38,9 +38,15 @@ fn the_filled_row_is_ink_at_nine_hundredths_in_light_and_eleven_in_dark() {
 }
 
 #[test]
-fn the_filled_row_is_the_fill_the_theme_names() {
+fn the_filled_row_is_the_layer_the_theme_names() {
     for t in every_look() {
-        assert_eq!(row_fill(&t), t.fill(FILLED), "{:?}", t.look());
+        assert_eq!(row_fill(&t), t.layer(Fill::Filled), "{:?}", t.look());
+        assert_eq!(
+            rgb(flatten(row_fill(&t), t.shell)),
+            rgb(t.fill(FILLED)),
+            "{:?}",
+            t.look()
+        );
     }
 }
 
