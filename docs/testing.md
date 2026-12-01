@@ -145,9 +145,10 @@ does not. See `docs/ui.md` and the project memory on verifying by eye.
   (`work_cap_tests.rs`). Only a `[dev-dependencies]` table may name the feature
   (`scripts/check-craft.sh`), and a build without debug assertions refuses it. Cargo turns a
   feature on for everything it builds in one go, so `cargo build --all-targets` links the app
-  itself against the cheap vault: that binary refuses to start (build the app on its own,
-  `cargo build -p tern`). A tool built from `tern`'s examples gets the feature too: the one that
-  must write a real vault lives in `tern-vault`.
+  itself against the cheap vault, and so does a test run (`tests/cheap_build.rs` runs that
+  binary): it refuses to start. Build the app on its own before running it,
+  `cargo build -p tern`. The example that must write a real vault lives in `tern-vault`; built
+  in one go with `tern`'s tests it gets the feature too, and refuses the same way.
 - **Slow under load.** Three Session scenario tests wait on real time and can fail while the
   machine builds something else: `nothing_typed_at_a_password_prompt_is_recorded_shown_or_not`,
   `fill_with_a_locked_vault_asks_the_pin_first_and_a_wrong_one_again` and

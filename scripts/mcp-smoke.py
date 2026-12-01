@@ -24,6 +24,9 @@ def resolve_binary(args: argparse.Namespace) -> str:
         return args.bin
     target_dir = os.environ.get("CARGO_TARGET_DIR", "target")
     if args.debug:
+        # A test run leaves a debug binary built to seal cheaply, which refuses to start: build
+        # the app on its own first.
+        subprocess.run(["cargo", "build", "-q", "-p", "tern"], check=True)
         return os.path.join(target_dir, "debug", "tern")
     if args.release:
         return os.path.join(target_dir, "release", "tern")

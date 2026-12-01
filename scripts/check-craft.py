@@ -89,8 +89,12 @@ def check(path):
 
 CHEAP = "cheap-seals"
 TABLE = re.compile(r"\s*\[+\s*([^\]]+?)\s*\]+")
-# `[dev-dependencies]`, `[target.'cfg(unix)'.dev-dependencies]`, `[dev-dependencies.tern-vault]`.
-DEV_TABLE = re.compile(r"^(target\..+\.)?dev-dependencies(\.[^.]+)?$")
+# One TOML key: quoted either way, or bare.
+KEY = r"""(?:'[^']*'|"[^"]*"|[A-Za-z0-9_-]+)"""
+# `[dev-dependencies]`, `[target.'cfg(unix)'.dev-dependencies]`, `[dev-dependencies.tern-vault]`:
+# at most one key after `target.`, so a longer path that only ends in the word does not pass.
+DEV_TABLE = re.compile(rf"^(target\.{KEY}\.)?dev-dependencies(\.{KEY})?$")
+ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
 
 
 def check_manifest(path):
@@ -102,10 +106,13 @@ def check_manifest(path):
         header = TABLE.match(line)
         if header:
             table = header.group(1)
-        code = line.split("#", 1)[0]
-        if CHEAP not in code:
+        # The whole line, comment included: a `#` inside a quoted value is not a comment, and
+        # a comment that names the feature belongs under a table that may name it. A `\uXXXX`
+        # escape is read as the character it spells.
+        line = ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), line)
+        if CHEAP not in line:
             continue
-        defines = owner and table == "features" and re.match(rf"\s*{CHEAP}\s*=\s*\[\s*\]", code)
+        defines = owner and table == "features" and re.match(rf"\s*{CHEAP}\s*=\s*\[\s*\]", line)
         if not (defines or DEV_TABLE.match(table)):
             found.append(f"{CHEAP} is named outside a dev-dependencies table: {path}:{n} ([{table}])")
     return found

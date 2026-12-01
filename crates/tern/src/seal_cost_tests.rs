@@ -51,14 +51,17 @@ fn a_vault_opened_and_sealed_again_in_a_test_asks_for_little_work() {
     Vault::change_passphrase(&path, pass("old"), pass("new")).unwrap();
     let sealed = std::fs::read(&path).unwrap();
     assert!(asked_for(&sealed) <= CHEAP, "{}", asked_for(&sealed));
-    assert!(Vault::unlock(&path, pass("new")).is_ok());
+    let reopened = Vault::unlock(&path, pass("new"))
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    assert!(asked_for(&reopened) <= CHEAP, "{}", asked_for(&reopened));
 }
 
 #[test]
-fn a_binary_built_to_seal_cheaply_refuses_to_start() {
-    // This test binary is such a build (that is what makes the seals above cheap), so what
-    // `main` asks first is refused here. The app linked against the same vault crate must not
-    // run on a person's files.
+fn only_a_build_that_seals_cheaply_is_refused() {
+    // This test binary is such a build: that is what makes the seals above cheap. That `main`
+    // asks before anything else is pinned in `tests/cheap_build.rs`, on the real binary.
     assert!(crate::cheap_build_refusal(tern_vault::cap::CHEAP_SEALS).is_some());
     assert!(crate::cheap_build_refusal(false).is_none());
 }
