@@ -1,24 +1,21 @@
 //! What the chrome lists: the value the window works out outside drawing, and drawing reads, so
 //! a test asserts what a person sees listed without drawing. For now the sidebar's rows, one per
-//! Saved connection in saved order, each lit from Host live state.
+//! Saved connection in saved order, each described with its Host live state.
 
-use tern_ssh::HostEntry;
-
+use crate::connections::Connection;
+use crate::host_description::HostDescription;
 use crate::host_live::HostLive;
-use crate::indicator::Dot;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChromeList {
-    /// `rows[i]` is the row of the window's `hosts[i]`.
+    /// `rows[i]` is the row of the window's `hosts[i]`, the Saved connection `connections[i]`.
     pub rows: Vec<HostRow>,
 }
 
 /// One sidebar row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostRow {
-    pub name: String,
-    /// The Host's state; none when it has no Session.
-    pub dot: Option<Dot>,
+    pub host: HostDescription,
     pub fill: Fill,
 }
 
@@ -33,16 +30,15 @@ pub enum Fill {
 }
 
 impl ChromeList {
-    /// `selected` is the index into `hosts` that ↑/↓ reached.
-    pub fn of(hosts: &[HostEntry], live: &HostLive, selected: Option<usize>) -> Self {
-        let rows = hosts
+    /// `selected` is the index into `connections` that ↑/↓ reached.
+    pub fn of(connections: &[Connection], live: &HostLive, selected: Option<usize>) -> Self {
+        let rows = connections
             .iter()
             .enumerate()
-            .map(|(ix, host)| {
-                let state = live.host(&host.alias);
+            .map(|(ix, c)| {
+                let state = live.host(&c.name);
                 HostRow {
-                    name: host.alias.clone(),
-                    dot: state.dot(),
+                    host: HostDescription::saved(c, state.dot()),
                     fill: if state.has_keyboard() {
                         Fill::Keyboard
                     } else if selected == Some(ix) {
@@ -62,6 +58,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use crate::indicator::Dot;
     use crate::tab_set::tests::P;
     use crate::tab_set::{TabSet, TabStore};
     use crate::tabs_store::SavedTabs;
@@ -73,13 +70,13 @@ mod tests {
     }
 
     /// A Saved connection named `name`; every one of them is on the same address.
-    fn saved(name: &str) -> HostEntry {
-        HostEntry {
-            alias: name.into(),
-            host_name: "10.0.0.1".into(),
+    fn saved(name: &str) -> Connection {
+        Connection {
+            name: name.into(),
+            host: "10.0.0.1".into(),
             port: 22,
-            user: Some("deploy".into()),
-            ..Default::default()
+            user: "deploy".into(),
+            ..Connection::default()
         }
     }
 
@@ -92,7 +89,7 @@ mod tests {
         ChromeList::of(&[saved("web"), saved("db")], &live, selected)
             .rows
             .into_iter()
-            .map(|row| (row.dot, row.fill))
+            .map(|row| (row.host.state, row.fill))
             .collect()
     }
 

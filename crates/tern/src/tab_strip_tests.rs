@@ -134,17 +134,6 @@ fn no_op_and_out_of_range_moves_change_nothing() {
 }
 
 #[test]
-fn long_names_keep_their_distinct_end() {
-    use super::middle_ellipsis;
-    assert_eq!(middle_ellipsis("short", 18), "short");
-    let a = middle_ellipsis("production-database-replica-01", 18);
-    let b = middle_ellipsis("production-database-replica-02", 18);
-    assert_ne!(a, b);
-    assert_eq!(a.chars().count(), 18);
-    assert!(a.ends_with("replica-01"), "{a}");
-}
-
-#[test]
 fn stepping_wraps_both_ways() {
     assert_eq!(step(0, 3, 1), 1);
     assert_eq!(step(2, 3, 1), 0);

@@ -217,8 +217,8 @@ fn duplicating_an_ssh_config_host_keeps_its_fields() {
     let c = Connection::from_entry(&entry);
     assert_eq!((c.name.as_str(), c.user.as_str()), ("grape", "root"));
     assert_eq!(c.identity_file.as_deref(), Some("/k/id"));
-    assert_eq!(c.entry().host_name, "203.0.113.40");
-    assert_eq!(c.entry().proxy_command, None);
+    assert_eq!(c.entry_in(&[]).host_name, "203.0.113.40");
+    assert_eq!(c.entry_in(&[]).proxy_command, None);
 }
 
 /// A `hosts.json` written before groups and tags existed must load unchanged, and saving
@@ -297,7 +297,7 @@ fn an_older_hosts_file_loads_unchanged_and_is_not_rewritten_with_new_fields() {
         assert!(!text.contains(key), "{key} written for an old connection");
     }
     assert_eq!(
-        c.entry().server_alive_interval,
+        c.entry_in(&[]).server_alive_interval,
         Some(std::time::Duration::from_secs(30))
     );
 }
@@ -348,7 +348,7 @@ fn a_bad_jump_host_is_refused_by_the_form_and_fails_by_name_if_it_is_stored() {
     }
     let mut c = conn("web", "h", "u");
     c.proxy_jump = "ok.example.com, h:99999".into();
-    let hops = c.entry().proxy_jump;
+    let hops = c.entry_in(&[]).proxy_jump;
     assert_eq!(hops[0].port, 22);
     assert_eq!((hops[1].host.as_str(), hops[1].port), ("h:99999", 0));
 }
@@ -366,7 +366,7 @@ fn keep_alive_forward_agent_and_forwards_come_from_the_draft() {
         c.forwards,
         ["-L 127.0.0.1:8080:db:5432", "-D 127.0.0.1:1080"]
     );
-    let e = c.entry();
+    let e = c.entry_in(&[]);
     assert_eq!(e.server_alive_interval, Some(std::time::Duration::ZERO));
     assert!(e.forward_agent);
     assert_eq!(e.forwards.len(), 2);

@@ -242,7 +242,7 @@ impl Shell {
             .enumerate()
             .map(|(ix, tab)| {
                 let heading = tab.heading();
-                let name = crate::tabs::middle_ellipsis(&heading.text, 40);
+                let name = crate::host_description::shorten(&heading.text, 40);
                 let label = if ix == self.tabs.active() {
                     format!("{name}  ✓")
                 } else {

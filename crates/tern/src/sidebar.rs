@@ -14,18 +14,18 @@ use gpui::{
 };
 use tern_ssh::HostEntry;
 
-use crate::chrome_list::{ChromeList, Fill};
+use crate::chrome_list::{ChromeList, Fill, HostRow};
 use crate::connections::{Connection, Spot};
+use crate::host_description::{HostDescription, shorten};
 use crate::icons::{self, icon};
 use crate::indicator::Dot;
 use crate::shell::Shell;
-use crate::tabs;
 use crate::text_input::TextInput;
 use crate::theme::Theme;
 pub(crate) use drag::DraggedHost;
 use drag::{drop_line, spring_load};
 
-/// `hosts[i]` is `connections[i].entry()`: the sidebar lists tern's own connections only.
+/// `hosts[i]` is `connections[i].entry_in(..)`: the sidebar lists tern's own connections only.
 pub struct SidebarState<'a> {
     pub hosts: &'a [HostEntry],
     pub connections: &'a [Connection],
@@ -73,12 +73,13 @@ pub fn group_names(connections: &[Connection]) -> Vec<String> {
 
 /// What the search matches a connection against: name, address, group and tags.
 pub fn search_label(connection: &Connection) -> String {
+    let d = HostDescription::saved(connection, None);
     format!(
         "{} {} {} {}",
-        connection.name,
-        address(&connection.entry()),
-        connection.group.as_deref().unwrap_or_default(),
-        connection.tags.join(" ")
+        d.name,
+        d.address,
+        d.group.as_deref().unwrap_or_default(),
+        d.tags.join(" ")
     )
 }
 
@@ -105,31 +106,16 @@ pub fn render(
     // What a row has to lay out: the sidebar less list padding, row padding, dot and gaps.
     let inner = s.width - 61.;
     let one = |scope: &'static str, ix: usize, cx: &mut Context<Shell>| {
-        let host = &s.hosts[ix];
-        let lit = s.list.rows.get(ix);
-        let name = lit.map_or(host.alias.as_str(), |r| r.name.as_str());
-        let status = lit.and_then(|r| r.dot);
-        let fill = lit.map_or(Fill::None, |r| r.fill);
-        row(
-            scope,
-            ix,
-            host,
-            Lit {
-                name,
-                status,
-                active: fill == Fill::Keyboard,
-                top: fill == Fill::Selected,
-            },
-            inner,
-            t,
-            cx,
-        )
+        s.list
+            .rows
+            .get(ix)
+            .map(|lit| row(scope, ix, lit, inner, t, cx))
     };
     if !s.query.trim().is_empty() {
         let found = search(s.query, s.connections);
         let mut body = div().pt(px(8.)).flex().flex_col().gap(px(2.));
         for &ix in &found {
-            body = body.child(one("found", ix, cx));
+            body = body.children(one("found", ix, cx));
         }
         list = list.child(body);
         if found.is_empty() {
@@ -151,7 +137,7 @@ pub fn render(
                 let layout = layout(s.connections);
                 let mut body = div().pt(px(4.)).flex().flex_col().gap(px(2.));
                 for &ix in &layout.ungrouped {
-                    body = body.child(one("host", ix, cx));
+                    body = body.children(one("host", ix, cx));
                 }
                 list = list.child(body);
                 for (n, (name, rows)) in layout.groups.iter().enumerate() {
@@ -185,7 +171,7 @@ pub fn render(
                     if !folded {
                         let mut body = div().pt(px(4.)).pl(px(12.)).flex().flex_col().gap(px(2.));
                         for &ix in rows {
-                            body = body.child(one("host", ix, cx));
+                            body = body.children(one("host", ix, cx));
                         }
                         list = list.child(body);
                     }
@@ -369,43 +355,28 @@ fn status_dot(status: Option<Dot>, t: &Theme) -> impl IntoElement + use<> {
         })
 }
 
-/// How a row is drawn, from its entry in [`ChromeList`].
-#[derive(Clone, Copy)]
-struct Lit<'a> {
-    name: &'a str,
-    status: Option<Dot>,
-    /// The Host has the keyboard.
-    active: bool,
-    /// ↑/↓ reached it.
-    top: bool,
-}
-
 /// One host on one line: dot, name, the address faint at the end. As in Finder's and Mail's
 /// sidebars (HIG: Sidebars) pointing at a row changes nothing; only the active or keyboard-
 /// selected host is filled, and its actions are in the menu a secondary click opens.
 fn row(
     scope: &'static str,
     ix: usize,
-    host: &HostEntry,
-    lit: Lit<'_>,
+    lit: &HostRow,
     inner: f32,
     t: &Theme,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
-    let Lit {
-        name,
-        status,
-        active,
-        top,
-    } = lit;
-    let target = host.clone();
-    let menu_host = host.clone();
-    let click_host = host.clone();
+    let host = &lit.host;
+    let status = host.state;
+    let active = lit.fill == Fill::Keyboard;
+    let top = lit.fill == Fill::Selected;
     let meta_size = if crate::theme::low_dpi() { 12. } else { 11. };
     let meta = fit_meta(host, inner, meta_size);
+    let tip = tip(host, meta.as_deref());
+    let name = SharedString::from(fit_name(&host.name, inner, meta.as_deref(), meta_size));
     let dragged = DraggedHost {
         ix,
-        label: SharedString::from(tabs::middle_ellipsis(name, 26)),
+        label: SharedString::from(shorten(&host.name, 26)),
         background: t.popup,
         color: t.text,
     };
@@ -413,7 +384,7 @@ fn row(
     div()
         .id((scope, ix))
         .role(Role::Button)
-        .aria_label(a11y::host_label(host, status))
+        .aria_label(a11y::host_label(host))
         .relative()
         .h(px(29.))
         .px(px(8.))
@@ -424,10 +395,13 @@ fn row(
         .when(active || top, |el| el.bg(t.ink(0.11)))
         // Control-click is the secondary click on a Mac with one button.
         .on_click(cx.listener(move |shell, e: &gpui::ClickEvent, window, cx| {
+            let Some(host) = shell.hosts(cx).get(ix).cloned() else {
+                return;
+            };
             if e.modifiers().control {
-                shell.open_host_menu(&click_host, ix, e.position(), cx);
+                shell.open_host_menu(&host, ix, e.position(), cx);
             } else {
-                shell.connect_host(target.clone(), window, cx);
+                shell.connect_host(host, window, cx);
             }
         }))
         // Only the full list reorders: a search result's place says nothing about the order.
@@ -442,7 +416,9 @@ fn row(
             MouseButton::Right,
             cx.listener(move |shell, e: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                shell.open_host_menu(&menu_host, ix, e.position, cx);
+                if let Some(host) = shell.hosts(cx).get(ix).cloned() {
+                    shell.open_host_menu(&host, ix, e.position, cx);
+                }
             }),
         )
         .child(status_dot(status, t))
@@ -450,18 +426,19 @@ fn row(
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .text_size(px(13.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_size(px(NAME_SIZE))
                 .line_height(px(17.))
                 .text_color(if active {
                     t.text
                 } else {
                     t.text.opacity(crate::theme::by_dpi(0.8, 0.9))
                 })
-                .child(SharedString::from(tabs::middle_ellipsis(name, 26))),
+                .child(name),
         )
         // The meta is only drawn whole: `fit_meta` already dropped what would not fit, so the
-        // name is what truncates, never an address cut mid-octet.
+        // name is what is shortened, never an address cut mid-octet.
         .when_some(meta.clone(), |el, text| {
             el.child(
                 div()
@@ -471,11 +448,7 @@ fn row(
                     .child(SharedString::from(text)),
             )
         })
-        // A tooltip only where the row does not already show the whole address.
-        .when(
-            meta.as_deref() != Some(short_address(host).as_str()),
-            |el| el.hint(address(host), t),
-        )
+        .when_some(tip, |el, tip| el.hint(tip, t))
 }
 
 /// zeron's footer: a pill on the left (here: sync) and the settings gear on the right.
@@ -539,50 +512,39 @@ pub fn icon_button(
         )
 }
 
-/// `user@host` with the port only when it is not 22, as `ssh` would be typed.
-pub fn address(host: &HostEntry) -> String {
-    let user = host
-        .user
-        .as_deref()
-        .map(|u| format!("{u}@"))
-        .unwrap_or_default();
-    match host.port {
-        22 => format!("{user}{}", host.host_name),
-        port => format!("{user}{}:{port}", host.host_name),
-    }
-}
-
 /// The widest the trailing meta may be, as a share of the row's inner width.
 const META_SHARE: f32 = 0.55;
 
 /// The meta that fits in a row `inner` px wide at `size` px text: the address, else the host
 /// without its port, else nothing. An address is never cut, so an IP never loses an octet; the
 /// full text stays in the row's hover tip. Digits in Geist run about 0.6 em.
-fn fit_meta(host: &HostEntry, inner: f32, size: f32) -> Option<String> {
+fn fit_meta(host: &HostDescription, inner: f32, size: f32) -> Option<String> {
     let budget = inner * META_SHARE;
     let fits = |s: &str| s.chars().count() as f32 * size * 0.6 <= budget;
-    let full = short_address(host);
+    let full = &host.short_address;
     if full.is_empty() {
         return None;
     }
-    if fits(&full) {
-        return Some(full);
+    if fits(full) {
+        return Some(full.clone());
     }
-    (host.host_name != host.alias && fits(&host.host_name)).then(|| host.host_name.clone())
+    (host.host != host.name && fits(&host.host)).then(|| host.host.clone())
 }
 
-/// The trailing meta: just the host (and a non-default port), as the user is usually the same.
-/// Empty when it would only repeat the name (configs that set HostName to the alias).
-fn short_address(host: &HostEntry) -> String {
-    let meta = match host.port {
-        22 => host.host_name.clone(),
-        port => format!("{}:{port}", host.host_name),
-    };
-    if meta == host.alias {
-        String::new()
-    } else {
-        meta
-    }
+/// The row name's text size.
+const NAME_SIZE: f32 = 13.;
+
+/// A row's name, shortened once in the middle to what the row has left beside `meta`, and to
+/// 26 at most, so the row never cuts it again at its end. Measured as `fit_meta` measures.
+fn fit_name(name: &str, inner: f32, meta: Option<&str>, meta_size: f32) -> String {
+    let beside = meta.map_or(0., |m| m.chars().count() as f32 * meta_size * 0.6 + 8.);
+    let room = ((inner - beside) / (NAME_SIZE * 0.6)).max(0.) as usize;
+    shorten(name, room.min(26))
+}
+
+/// The row's hover tip: the full address, whenever the row does not show its address whole.
+fn tip<'a>(host: &'a HostDescription, meta: Option<&str>) -> Option<&'a str> {
+    (meta != Some(host.short_address.as_str())).then_some(host.address.as_str())
 }
 
 #[path = "sidebar_a11y.rs"]

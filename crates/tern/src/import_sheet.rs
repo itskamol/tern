@@ -12,6 +12,7 @@ use gpui::{
 use tern_ssh::HostEntry;
 
 use crate::connections::Connection;
+use crate::host_description::HostDescription;
 use crate::hover::HoverFade as _;
 use crate::picker;
 use crate::saved_connections::{Origin, SavedConnections};
@@ -149,6 +150,14 @@ impl Render for ImportSheet {
         for (ix, r) in self.rows.iter().enumerate() {
             let off = r.imported;
             let on = r.checked && !off;
+            // Only in `~/.ssh/config`: no Saved connection, so no group, tags or prod.
+            let host = HostDescription::unsaved(
+                &r.host.alias,
+                r.host.user.as_deref(),
+                &r.host.host_name,
+                r.host.port,
+                None,
+            );
             list = list.child(
                 div()
                     .id(("import-row", ix))
@@ -182,7 +191,7 @@ impl Render for ImportSheet {
                         div()
                             .text_sm()
                             .when(off, |el| el.text_color(t.faint))
-                            .child(SharedString::from(r.host.alias.clone())),
+                            .child(SharedString::from(host.name)),
                     )
                     .child(
                         div()
@@ -194,7 +203,7 @@ impl Render for ImportSheet {
                             .child(SharedString::from(if off {
                                 "Already in tern".to_owned()
                             } else {
-                                crate::sidebar::address(&r.host)
+                                host.address
                             })),
                     ),
             );
