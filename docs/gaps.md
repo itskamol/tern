@@ -118,5 +118,5 @@ scoped by (spec #108).
 | C6 | The sidebar's list decided once | A grouped row's address budget ignores its indent; folded groups are left out twice, for drawing and for ↑/↓ |
 | C7 | Start page | An empty window says "No session open" and lists three shortcuts |
 | ✓ C8 | Commands within reach | Port forwards, Broadcast input, Session logging, Rename tab and Theme have no menu bar item and no row in Settings → Shortcuts; no tip names a chord |
-| C9 | Sync pill state | A sync that runs, waits for a choice or failed shows nothing on the pill |
+| ✓ C9 | Sync pill state | A sync that runs, waits for a choice or failed shows nothing on the pill |
 | C10 | The documents and the chords | The UI spec, the README, the site and the smoke script say ⌘K and ⌘S; the keyboard document is written by hand and no test reads it |
