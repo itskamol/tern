@@ -159,9 +159,7 @@ impl ChromeList {
             start_page,
         }
     }
-}
 
-impl ChromeList {
     /// The Host a sidebar row lists.
     pub fn host(&self, row: &HostRow) -> &HostDescription {
         &self.hosts[row.ix]
@@ -323,6 +321,7 @@ fn fit_meta(host: &HostDescription, inner: f32, size: f32) -> Option<String> {
     (host.host != host.name && fits(&host.host)).then(|| host.host.clone())
 }
 
+/// The sidebar row name's text size, in points.
 pub(crate) const NAME_SIZE: f32 = 13.;
 
 /// A row's name, shortened once in the middle to what the row has left beside `meta`, and to
@@ -594,6 +593,21 @@ pub(crate) mod tests {
         });
     }
 
+    /// Automatic sync turned on with a remote while the vault is locked, and one poll of the
+    /// watcher: the module waits for the vault, as it does for a person.
+    pub(crate) fn wait_for_the_vault(shell: &mut TestShell) {
+        shell.update(|_, _, cx| {
+            SyncModule::global(cx).update(cx, |m, cx| {
+                m.configure(true, Some("git@example.test:tern.git".into()), cx);
+            });
+        });
+        shell.advance_clock(crate::sync_module::WATCH_POLL);
+        assert!(
+            shell.read(|_, cx| SyncModule::global(cx).read(cx).state().waiting_for_vault),
+            "set up: the module is waiting for the vault"
+        );
+    }
+
     #[test]
     fn the_sync_pill_breathes_only_while_a_sync_runs_and_stops_under_reduce_motion() {
         let dir = tempfile::tempdir().unwrap();
@@ -605,7 +619,6 @@ pub(crate) mod tests {
         for outcome in [
             last(SyncOutcome::UpToDate),
             last(SyncOutcome::WaitingForChoice),
-            waiting(SyncOutcome::None),
             last(SyncOutcome::Failed("unreachable".into())),
         ] {
             set_sync(&mut shell, false, outcome.clone());
@@ -616,6 +629,13 @@ pub(crate) mod tests {
                 "nothing ticks while idle ({outcome:?})"
             );
         }
+        wait_for_the_vault(&mut shell);
+        shell.frames_asked();
+        assert_eq!(
+            shell.frames_asked(),
+            0,
+            "nothing ticks while waiting for the vault"
+        );
 
         set_sync(&mut shell, true, SyncState::default());
         shell.frames_asked();

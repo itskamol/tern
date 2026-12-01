@@ -264,6 +264,24 @@ mod broadcast {
         assert!(rows[0].prod && !rows[0].live);
     }
 
+    #[test]
+    fn a_row_that_is_connected_is_read_without_the_words_not_connected() {
+        // No window test can connect a Session, so the row is the value the list draws from.
+        let row = |label: &str, prod: bool, live: bool| BroadcastRow {
+            ix: 0,
+            label: label.into(),
+            prod,
+            live,
+            on: false,
+        };
+        assert_eq!(row("web", true, true).spoken(), "web, production");
+        assert_eq!(row("staging", false, true).spoken(), "staging");
+        assert_eq!(
+            row("staging", false, false).spoken(),
+            "staging, not connected"
+        );
+    }
+
     /// `web` (prod) and `staging` as one Tab split in two, `focus_web` saying which pane holds
     /// the focus, beside a second Tab `scratch` to broadcast from.
     fn split(dir: &std::path::Path, focus_web: bool) -> TestShell {

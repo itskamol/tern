@@ -52,29 +52,26 @@ mod tests {
 
     use super::BADGE;
     use crate::theme::surface::{Fill, Surface, Text};
+    use crate::theme::tests::rgb_u32;
     use crate::theme::{Theme, contrast_ratio};
-    use gpui::Hsla;
-
-    fn rgb(c: Hsla) -> u32 {
-        let c = gpui::Rgba::from(c);
-        let ch = |v: f32| (v * 255.0).round() as u32;
-        ch(c.r) << 16 | ch(c.g) << 8 | ch(c.b)
-    }
 
     fn ratio(t: &Theme) -> f32 {
-        contrast_ratio(rgb(t.text_on(Text::OnDanger, BADGE)), rgb(t.fill(BADGE)))
+        contrast_ratio(
+            rgb_u32(t.text_on(Text::OnDanger, BADGE)),
+            rgb_u32(t.fill(BADGE)),
+        )
     }
 
     #[test]
     fn the_badge_is_solid_danger_with_white_text_in_light_and_near_black_in_dark() {
         let light = crate::theme::tests::light();
-        assert_eq!(rgb(light.fill(BADGE)), rgb(light.danger));
-        assert_eq!(rgb(light.text_on(Text::OnDanger, BADGE)), 0xff_ffff);
+        assert_eq!(rgb_u32(light.fill(BADGE)), rgb_u32(light.danger));
+        assert_eq!(rgb_u32(light.text_on(Text::OnDanger, BADGE)), 0xff_ffff);
         assert!((ratio(&light) - 4.83).abs() < 0.01, "{}", ratio(&light));
 
         let dark = Theme::zeron_dark();
-        assert_eq!(rgb(dark.fill(BADGE)), rgb(dark.danger));
-        assert_eq!(rgb(dark.text_on(Text::OnDanger, BADGE)), 0x0d_0d0d);
+        assert_eq!(rgb_u32(dark.fill(BADGE)), rgb_u32(dark.danger));
+        assert_eq!(rgb_u32(dark.text_on(Text::OnDanger, BADGE)), 0x0d_0d0d);
         assert!((ratio(&dark) - 7.03).abs() < 0.01, "{}", ratio(&dark));
     }
 

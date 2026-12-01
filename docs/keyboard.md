@@ -47,6 +47,8 @@ These defaults follow the Commands table in `crates/tern/src/command_rows.rs`. Y
 
 Port forwards, Broadcast input, Session logging, Rename tab and Theme have no default chord: each has its menu bar item, and a chord is given in Settings → Shortcuts.
 
+A Tab's menu shows the chord of each of its commands that has one. The chord acts on the Active tab, whichever Tab's menu shows it.
+
 On Windows and Linux, Fill password is Ctrl+Shift+\\ because Ctrl+\\ alone sends SIGQUIT in a terminal.
 
 ## View shortcuts

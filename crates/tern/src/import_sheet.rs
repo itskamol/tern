@@ -160,8 +160,8 @@ impl Render for ImportSheet {
                 r.host.port,
                 None,
             );
-            // A row that can be picked takes the hover fill under the pointer; its texts are
-            // asked there.
+            // A row that can be picked takes the hover fill under the pointer; its address is
+            // asked there. The name is the sheet's own main text, asked on the popup.
             let row_surface = if off {
                 Surface::POPUP
             } else {

@@ -103,6 +103,8 @@ pub(super) struct BroadcastPicker {
 }
 
 impl Shell {
+    /// Opens the receiver list for the Active tab, or ends the broadcast it is in, or closes the
+    /// list when it is open.
     pub(super) fn toggle_active_broadcast(&mut self, cx: &mut Context<Self>) {
         let Some(ix) = self.active_session_tab() else {
             return;

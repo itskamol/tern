@@ -1,6 +1,7 @@
 //! What the main window's chrome lists, opened on a folder the test passes in.
 #![allow(clippy::unwrap_used)]
 
+use crate::chrome_list::tests::wait_for_the_vault;
 use crate::chrome_list::{RowFill, SyncPill};
 use crate::connections::{self, Connection};
 use crate::host_description::HostDescription;
@@ -132,10 +133,10 @@ fn the_files_tab_lights_no_saved_connection_named_files() {
 fn the_window_chrome_list_reflects_the_sync_module_state() {
     let dir = tempfile::tempdir().unwrap();
     let mut shell = TestShell::open(dir.path());
-    let set_sync = |shell: &mut TestShell, busy: bool, last: SyncOutcome, waiting: bool| {
+    let set_sync = |shell: &mut TestShell, busy: bool, last: SyncOutcome| {
         let state = SyncState {
             last,
-            waiting_for_vault: waiting,
+            waiting_for_vault: false,
         };
         shell.update(|_, _, cx| {
             SyncModule::global(cx).update(cx, |m, cx| m.set_state_for_test(busy, state, cx));
@@ -150,7 +151,7 @@ fn the_window_chrome_list_reflects_the_sync_module_state() {
         }
     );
 
-    set_sync(&mut shell, true, SyncOutcome::None, false);
+    set_sync(&mut shell, true, SyncOutcome::None);
     assert_eq!(
         shell.update(|s, w, cx| s.chrome_list(w, cx)).sync_pill,
         SyncPill {
@@ -159,7 +160,7 @@ fn the_window_chrome_list_reflects_the_sync_module_state() {
         }
     );
 
-    set_sync(&mut shell, false, SyncOutcome::WaitingForChoice, false);
+    set_sync(&mut shell, false, SyncOutcome::WaitingForChoice);
     assert_eq!(
         shell.update(|s, w, cx| s.chrome_list(w, cx)).sync_pill,
         SyncPill {
@@ -168,12 +169,7 @@ fn the_window_chrome_list_reflects_the_sync_module_state() {
         }
     );
 
-    set_sync(
-        &mut shell,
-        false,
-        SyncOutcome::Failed("unreachable".into()),
-        false,
-    );
+    set_sync(&mut shell, false, SyncOutcome::Failed("unreachable".into()));
     assert_eq!(
         shell.update(|s, w, cx| s.chrome_list(w, cx)).sync_pill,
         SyncPill {
@@ -182,11 +178,13 @@ fn the_window_chrome_list_reflects_the_sync_module_state() {
         }
     );
 
-    set_sync(&mut shell, false, SyncOutcome::None, true);
+    // The wait for the vault is reached as a person reaches it, not set: it keeps the failure's
+    // marker and says the wait.
+    wait_for_the_vault(&mut shell);
     assert_eq!(
         shell.update(|s, w, cx| s.chrome_list(w, cx)).sync_pill,
         SyncPill {
-            dot: None,
+            dot: Some(Dot::Closed),
             tip: "Sync, Automatic sync is waiting for the vault to be unlocked".into(),
         }
     );

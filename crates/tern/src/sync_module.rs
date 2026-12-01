@@ -33,6 +33,10 @@ use engine::{Outcome, Resolutions, Snapshot, run, snapshot};
 pub(crate) use tern_sync::bundle::Side;
 use timing::{End, Facts, Next, Timing};
 
+/// How often the watcher looks at the synced files, for a window test that lets a poll pass.
+#[cfg(test)]
+pub(crate) const WATCH_POLL: std::time::Duration = watch::POLL;
+
 /// The last sync's outcome.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) enum SyncOutcome {
@@ -64,7 +68,8 @@ impl SyncOutcome {
 
 /// What Settings → Sync and the sidebar's Sync pill read, so they cannot disagree: the last
 /// sync's outcome, and whether automatic sync is waiting for the vault. The wait is kept apart
-/// so it never takes the place of a failure: a failure is marked until a sync succeeds.
+/// from the outcome: while it lasts the sentence says the wait, and the pill's dot keeps the
+/// failure, which stays marked until a sync succeeds.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct SyncState {
     pub(crate) last: SyncOutcome,
@@ -195,10 +200,11 @@ impl SyncModule {
         &self.state
     }
 
-    /// Sets whether a sync runs and what the pill reads, for a window test: a window test has no
-    /// remote to sync with. The module's own transitions (a sync's outcome, a conflict, the wait
-    /// for the vault) are tested through a fake remote in `sync_module_tests.rs`, not through
-    /// this.
+    /// Sets whether a sync runs and what the pill reads, for a window test of the two states
+    /// that need a remote: a failure, and a wait for a choice after a conflict. A window test has
+    /// none to sync with. The wait for the vault is not set this way: a window test reaches it
+    /// as a person does, through [`SyncModule::configure`] and a poll with the vault locked. The
+    /// module's own transitions are tested through a fake remote in `sync_module_tests.rs`.
     #[cfg(test)]
     pub(crate) fn set_state_for_test(
         &mut self,
