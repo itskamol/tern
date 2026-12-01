@@ -8,6 +8,7 @@
 //! the settings it owns ([`SyncModule::configure`]); the module keeps the values it was last
 //! told, so automatic sync keeps its schedule when the window closes.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -30,6 +31,40 @@ mod watch;
 use engine::{Outcome, Resolutions, Snapshot, run, snapshot};
 pub(crate) use tern_sync::bundle::Side;
 use timing::{End, Facts, Next, Timing};
+
+/// The last sync's outcome, or why automatic sync is waiting. Both Settings → Sync and the
+/// sidebar's Sync pill read this value so they cannot disagree.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) enum SyncOutcome {
+    #[default]
+    None,
+    UpToDate,
+    Uploaded,
+    Downloaded,
+    Merged,
+    WaitingForChoice,
+    WaitingForVault,
+    Failed(String),
+}
+
+impl SyncOutcome {
+    /// The sentence shown in Settings → Sync and on the Sync pill's hover tip / VoiceOver label.
+    #[must_use]
+    pub(crate) fn sentence(&self) -> Option<Cow<'static, str>> {
+        match self {
+            Self::None => None,
+            Self::UpToDate => Some(Cow::Borrowed("Up to date")),
+            Self::Uploaded => Some(Cow::Borrowed("Uploaded this Mac's changes")),
+            Self::Downloaded => Some(Cow::Borrowed("Downloaded the remote's changes")),
+            Self::Merged => Some(Cow::Borrowed("Merged this Mac with the remote")),
+            Self::WaitingForChoice => Some(Cow::Borrowed("Waiting for your choice")),
+            Self::WaitingForVault => Some(Cow::Borrowed(
+                "Automatic sync is waiting for the vault to be unlocked",
+            )),
+            Self::Failed(reason) => Some(Cow::Owned(format!("Last sync failed: {reason}"))),
+        }
+    }
+}
 
 /// What the person still has to decide after a conflict.
 #[derive(Debug, Clone)]
@@ -94,8 +129,8 @@ pub(crate) struct SyncModule {
     ask: Option<Ask>,
     /// The text of the last automatic failure already shown as an Alert.
     alerted: Option<String>,
-    /// The line shown in Settings → Sync.
-    status: Option<String>,
+    /// The last sync's outcome, or why automatic sync is waiting.
+    outcome: SyncOutcome,
 }
 
 impl EventEmitter<SyncEvent> for SyncModule {}
@@ -116,7 +151,7 @@ impl SyncModule {
             busy: false,
             ask: None,
             alerted: None,
-            status: None,
+            outcome: SyncOutcome::None,
         });
         cx.set_global(GlobalSyncModule(entity.clone()));
         entity
@@ -138,8 +173,8 @@ impl SyncModule {
     }
 
     #[must_use]
-    pub(crate) fn status(&self) -> Option<&str> {
-        self.status.as_deref()
+    pub(crate) fn outcome(&self) -> &SyncOutcome {
+        &self.outcome
     }
 
     /// Tells the module the sync settings: automatic sync on or off, and the git remote (none:
@@ -231,9 +266,9 @@ impl SyncModule {
         match self.timing.look(&facts) {
             Next::Run => self.begin(Who::Background, None, Resolutions::new(), cx),
             Next::Wait => {}
-            Next::WaitSaying(text) => {
-                if self.status.as_deref() != Some(text) {
-                    self.status = Some(text.into());
+            Next::WaitForVault => {
+                if self.outcome != SyncOutcome::WaitingForVault {
+                    self.outcome = SyncOutcome::WaitingForVault;
                     cx.notify();
                 }
             }
@@ -327,14 +362,14 @@ impl SyncModule {
             Err(_) => End::Other,
         };
         self.timing.finished(end, Instant::now());
-        self.status = Some(match &result {
-            Ok(Outcome::UpToDate) => "Up to date".into(),
-            Ok(Outcome::Pushed) => "Uploaded this Mac's changes".into(),
-            Ok(Outcome::Pulled) => "Downloaded the remote's changes".into(),
-            Ok(Outcome::Merged) => "Merged this Mac with the remote".into(),
-            Ok(Outcome::Conflict { .. }) => "Waiting for your choice".into(),
-            Err(e) => format!("Last sync failed: {e}"),
-        });
+        self.outcome = match &result {
+            Ok(Outcome::UpToDate) => SyncOutcome::UpToDate,
+            Ok(Outcome::Pushed) => SyncOutcome::Uploaded,
+            Ok(Outcome::Pulled) => SyncOutcome::Downloaded,
+            Ok(Outcome::Merged) => SyncOutcome::Merged,
+            Ok(Outcome::Conflict { .. }) => SyncOutcome::WaitingForChoice,
+            Err(e) => SyncOutcome::Failed(e.clone()),
+        };
         self.report(who, result, reload, cx);
         if reload {
             self.reload(cx);
