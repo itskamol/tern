@@ -8,6 +8,8 @@
 //! field's own: one word) and ⌃U (all of it). The matches are found when the query, the scope or
 //! the history changes, never while drawing.
 
+use crate::theme::surface::{Fill, Ground, Surface, Text};
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter,
@@ -62,7 +64,7 @@ impl Focusable for CommandHistoryWindow {
 
 impl CommandHistoryWindow {
     pub fn new(alias: String, theme: Theme, cx: &mut Context<Self>) -> Self {
-        let colors = theme.input_colors();
+        let colors = theme.input_colors_on(crate::theme::Surface::POPUP);
         let input = cx.new(|cx| {
             TextInput::new("Search command history…", false, colors, cx).backspace_to_parent()
         });
@@ -186,6 +188,10 @@ impl Render for CommandHistoryWindow {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let active = self.active_row();
+        // A row takes the active fill under the pointer as well as when picked: its texts hold
+        // at rest and there.
+        let row_surface = Surface::on(Ground::Popup, Fill::Active);
+        let on_row = |text| t.text_on_hover(text, Surface::POPUP, row_surface);
         let rows = self.entries.iter().take(ROWS).enumerate().map(|(row, e)| {
             div()
                 .id(("history-row", row))
@@ -201,9 +207,9 @@ impl Render for CommandHistoryWindow {
                 .hover_fade(
                     format!("history-{row}"),
                     gpui::transparent_black(),
-                    t.row_active,
+                    t.layer(Fill::Active),
                 )
-                .when(row == active, |el| el.bg(t.row_active))
+                .when(row == active, |el| el.bg(t.layer(Fill::Active)))
                 .on_click(cx.listener(move |this, _, _, cx| this.put_line(row, false, cx)))
                 .child(
                     div()
@@ -212,6 +218,7 @@ impl Render for CommandHistoryWindow {
                         .truncate()
                         .font_family(crate::theme::MONO_FONT)
                         .text_size(px(12.5))
+                        .text_color(on_row(Text::Main))
                         .child(SharedString::from(e.line.clone())),
                 )
                 .when(self.all, |el| {
@@ -219,7 +226,7 @@ impl Render for CommandHistoryWindow {
                         div()
                             .flex_none()
                             .text_xs()
-                            .text_color(t.muted)
+                            .text_color(on_row(Text::Muted))
                             .child(SharedString::from(e.host.clone())),
                     )
                 })
@@ -230,7 +237,7 @@ impl Render for CommandHistoryWindow {
                         .flex()
                         .justify_end()
                         .text_xs()
-                        .text_color(t.faint)
+                        .text_color(on_row(Text::Secondary))
                         .child(SharedString::from(ago(now, e.at))),
                 )
         });
@@ -259,7 +266,7 @@ impl Render for CommandHistoryWindow {
             .border_1()
             .border_color(t.border)
             .bg(t.popup)
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .on_key_down(cx.listener(Self::on_key_down))
             // The field would take select all first; the window is above it, so it takes it in the
             // capture phase.
@@ -291,12 +298,13 @@ impl Render for CommandHistoryWindow {
                             .max_w(px(160.))
                             .truncate()
                             .text_xs()
-                            .text_color(t.muted)
+                            .text_color(t.text_on(Text::Muted, Surface::POPUP))
                             .child(SharedString::from(scope)),
                     )
                     .child(picker::kbd(
                         SharedString::from(crate::keymap::badge(&combo)),
                         t,
+                        &[picker::KEY_CHIP],
                     )),
             )
             .child(
@@ -322,7 +330,7 @@ impl Render for CommandHistoryWindow {
                                 .flex()
                                 .justify_center()
                                 .text_sm()
-                                .text_color(t.muted)
+                                .text_color(t.text_on(Text::Muted, Surface::POPUP))
                                 .child(SharedString::from(line)),
                         )
                     }),

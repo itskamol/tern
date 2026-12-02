@@ -2,6 +2,8 @@
 //! The Files tab's window: two panels (source, path bar, column titles, rows, footer), the transfer
 //! list, and the dialogs. The state and what the buttons do live in `files_tab.rs`.
 
+use crate::theme::surface::{Fill, Ground, Mark, Status, Surface, Text};
+
 use std::time::SystemTime;
 
 use gpui::prelude::FluentBuilder;
@@ -110,40 +112,48 @@ impl FilesView {
         let p = &self.panels[side];
         let active = self.active == side;
         let ready = p.state == State::Ready;
-        let header = div()
-            .flex_none()
-            .px(px(10.))
-            .h(px(34.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .border_b_1()
-            .border_color(t.hairline)
-            .child(
-                div()
-                    .id(("files-source", side))
-                    .min_w_0()
-                    .h(px(24.))
-                    .px(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .rounded(px(7.))
-                    .cursor_pointer()
-                    .text_size(px(13.))
-                    .hover(|s| s.bg(t.row_active))
-                    .child(
-                        icon(match p.target {
-                            Target::Mac => icons::HOME,
-                            Target::Host(_) => icons::SERVER,
-                        })
-                        .size(px(14.))
-                        .text_color(t.muted),
-                    )
-                    .child(div().truncate().child(SharedString::from(p.target.label())))
-                    .child(icon(icons::CHEVRON_RIGHT).size(px(12.)).text_color(t.faint))
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(side, cx))),
-            );
+        let under_pointer = Surface::on(Ground::Terminal, Fill::Active);
+        let header =
+            div()
+                .flex_none()
+                .px(px(10.))
+                .h(px(34.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .border_b_1()
+                .border_color(t.hairline)
+                .child(
+                    div()
+                        .id(("files-source", side))
+                        .min_w_0()
+                        .h(px(24.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(7.))
+                        .cursor_pointer()
+                        .text_size(px(13.))
+                        .hover(|s| s.bg(t.layer(Fill::Active)))
+                        .child(
+                            icon(match p.target {
+                                Target::Mac => icons::HOME,
+                                Target::Host(_) => icons::SERVER,
+                            })
+                            .size(px(14.))
+                            .text_color(t.mark_on_hover(
+                                Mark::Icon,
+                                Surface::TERMINAL,
+                                under_pointer,
+                            )),
+                        )
+                        .child(div().truncate().child(SharedString::from(p.target.label())))
+                        .child(icon(icons::CHEVRON_RIGHT).size(px(12.)).text_color(
+                            t.mark_on_hover(Mark::Faint, Surface::TERMINAL, under_pointer),
+                        ))
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(side, cx))),
+                );
         let path_bar = div()
             .flex_none()
             .px(px(8.))
@@ -171,9 +181,10 @@ impl FilesView {
                     .rounded(px(7.))
                     .border_1()
                     .border_color(t.border)
-                    .bg(t.row_hover)
+                    .bg(t.layer(Fill::Hover))
                     .overflow_hidden()
                     .text_size(px(12.))
+                    .text_color(t.text_on(Text::Main, Surface::on(Ground::Terminal, Fill::Hover)))
                     .child(p.path.clone()),
             )
             .child(
@@ -211,7 +222,7 @@ impl FilesView {
             .border_b_1()
             .border_color(t.hairline)
             .text_size(px(11.))
-            .text_color(t.faint)
+            .text_color(t.text_on(Text::Secondary, Surface::TERMINAL))
             .child(div().w(px(ICON_WIDTH)).flex_none())
             .child(div().flex_1().min_w_0().child(title("Name", SortKey::Name)))
             .child(
@@ -249,9 +260,9 @@ impl FilesView {
                     .truncate()
                     .text_size(px(11.))
                     .text_color(if p.notice.is_some() {
-                        t.danger
+                        t.text_on(Text::Plain(Status::Danger), Surface::TERMINAL)
                     } else {
-                        t.faint
+                        t.text_on(Text::Secondary, Surface::TERMINAL)
                     })
                     .child(SharedString::from(footer_text(
                         p.notice.as_deref(),
@@ -260,12 +271,26 @@ impl FilesView {
                     ))),
             )
             .child(
-                action(("files-rename", side), "Rename", picked == 1, &t).when(picked == 1, |el| {
+                action(
+                    ("files-rename", side),
+                    "Rename",
+                    picked == 1,
+                    &t,
+                    Surface::TERMINAL,
+                )
+                .when(picked == 1, |el| {
                     el.on_click(cx.listener(move |this, _, w, cx| this.start_rename(side, w, cx)))
                 }),
             )
             .child(
-                action(("files-delete", side), "Delete", picked > 0, &t).when(picked > 0, |el| {
+                action(
+                    ("files-delete", side),
+                    "Delete",
+                    picked > 0,
+                    &t,
+                    Surface::TERMINAL,
+                )
+                .when(picked > 0, |el| {
                     el.on_click(cx.listener(move |this, _, _, cx| this.start_delete(side, cx)))
                 }),
             )
@@ -275,6 +300,7 @@ impl FilesView {
                     if side == 0 { "Copy →" } else { "← Copy" },
                     picked > 0 && ready,
                     &t,
+                    Surface::TERMINAL,
                 )
                 .when(picked > 0 && ready, |el| {
                     el.on_click(cx.listener(move |this, _, _, cx| this.copy_picked(side, cx)))
@@ -332,6 +358,7 @@ impl FilesView {
         targets.extend(self.hosts.iter().map(|h| Target::Host(h.alias.clone())));
         let item = |ix: usize, target: Target| {
             let picked = self.panels[side].target == target;
+            let surfaces = source_row_surfaces(picked);
             div()
                 .id(("files-source-item", side * 1000 + ix))
                 .h(px(26.))
@@ -341,15 +368,16 @@ impl FilesView {
                 .gap(px(8.))
                 .cursor_pointer()
                 .text_size(px(12.))
-                .hover(|s| s.bg(t.row_hover))
-                .when(picked, |el| el.bg(t.row_active))
+                .text_color(t.text_on_each(Text::Main, &surfaces))
+                .hover(|s| s.bg(t.layer(Fill::Hover)))
+                .when(picked, |el| el.bg(t.layer(Fill::Active)))
                 .child(
                     icon(match target {
                         Target::Mac => icons::HOME,
                         Target::Host(_) => icons::SERVER,
                     })
                     .size(px(14.))
-                    .text_color(t.muted),
+                    .text_color(t.mark_on_each(Mark::Icon, &surfaces)),
                 )
                 .child(div().truncate().child(SharedString::from(target.label())))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -396,7 +424,10 @@ impl FilesView {
         match &state {
             _ if asking => self.connecting(side, window, cx),
             State::Connecting => self.connecting(side, window, cx),
-            State::Loading if empty => note("Loading…".into(), t.muted).into_any_element(),
+            State::Loading if empty => {
+                note("Loading…".into(), t.text_on(Text::Muted, Surface::TERMINAL))
+                    .into_any_element()
+            }
             State::Failed(why) => self.failure(side, why.text(), "Retry", cx),
             State::Dropped(why) => self.failure(side, why.text(), "Reconnect", cx),
             _ if empty => div()
@@ -406,6 +437,7 @@ impl FilesView {
                 .justify_center()
                 .child(empty_state::view(
                     &t,
+                    Surface::TERMINAL,
                     empty_state::FOLDER,
                     "This folder is empty.",
                 ))
@@ -448,6 +480,16 @@ impl FilesView {
                         vec![e.clone()]
                     },
                 };
+                // On the active fill when picked, else at rest and on the hover fill under the
+                // pointer.
+                let on = |fill| Surface::on(Ground::Terminal, fill);
+                let (rest, pointed) = if selected {
+                    (on(Fill::Active), on(Fill::Active))
+                } else {
+                    (Surface::TERMINAL, on(Fill::Hover))
+                };
+                let detail = t.text_on_hover(Text::Muted, rest, pointed);
+
                 div()
                     .id(("files-row", side * 1_000_000 + ix))
                     // A uniform_list lays each row out on its own; without a width it shrinks to
@@ -461,8 +503,8 @@ impl FilesView {
                     .gap(px(8.))
                     .cursor_pointer()
                     .text_size(px(12.))
-                    .when(selected, |el| el.bg(t.row_active))
-                    .when(!selected, |el| el.hover(|s| s.bg(t.row_hover)))
+                    .when(selected, |el| el.bg(t.layer(Fill::Active)))
+                    .when(!selected, |el| el.hover(|s| s.bg(t.layer(Fill::Hover))))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         window.focus(&this.focus, cx);
                         if ev.click_count() >= 2 {
@@ -482,9 +524,9 @@ impl FilesView {
                         .size(px(ICON_WIDTH))
                         .flex_none()
                         .text_color(if e.is_dir {
-                            t.accent
+                            t.mark_on_hover(Mark::Status(Status::Accent), rest, pointed)
                         } else {
-                            t.muted
+                            t.mark_on_hover(Mark::Icon, rest, pointed)
                         }),
                     )
                     .child(
@@ -500,7 +542,7 @@ impl FilesView {
                             .flex_none()
                             .flex()
                             .justify_end()
-                            .text_color(t.muted)
+                            .text_color(detail)
                             .child(SharedString::from(if e.is_dir {
                                 String::new()
                             } else {
@@ -512,7 +554,7 @@ impl FilesView {
                             .w(px(MODIFIED_WIDTH))
                             .flex_none()
                             .truncate()
-                            .text_color(t.muted)
+                            .text_color(detail)
                             .child(SharedString::from(modified)),
                     )
                     .into_any_element()
@@ -535,7 +577,7 @@ impl Render for FilesView {
             .size_full()
             .flex()
             .flex_col()
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::TERMINAL))
             .on_key_down(cx.listener(Self::on_key))
             .child(
                 div()
@@ -576,9 +618,39 @@ fn pick_step(key: &str, m: &gpui::Modifiers) -> Option<isize> {
     }
 }
 
+/// What a row of the source menu is drawn on: the popup, or the active fill when picked, and
+/// the hover fill that takes its place under the pointer.
+fn source_row_surfaces(picked: bool) -> [Surface; 2] {
+    let rest = if picked {
+        Surface::on(Ground::Popup, Fill::Active)
+    } else {
+        Surface::POPUP
+    };
+    [rest, Surface::on(Ground::Popup, Fill::Hover)]
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{Mark, Text, source_row_surfaces};
     use super::{footer_text, pick_step};
+    use crate::theme::tests::{every_look, ratio_on};
+
+    #[test]
+    fn a_source_menu_row_holds_picked_or_not_at_rest_and_under_the_pointer() {
+        for t in every_look() {
+            for picked in [true, false] {
+                let surfaces = source_row_surfaces(picked);
+                let (name, mark) = (
+                    t.text_on_each(Text::Main, &surfaces),
+                    t.mark_on_each(Mark::Icon, &surfaces),
+                );
+                for on in surfaces {
+                    let (r, m) = (ratio_on(&t, name, on), ratio_on(&t, mark, on));
+                    assert!(r >= 4.5 && m >= 3.0, "{:?} {on:?}: {r:.2} {m:.2}", t.look());
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_arrow_keys_move_the_pick_with_or_without_alt_or_shift_but_not_with_command() {

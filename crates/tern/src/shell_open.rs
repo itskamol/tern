@@ -4,34 +4,67 @@
 //! Splits: a tab holds one or more panes laid out as a tree (see `split.rs`; the verbs that make
 //! them are in `shell_split.rs`). ⌘W closes a pane before it closes the tab.
 
+use crate::host_live::{HostLive, HostState};
+use crate::indicator::Dot;
 use crate::split::{Direction, PaneId};
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 use tern_ssh::{ConnectSpec, HostEntry};
 
 use super::*;
 
 impl Shell {
-    /// Switches to the host's tab if it has one, reconnecting it when closed; otherwise opens
-    /// a new tab.
-    pub fn connect_host(&mut self, host: HostEntry, window: &mut Window, cx: &mut Context<Self>) {
+    /// Every Host's live state, as the chrome shows it.
+    pub(super) fn host_live(&self, cx: &App) -> HostLive {
+        HostLive::of(&self.tabs, |p| Self::dot_of(p, cx))
+    }
+
+    /// What the Host `name` shows, and where its state comes from.
+    fn host_state(&self, name: &str, cx: &App) -> HostState {
+        HostState::of(&self.tabs, name, |p| Self::dot_of(p, cx))
+    }
+
+    /// A Pane's state: its Session's; a Files tab's Pane has none.
+    fn dot_of(pane: &Pane, cx: &App) -> Option<Dot> {
+        pane.session().map(|s| s.read(cx).dot())
+    }
+
+    /// Goes to the Pane the host's row takes its state from: its Tab is brought to the front, the
+    /// Pane is focused and a Session that is closed or idle is dialled again, as it was opened.
+    /// When the Saved connection now reaches its server another way (see [`dials_the_same`]),
+    /// the Host is opened that way in the Pane's place instead: a live Session is what it
+    /// dialled, a new dial uses what the Saved connection says now. A host with no Pane opens a
+    /// new tab.
+    pub fn connect_host(&mut self, host: &HostEntry, window: &mut Window, cx: &mut Context<Self>) {
         self.record_recent(&host.alias);
-        if let Some(ix) = self
-            .tabs
-            .iter()
-            .position(|tab| tab.is_session() && tab.alias == host.alias)
+        if let Some(((tab, pane), _)) = self.host_state(&host.alias, cx).source()
+            && let Some(ix) = self.tabs.iter().position(|t| t.id == tab)
         {
-            if let Some(session) = self.tabs[ix].session().cloned() {
-                session.update(cx, |s, cx| {
-                    if s.status().is_dormant() {
-                        s.reconnect(cx);
+            let session = self.tabs[ix].pane(pane).and_then(|p| p.session().cloned());
+            if let Some(session) = session.filter(|s| s.read(cx).status().is_dormant()) {
+                match ConnectSpec::from_host_entry(host) {
+                    Ok(now) if !dials_the_same(session.read(cx).spec(), &now) => {
+                        let mut fresh = self.make_pane(Launch::Ssh(now), &host.alias, window, cx);
+                        fresh.id = pane;
+                        self.tabs.replace_pane(tab, fresh);
                     }
-                });
+                    _ => session.update(cx, |s, cx| s.reconnect(cx)),
+                }
             }
-            return self.show_tab(ix, window, cx);
+            self.show_tab(ix, window, cx);
+            self.tabs.focus_pane(pane);
+            return self.focus_front_pane(window, cx);
         }
-        match ConnectSpec::from_host_entry(&host) {
-            Ok(spec) => self.open_tab(Launch::Ssh(spec), host.alias, window, cx),
+        match ConnectSpec::from_host_entry(host) {
+            Ok(spec) => self.open_tab(Launch::Ssh(spec), &host.alias, window, cx),
             Err(e) => self.fail(e.to_string(), cx),
+        }
+    }
+
+    /// How to dial `name`: its Saved connection's address, else `name` read as an address.
+    pub(super) fn spec_for(&self, name: &str, cx: &App) -> tern_ssh::Result<ConnectSpec> {
+        match self.host_named(name, cx) {
+            Some((_, host)) => ConnectSpec::from_host_entry(&host),
+            None => (self.outside.read_address)(name),
         }
     }
 
@@ -39,16 +72,11 @@ impl Shell {
     pub fn connect_target(&mut self, target: &str, window: &mut Window, cx: &mut Context<Self>) {
         // A saved connection's name wins, so `tern web-01` and the picker's typed name open the
         // same host (with its password command, jump host and group) as clicking it does.
-        if let Some(host) = Self::saved(cx)
-            .hosts()
-            .iter()
-            .find(|h| h.alias == target)
-            .cloned()
-        {
-            return self.connect_host(host, window, cx);
+        if let Some((_, host)) = self.host_named(target, cx) {
+            return self.connect_host(&host, window, cx);
         }
-        match ConnectSpec::parse(target) {
-            Ok(spec) => self.open_tab(Launch::Ssh(spec), target.to_string(), window, cx),
+        match (self.outside.read_address)(target) {
+            Ok(spec) => self.open_tab(Launch::Ssh(spec), target, window, cx),
             Err(e) => self.fail(e.to_string(), cx),
         }
     }
@@ -56,12 +84,12 @@ impl Shell {
     pub(super) fn open_tab(
         &mut self,
         launch: Launch,
-        alias: String,
+        alias: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pane = self.make_pane(launch, &alias, window, cx);
-        self.tabs.open(alias, pane);
+        let pane = self.make_pane(launch, alias, window, cx);
+        self.tabs.open(pane);
         self.error = None;
         self.go_route(Route::ActiveTab, cx);
         self.front_tab_changed(window, cx);
@@ -75,11 +103,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Pane {
-        // Debug builds: keep scripted logins out of the real known_hosts file.
-        #[cfg(debug_assertions)]
         let launch = match launch {
-            Launch::Ssh(spec) => Launch::Ssh(with_dev_known_hosts(spec)),
-            Launch::SshIdle(spec) => Launch::SshIdle(with_dev_known_hosts(spec)),
+            Launch::Ssh(spec) => Launch::Ssh(self.dialled(spec)),
+            Launch::SshIdle(spec) => Launch::SshIdle(self.dialled(spec)),
         };
         let theme = self.terminal_theme(alias);
         let auth = self.auth_for(alias, cx);
@@ -87,7 +113,7 @@ impl Shell {
             launch,
             auth,
             alias.to_owned(),
-            self.settings.log_sessions,
+            self.auto_log_in(),
             theme,
             window,
             cx,
@@ -117,23 +143,21 @@ impl Shell {
         let repaint = cx.observe(&session, move |shell, session, cx| {
             let status = session.read(cx).status();
             if status == Status::Closed && last != Status::Closed {
-                let ix = shell
-                    .tabs
-                    .iter()
-                    .position(|t| t.panes().iter().any(|p| p.session() == Some(&session)));
-                if let Some(ix) = ix.filter(|ix| *ix != shell.tabs.active() || shell.in_settings())
+                let found = shell.tabs.iter().enumerate().find_map(|(slot, tab)| {
+                    let pane = tab.panes().iter().find(|p| p.session() == Some(&session))?;
+                    Some((slot, tab.id, pane.id, pane.host.as_str()))
+                });
+                if let Some((tab_id, pane_id, host)) = found
+                    .filter(|(slot, ..)| *slot != shell.tabs.active() || shell.in_settings())
+                    .map(|(_, tab, pane, host)| (tab, pane, host.to_owned()))
                 {
-                    let alias = shell.tabs[ix].alias.clone();
                     shell.alert(
-                        Alert::failure(format!("{alias} disconnected")).action(
+                        Alert::failure(format!("{host} disconnected")).action(
                             "Show",
                             move |s, window, cx| {
-                                if let Some(ix) = s
-                                    .tabs
-                                    .iter()
-                                    .position(|t| t.is_session() && t.alias == alias)
-                                {
+                                if let Some(ix) = s.tabs.iter().position(|t| t.id == tab_id) {
                                     s.show_tab(ix, window, cx);
+                                    s.focus_pane(pane_id, window, cx);
                                 }
                             },
                         ),
@@ -196,6 +220,23 @@ impl Shell {
         self.sync_broadcast(cx);
         self.front_tab_changed(window, cx);
     }
+}
+
+/// Both reach the same server the same way: the same user, host, port, jump hosts (each by its
+/// user, host and port) and proxy command. The rest of a spec (keys, a hop's keys among them,
+/// agent forwarding, forwards, keep-alives, `known_hosts`) does not change which server is
+/// reached, and a Session's own spec gains some of it while it runs.
+fn dials_the_same(a: &ConnectSpec, b: &ConnectSpec) -> bool {
+    type Hop<'a> = (&'a str, u16, Option<&'a str>);
+    fn route(s: &ConnectSpec) -> (&str, &str, u16, Vec<Hop<'_>>, Option<&str>) {
+        let hops = s
+            .proxy_jump
+            .iter()
+            .map(|h| (h.host.as_str(), h.port, h.user.as_deref()))
+            .collect();
+        (&s.user, &s.host, s.port, hops, s.proxy_command.as_deref())
+    }
+    route(a) == route(b)
 }
 
 /// 1320×880; debug builds take `TERN_DEV_WINDOW=900x600` so a scripted check can open the

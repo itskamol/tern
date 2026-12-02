@@ -1,7 +1,6 @@
 //! Tab editing on the strip: renaming a title in place and dragging a tab to a new slot.
 
-use gpui::{AppContext, Context, Entity, KeyDownEvent, Window};
-use tern_ssh::ConnectSpec;
+use gpui::{AppContext, Context, Entity, KeyDownEvent, Pixels, Point, Window, point, px};
 
 use super::Shell;
 use crate::session::Launch;
@@ -14,6 +13,9 @@ pub(super) struct Rename {
     pub id: TabId,
     pub input: Entity<TextInput>,
 }
+
+/// The margin a popover keeps from the window's edges.
+pub(super) const POPOVER_MARGIN: f32 = 8.0;
 
 impl Shell {
     pub(crate) fn is_renaming(&self, ix: usize) -> bool {
@@ -30,7 +32,13 @@ impl Shell {
         let id = tab.id;
         let current = tab.heading().text;
         let t = self.theme;
-        let colors = t.input_colors();
+        // A Tab renamed from its menu need not be the one in front.
+        let on = if ix == self.tabs.active() {
+            crate::theme::Surface::TAB_FIELD
+        } else {
+            crate::theme::Surface::WINDOW
+        };
+        let colors = t.input_colors_on(on);
         let input = cx.new(|cx| {
             let mut input = TextInput::new(tab.untitled().to_owned(), false, colors, cx);
             input.set_text(current, cx);
@@ -105,14 +113,79 @@ impl Shell {
 }
 
 impl Shell {
+    /// The Active tab's index when a Tab with a Session is in front in the Main area: none with
+    /// no Tab, a Files tab in front, or Settings open.
+    pub(super) fn active_session_tab(&self) -> Option<usize> {
+        if self.in_settings() {
+            return None;
+        }
+        self.tabs
+            .active_tab()
+            .is_some_and(|tab| tab.session().is_some())
+            .then(|| self.tabs.active())
+    }
+
+    /// Where a popover opened from the menu bar or a chord is anchored: the Main area's top-left
+    /// corner, a popover margin in from its edges. The popover snaps to the window's own margin
+    /// where it is drawn.
+    pub(super) fn main_area_popover_origin(&self) -> Point<Pixels> {
+        let x = if self.settings.sidebar_collapsed {
+            POPOVER_MARGIN
+        } else {
+            self.settings.sidebar_width + POPOVER_MARGIN
+        };
+        point(px(x), px(crate::theme::TITLEBAR_HEIGHT + POPOVER_MARGIN))
+    }
+
+    pub(super) fn rename_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        self.start_rename(self.tabs.active(), window, cx);
+    }
+
+    pub(super) fn toggle_active_logging(&mut self, cx: &mut Context<Self>) {
+        let Some(ix) = self.active_session_tab() else {
+            return;
+        };
+        let logging = self.tabs[ix]
+            .session()
+            .is_some_and(|session| session.read(cx).is_logging());
+        if logging {
+            self.stop_logging(ix, cx);
+        } else {
+            self.start_logging(ix, cx);
+        }
+    }
+
+    /// The folder "log every session" writes to when a Session opens now: the window's, while the
+    /// setting is on. With no folder to write in it says so in the log and writes nothing.
+    pub(super) fn auto_log_in(&self) -> Option<std::path::PathBuf> {
+        if !self.settings.log_sessions {
+            return None;
+        }
+        if self.outside.session_logs.is_none() {
+            tracing::warn!(
+                reason = "no home directory for the log",
+                "session_log_start_failed"
+            );
+        }
+        self.outside.session_logs.clone()
+    }
+
     pub(crate) fn start_logging(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(session) = self.tabs.get(ix).and_then(|t| t.session().cloned()) else {
             return;
         };
-        match session.update(cx, |s, cx| {
+        let dir = self.outside.session_logs.clone();
+        let result = session.update(cx, |s, cx| {
             cx.notify();
-            s.start_logging()
-        }) {
+            match dir {
+                Some(dir) => s.start_logging_in(&dir),
+                None => Err(std::io::Error::other("no home directory for the log")),
+            }
+        });
+        match result {
             // The file name, not the full path (it ran past the Alert), and a way to find it.
             Ok(path) => {
                 let name = path
@@ -145,7 +218,7 @@ impl Shell {
     }
 
     /// Reopens the last run's tabs: connections wait for Enter. A host that is gone from the
-    /// lists is skipped.
+    /// lists is reopened at its name read as an address, and skipped when it does not read as one.
     pub(crate) fn restore_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.settings.reopen_tabs {
             return;
@@ -158,14 +231,10 @@ impl Shell {
             let SavedKind::Ssh { alias } = &saved_tab.kind else {
                 continue;
             };
-            let spec = match Self::saved(cx).hosts().iter().find(|h| &h.alias == alias) {
-                Some(host) => ConnectSpec::from_host_entry(host),
-                None => ConnectSpec::parse(alias),
-            };
-            match spec {
+            match self.spec_for(alias, cx) {
                 Ok(spec) => {
                     let pane = self.make_pane(Launch::SshIdle(spec), alias, window, cx);
-                    reopened.push((alias.clone(), saved_tab.title.clone(), pane));
+                    reopened.push((saved_tab.title.clone(), pane));
                 }
                 Err(e) => tracing::warn!(alias, error = %e, "tab_restore_skipped"),
             }

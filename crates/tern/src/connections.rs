@@ -70,14 +70,9 @@ pub struct Connection {
 pub const DEFAULT_KEEP_ALIVE: u32 = 30;
 
 impl Connection {
-    /// The connection as a host entry, so it connects and lists like a `~/.ssh/config` host.
-    /// A jump host named after another connection is not resolved here; see [`Self::entry_in`].
-    pub fn entry(&self) -> HostEntry {
-        self.entry_in(&[])
-    }
-
-    /// Like [`Self::entry`], with jump hosts that name a saved connection in `all` resolved to
-    /// that connection's address, user and key.
+    /// The connection as a host entry, so it connects and lists like a `~/.ssh/config` host,
+    /// with jump hosts that name a saved connection in `all` resolved to that connection's
+    /// address, user and key.
     pub fn entry_in(&self, all: &[Connection]) -> HostEntry {
         // A hop that cannot be read keeps its text with port 0, so the connection fails naming
         // it rather than skipping the hop and going direct (as tern-ssh does for ssh_config).
@@ -302,6 +297,14 @@ pub fn parse_tags(text: &str) -> Vec<String> {
     tags
 }
 
+/// The group as typed: trimmed, none when blank. What the form saves and what it says of the
+/// Host while it is typed are read by this one rule.
+pub fn typed_group(text: &str) -> Option<String> {
+    Some(text.trim())
+        .filter(|g| !g.is_empty())
+        .map(str::to_owned)
+}
+
 /// Where a host dragged in the sidebar lands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Spot {
@@ -411,9 +414,7 @@ pub fn validate(draft: &Draft, others: &[&str], all: &[Connection]) -> Result<Co
         port,
         user: user.to_owned(),
         identity_file,
-        group: Some(draft.group.trim())
-            .filter(|g| !g.is_empty())
-            .map(str::to_owned),
+        group: typed_group(&draft.group),
         tags: parse_tags(&draft.tags),
         proxy_command: None,
         vault_key,

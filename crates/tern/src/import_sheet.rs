@@ -3,6 +3,8 @@
 //! copy of the checked ones into `hosts.json` through [`SavedConnections`]. There is no link
 //! back: later edits to `~/.ssh/config` do not reach tern, and tern never writes that file.
 
+use crate::theme::surface::{Fill, Surface, Text};
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
@@ -12,6 +14,7 @@ use gpui::{
 use tern_ssh::HostEntry;
 
 use crate::connections::Connection;
+use crate::host_description::HostDescription;
 use crate::hover::HoverFade as _;
 use crate::picker;
 use crate::saved_connections::{Origin, SavedConnections};
@@ -142,13 +145,24 @@ impl Render for ImportSheet {
                     .flex()
                     .justify_center()
                     .text_sm()
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child("No hosts found in ~/.ssh/config"),
             );
         }
         for (ix, r) in self.rows.iter().enumerate() {
             let off = r.imported;
             let on = r.checked && !off;
+            // Only in `~/.ssh/config`: no Saved connection, so no group, tags or prod.
+            let host = HostDescription::unsaved(
+                &r.host.alias,
+                r.host.user.as_deref(),
+                &r.host.host_name,
+                r.host.port,
+                None,
+            );
+            // A row's address is asked on each surface the row is drawn on; the name is the
+            // sheet's own main text, asked on the popup.
+            let row_surfaces = import_row_surfaces(off);
             list = list.child(
                 div()
                     .id(("import-row", ix))
@@ -175,14 +189,16 @@ impl Render for ImportSheet {
                             .rounded(px(4.))
                             .border_1()
                             .border_color(if on { t.accent } else { t.border })
-                            .when(on, |el| el.bg(t.accent))
+                            .when(on, |el| el.bg(t.layer(Fill::Accent)))
                             .when(off, |el| el.opacity(0.4)),
                     )
                     .child(
                         div()
                             .text_sm()
-                            .when(off, |el| el.text_color(t.faint))
-                            .child(SharedString::from(r.host.alias.clone())),
+                            .when(off, |el| {
+                                el.text_color(t.text_on(Text::Secondary, Surface::POPUP))
+                            })
+                            .child(SharedString::from(host.name)),
                     )
                     .child(
                         div()
@@ -190,11 +206,11 @@ impl Render for ImportSheet {
                             .min_w_0()
                             .truncate()
                             .text_xs()
-                            .text_color(t.muted)
+                            .text_color(t.text_on_each(Text::Muted, row_surfaces))
                             .child(SharedString::from(if off {
                                 "Already in tern".to_owned()
                             } else {
-                                crate::sidebar::address(&r.host)
+                                host.address
                             })),
                     ),
             );
@@ -213,7 +229,7 @@ impl Render for ImportSheet {
             .border_1()
             .border_color(t.border)
             .bg(t.popup)
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .on_key_down(cx.listener(Self::on_key_down))
             .child(
                 div()
@@ -297,6 +313,13 @@ fn to_import(rows: &[Row], local_user: &str) -> Vec<Connection> {
         .collect()
 }
 
+/// What an import row is drawn on: a row that can be picked, on the popup and on the hover fill
+/// under the pointer; a row already in tern, on the popup only.
+fn import_row_surfaces(off: bool) -> &'static [Surface] {
+    const PICKABLE: [Surface; 2] = [Surface::POPUP, Surface::POPUP_FIELD];
+    if off { &[Surface::POPUP] } else { &PICKABLE }
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
@@ -307,10 +330,25 @@ mod tests {
     use gpui::{AnyWindowHandle, Focusable as _, TestAppContext, VisualTestContext, WindowHandle};
     use tern_ssh::HostEntry;
 
-    use super::{ImportSheet, ImportSheetEvent};
+    use super::{ImportSheet, ImportSheetEvent, Text, import_row_surfaces};
     use crate::connections::Connection;
     use crate::saved_connections::{CatalogChanged, SavedConnections};
     use crate::theme::Theme;
+    use crate::theme::tests::{every_look, ratio_on};
+
+    #[test]
+    fn an_import_rows_address_holds_at_rest_and_under_the_pointer() {
+        for t in every_look() {
+            for off in [true, false] {
+                let surfaces = import_row_surfaces(off);
+                let address = t.text_on_each(Text::Muted, surfaces);
+                for &on in surfaces {
+                    let r = ratio_on(&t, address, on);
+                    assert!(r >= 4.5, "{:?} off {off} {on:?}: {r:.2}", t.look());
+                }
+            }
+        }
+    }
 
     fn entry(alias: &str, user: Option<&str>) -> HostEntry {
         HostEntry {

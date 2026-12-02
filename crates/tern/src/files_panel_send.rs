@@ -4,6 +4,8 @@
 //! which reads from one connection and writes to the other, so nothing lands on the Mac's disk
 //! on the way. A target pane's SFTP channel is opened on demand, on that pane's own connection.
 
+use crate::theme::surface::{Fill, Ground, Mark, Surface, Text};
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -248,6 +250,8 @@ impl FilesPanel {
         };
         let here = self.model.dir().map(|d| d.cwd.as_str());
         let targets = self.model.send_targets(here);
+        // A row takes the active fill under the pointer: its texts hold at rest and there.
+        let row_surface = Surface::on(Ground::Popup, Fill::Active);
         let item =
             |id: (&'static str, usize), glyph: &'static str, host: String, folder: String| {
                 div()
@@ -262,9 +266,14 @@ impl FilesPanel {
                     .hover_fade(
                         format!("{}-{}", id.0, id.1),
                         gpui::transparent_black(),
-                        t.row_active,
+                        t.layer(Fill::Active),
                     )
-                    .child(icon(glyph).size(px(16.)).flex_none().text_color(t.muted))
+                    .child(
+                        icon(glyph)
+                            .size(px(16.))
+                            .flex_none()
+                            .text_color(t.mark_on_hover(Mark::Icon, Surface::POPUP, row_surface)),
+                    )
                     .child(
                         div()
                             .min_w_0()
@@ -273,7 +282,11 @@ impl FilesPanel {
                             .child(
                                 div()
                                     .text_size(px(11.))
-                                    .text_color(t.faint)
+                                    .text_color(t.text_on_hover(
+                                        Text::Secondary,
+                                        Surface::POPUP,
+                                        row_surface,
+                                    ))
                                     .truncate()
                                     .child(SharedString::from(folder)),
                             ),
@@ -296,7 +309,7 @@ impl FilesPanel {
             .bg(t.popup)
             .shadow_lg()
             .text_size(px(13.))
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_send_menu(cx)))
             .child(
                 div()
@@ -304,7 +317,7 @@ impl FilesPanel {
                     .pt(px(4.))
                     .pb(px(2.))
                     .text_size(px(11.))
-                    .text_color(t.faint)
+                    .text_color(t.text_on(Text::Secondary, Surface::POPUP))
                     .truncate()
                     .child(SharedString::from(format!(
                         "{} {what} to",
@@ -317,7 +330,7 @@ impl FilesPanel {
                     .px(px(8.))
                     .py(px(6.))
                     .text_size(px(12.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child("No other pane is connected"),
             );
         }
@@ -358,14 +371,14 @@ impl FilesPanel {
                     .gap(px(8.))
                     .cursor_pointer()
                     .text_size(px(12.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(m) = this.send_menu.as_mut() {
                             m.moving = !m.moving;
                             cx.notify();
                         }
                     }))
-                    .child(tick_box(moving, 12., &t))
+                    .child(tick_box(moving, 12., &t, &[Surface::POPUP]))
                     // Wraps rather than run past the menu's edge on a long host name.
                     .child(div().flex_1().min_w_0().child(SharedString::from(format!(
                         "Move (remove from {} after)",
@@ -386,7 +399,26 @@ impl FilesPanel {
 }
 
 /// The button that opens Send to…, over the row's end while the row is hovered or picked. It
-/// floats, on the row's own colour, so Size and Modified stay under their titles.
+/// floats, on the row's own colour, so Size and Modified stay under their titles: its fill is
+/// laid over the row's, and the active fill over the row's under the pointer.
+/// What the Send to… button is drawn on, at rest and under the pointer (its own fill gives way
+/// to the pointed one): on a picked row, the active fill over the row's, then ink at 0.16 over
+/// the row's; on a row under the pointer, the hover fill over the row's, then the active fill.
+fn send_surfaces(selected: bool) -> (Surface, Surface) {
+    let on = |fill| Surface::on(Ground::Terminal, fill);
+    if selected {
+        (on(Fill::Badge), on(Fill::ControlOnActive))
+    } else {
+        (on(Fill::DoubleHover), on(Fill::HoverBadge))
+    }
+}
+
+/// The button's arrow: the icon colour, at rest and under the pointer.
+fn send_icon(t: &crate::theme::Theme, selected: bool) -> gpui::Hsla {
+    let (rest, pointed) = send_surfaces(selected);
+    t.mark_on_hover(Mark::Icon, rest, pointed)
+}
+
 pub(crate) fn send_button(
     ix: usize,
     selected: bool,
@@ -394,6 +426,8 @@ pub(crate) fn send_button(
     cx: &mut Context<FilesPanel>,
 ) -> gpui::Stateful<gpui::Div> {
     use crate::hover::Accessible as _;
+    let (rest, pointed) = send_surfaces(selected);
+    let t = *t;
     div()
         .id(("files-panel-send", ix))
         .absolute()
@@ -404,13 +438,13 @@ pub(crate) fn send_button(
         .items_center()
         .justify_center()
         .rounded(px(5.))
-        .bg(if selected { t.row_active } else { t.row_hover })
-        .hover(|s| s.bg(t.border))
-        .icon_button("Send to\u{2026}", t)
+        .bg(t.layer(rest.fill))
+        .hover(move |s| s.bg(t.layer(pointed.fill)))
+        .icon_button("Send to\u{2026}", &t)
         .child(
             icon(icons::ARROW_UP)
                 .size(px(13.))
-                .text_color(t.muted)
+                .text_color(send_icon(&t, selected))
                 // Solar's arrow-up, turned to point right: the arrow-right of the same set.
                 .with_transformation(gpui::Transformation::rotate(gpui::radians(
                     std::f32::consts::FRAC_PI_2,
@@ -485,6 +519,27 @@ mod tests {
         assert_eq!(jobs[1].item.name, "logs");
         let copies = send_jobs(&host, vec![entry("a", false)], &mac, "/", false);
         assert!(!copies[0].moving);
+    }
+
+    #[test]
+    fn the_send_buttons_fill_answers_the_pointer_and_its_icon_holds_picked_or_not() {
+        use crate::theme::tests::{every_look, ratio_on, rgb_u32};
+        for t in every_look() {
+            for selected in [true, false] {
+                let (rest, pointed) = send_surfaces(selected);
+                assert_ne!(
+                    rgb_u32(t.fill(rest)),
+                    rgb_u32(t.fill(pointed)),
+                    "{:?} picked {selected}",
+                    t.look()
+                );
+                let icon = send_icon(&t, selected);
+                for on in [rest, pointed] {
+                    let r = ratio_on(&t, icon, on);
+                    assert!(r >= 3.0, "{:?} {on:?}: {r:.2}", t.look());
+                }
+            }
+        }
     }
 
     #[test]

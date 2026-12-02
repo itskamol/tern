@@ -125,6 +125,9 @@ impl Keymap {
     }
 
     fn refusal_on(&self, id: ShortcutId, combo: &str, mac: bool) -> Option<String> {
+        if combo.is_empty() {
+            return None;
+        }
         if reserved_on(combo, mac) {
             return Some(format!(
                 "{} is one of tern's fixed shortcuts",
@@ -269,6 +272,7 @@ pub fn primary_hint(key: &str) -> String {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::commands::COMMANDS;
 
     #[test]
     fn recording_needs_a_modifier_and_orders_it() {
@@ -450,7 +454,11 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for cmd in crate::commands::rebindable() {
             let combo = cmd.default_combo();
-            assert!(seen.insert(combo), "{:?} repeats a chord", cmd.id);
+            assert!(
+                combo.is_empty() || seen.insert(combo),
+                "{:?} repeats a chord",
+                cmd.id
+            );
             assert!(
                 !reserved_on(combo, cfg!(target_os = "macos")),
                 "{:?} is reserved",
@@ -472,7 +480,10 @@ mod tests {
             let mut seen = std::collections::BTreeSet::new();
             for cmd in crate::commands::rebindable() {
                 let combo = cmd.default_combo_on(mac);
-                assert!(seen.insert(combo), "{combo} is bound twice");
+                assert!(
+                    combo.is_empty() || seen.insert(combo),
+                    "{combo} is bound twice"
+                );
                 assert!(!reserved_on(combo, mac), "{combo} is reserved");
             }
         }
@@ -502,17 +513,25 @@ mod tests {
     #[test]
     fn every_default_binds() {
         let k = Keymap::default();
-        let expected_count = crate::commands::rebindable().count();
+        let expected_count = crate::commands::rebindable()
+            .filter(|cmd| cmd.has_default_on(cfg!(target_os = "macos")))
+            .count();
         let bindings = k.bindings();
         assert_eq!(bindings.len(), expected_count);
         let bound_actions: Vec<&str> = bindings.iter().map(|b| b.action().name()).collect();
         let table_actions: Vec<&str> = crate::commands::rebindable()
+            .filter(|cmd| cmd.has_default_on(cfg!(target_os = "macos")))
             .filter_map(|cmd| Some((cmd.action?)().name()))
             .collect();
         assert_eq!(bound_actions, table_actions);
         let mut k2 = Keymap::default();
         k2.set(ShortcutId::CloseTab, "");
         assert_eq!(k2.bindings().len(), expected_count - 1);
+        k2.set(ShortcutId::PortForwards, "cmd-shift-p");
+        assert_eq!(k2.bindings().len(), expected_count);
+        assert!(k2.refusal(ShortcutId::Theme, "").is_none());
+        k2.set(ShortcutId::PortForwards, "");
+        assert!(k2.is_default(ShortcutId::PortForwards));
     }
 
     /// The fixed chords of each platform as they were before the command table listed them:
@@ -592,5 +611,59 @@ mod tests {
         k.set(ShortcutId::ToggleSidebar, "cmd-\\");
         k.save(dir.path()).unwrap();
         assert_eq!(Keymap::load(dir.path()), k);
+    }
+
+    #[test]
+    fn keyboard_document_matches_command_defaults() {
+        let document = include_str!("../../../docs/keyboard.md");
+        let (_, table) = document
+            .split_once("| Action | macOS | Windows / Linux |\n")
+            .unwrap();
+        let documented: Vec<_> = table
+            .lines()
+            .skip(1)
+            .take_while(|line| line.starts_with('|'))
+            .collect();
+        let defaults: Vec<_> = COMMANDS
+            .iter()
+            .filter(|command| command.has_default_on(true) || command.has_default_on(false))
+            .map(|command| {
+                let mac = badge_for(command.default_combo_on(true), true).replace('\\', "\\\\");
+                let other = badge_for(command.default_combo_on(false), false).replace('\\', "\\\\");
+                format!("| {} | {mac} | {other} |", command.label)
+            })
+            .collect();
+        assert_eq!(documented, defaults);
+    }
+
+    #[test]
+    fn the_five_commands_the_keyboard_document_says_have_no_default_have_none() {
+        let five = [
+            ShortcutId::PortForwards,
+            ShortcutId::BroadcastInput,
+            ShortcutId::SessionLogging,
+            ShortcutId::RenameTab,
+            ShortcutId::Theme,
+        ];
+        let labels: Vec<_> = COMMANDS
+            .iter()
+            .filter(|command| five.contains(&command.id))
+            .map(|command| {
+                assert!(
+                    !command.has_default_on(true) && !command.has_default_on(false),
+                    "{} has a default",
+                    command.label
+                );
+                command.label
+            })
+            .collect();
+        assert_eq!(labels.len(), five.len());
+        let (last, first) = labels.split_last().unwrap();
+        let sentence = format!("{} and {last} have no default chord", first.join(", "));
+        let document = include_str!("../../../docs/keyboard.md");
+        assert!(
+            document.contains(&sentence),
+            "the document says: {sentence}"
+        );
     }
 }

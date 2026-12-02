@@ -1,9 +1,12 @@
 //! The connection form's collapsed "Advanced" section, and the rule for when it opens by itself.
 
+use crate::theme::Theme;
+use crate::theme::surface::{Fill, Mark, Status, Surface, Text};
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    Transformation, div, percentage, px,
+    Context, Hsla, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled, Transformation, div, percentage, px,
 };
 
 use super::{ConnectionForm, FORWARD_HINT, row};
@@ -14,6 +17,20 @@ use crate::settings_widgets::toggle;
 use crate::shell::Shell;
 use crate::text_input::TextInput;
 use gpui::{AppContext as _, Focusable as _, Window};
+
+/// A control of the form that takes the hover fill under the pointer (the Advanced header,
+/// + Add, a forward's ×): on the popup at rest, and on the hover fill there.
+const CONTROL: [Surface; 2] = [Surface::POPUP, Surface::POPUP_FIELD];
+
+/// `text` on a control of the form, at rest and under the pointer.
+fn control_text(t: &Theme, text: Text) -> Hsla {
+    t.text_on_each(text, &CONTROL)
+}
+
+/// The Advanced header's chevron, at rest and under the pointer: a mark, faint.
+fn chevron(t: &Theme) -> Hsla {
+    t.mark_on_each(Mark::Faint, &CONTROL)
+}
 
 /// True when a connection has any advanced value set, so editing it never hides one.
 pub(super) fn in_use(c: &Connection) -> bool {
@@ -30,7 +47,9 @@ pub(super) fn in_use(c: &Connection) -> bool {
 impl Shell {
     /// A blank port-forward row, focused.
     pub(super) fn add_forward_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let colors = self.theme.input_colors();
+        let colors = self
+            .theme
+            .input_colors_on(crate::theme::Surface::POPUP_FIELD);
         let input = cx.new(|cx| TextInput::new(FORWARD_HINT.to_owned(), false, colors, cx));
         window.focus(&input.focus_handle(cx), cx);
         if let Some(form) = self.form.as_mut() {
@@ -57,7 +76,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = &self.theme;
-        let faint = t.secondary();
+        // The header's word, at rest and under the pointer's hover fill.
+        let word = control_text(t, Text::Secondary);
         let open = form.advanced_open;
         let header = div()
             .id("form-advanced")
@@ -78,14 +98,14 @@ impl Shell {
             .child(
                 icon(icons::CHEVRON_RIGHT)
                     .size(px(12.))
-                    .text_color(faint)
+                    .text_color(chevron(t))
                     .with_transformation(Transformation::rotate(percentage(if open {
                         0.25
                     } else {
                         0.
                     }))),
             )
-            .child(div().text_size(px(12.)).text_color(faint).child("Advanced"));
+            .child(div().text_size(px(12.)).text_color(word).child("Advanced"));
         div()
             .flex()
             .flex_col()
@@ -138,7 +158,12 @@ impl Shell {
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_xs().text_color(t.muted).child("Port forwards"))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(t.text_on(Text::Muted, Surface::POPUP))
+                        .child("Port forwards"),
+                )
                 .child(
                     div()
                         .id("form-add-forward")
@@ -146,9 +171,9 @@ impl Shell {
                         .py(px(2.))
                         .rounded(px(6.))
                         .text_xs()
-                        .text_color(t.accent)
+                        .text_color(control_text(t, Text::Plain(Status::Accent)))
                         .cursor_pointer()
-                        .hover(|s| s.bg(t.row_hover))
+                        .hover(|s| s.bg(t.layer(Fill::Hover)))
                         .on_click(
                             cx.listener(|shell, _, window, cx| shell.add_forward_row(window, cx)),
                         )
@@ -187,9 +212,9 @@ impl Shell {
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(6.))
-                                .text_color(t.muted)
+                                .text_color(control_text(t, Text::Muted))
                                 .cursor_pointer()
-                                .hover(|s| s.bg(t.row_hover))
+                                .hover(|s| s.bg(t.layer(Fill::Hover)))
                                 .on_click(cx.listener(move |shell, _, _, cx| {
                                     shell.remove_forward_row(ix, cx)
                                 }))
@@ -204,6 +229,38 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::tests::{every_look, ratio_on};
+
+    #[test]
+    fn the_forms_controls_hold_at_rest_and_under_the_pointer() {
+        for t in every_look() {
+            for text in [Text::Secondary, Text::Plain(Status::Accent), Text::Muted] {
+                for on in CONTROL {
+                    let r = ratio_on(&t, control_text(&t, text), on);
+                    assert!(r >= 4.5, "{:?} {text:?} on {on:?}: {r:.2}", t.look());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_advanced_chevron_is_the_faint_mark_at_rest_and_under_the_pointer() {
+        use crate::theme::tests::rgb_u32;
+        for t in every_look() {
+            let faint = match (t.light, t.increase_contrast) {
+                (true, false) => 0x797981,
+                (false, false) => 0x85858a,
+                // Increase contrast makes the faint mark the icon colour.
+                (true, true) => 0x62626a,
+                (false, true) => 0xa9a9ae,
+            };
+            assert_eq!(rgb_u32(chevron(&t)), faint, "{:?}", t.look());
+            for on in CONTROL {
+                let r = ratio_on(&t, chevron(&t), on);
+                assert!(r >= 3.0, "{:?} on {on:?}: {r:.2}", t.look());
+            }
+        }
+    }
 
     fn plain() -> Connection {
         Connection {

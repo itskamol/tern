@@ -15,9 +15,13 @@ use gpui::{
 #[cfg(target_os = "macos")]
 use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 
+use crate::command_button::CommandButton as _;
 use crate::hover::{Accessible as _, HoverFade as _};
 use crate::settings::{SIDEBAR_MAX, SIDEBAR_MIN};
-use crate::theme::{SPACE_SM, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD, Theme, titlebar_content_start};
+use crate::theme::surface::Fill;
+use crate::theme::{
+    Mark, SPACE_SM, Surface, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD, Text, Theme, titlebar_content_start,
+};
 
 actions!(
     tern,
@@ -124,6 +128,8 @@ pub fn render_titlebar(
     activity: Activity,
     cx: &mut gpui::Context<crate::shell::Shell>,
 ) -> impl IntoElement {
+    // The titlebar's icons, on the window colour and on a control under the pointer alike.
+    let icon = t.mark_on(Mark::Icon, Surface::WINDOW);
     div()
         .h(px(TITLEBAR_HEIGHT))
         .flex_none()
@@ -140,18 +146,18 @@ pub fn render_titlebar(
                 .gap(px(2.))
                 .child(
                     control("toggle-sidebar", t)
-                        .icon_button("Toggle sidebar", t)
+                        .command_button(crate::commands::ShortcutId::ToggleSidebar, t)
                         .on_click(cx.listener(|s, _, _, cx| s.toggle_sidebar(cx)))
-                        .child(crate::icons::sidebar_glyph(sidebar_open, 16., t.muted)),
+                        .child(crate::icons::sidebar_glyph(sidebar_open, 16., icon)),
                 )
                 .child(
                     control("find-host", t)
-                        .icon_button("New tab: find a host", t)
+                        .command_button(crate::commands::ShortcutId::HostPicker, t)
                         .on_click(cx.listener(|s, _, w, cx| s.toggle_picker(w, cx)))
                         .child(
                             crate::icons::icon(crate::icons::PLUS)
                                 .size(px(16.))
-                                .text_color(t.muted),
+                                .text_color(icon),
                         ),
                 ),
         )
@@ -174,7 +180,7 @@ pub fn render_titlebar(
                     .max_w(px(crate::settings::SIDEBAR_DEFAULT))
                     .truncate()
                     .text_size(px(crate::statusline::TEXT_SIZE))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::WINDOW))
                     .child(text),
             )
         })
@@ -182,7 +188,7 @@ pub fn render_titlebar(
             control("activity", t)
                 .icon_button("Activity", t)
                 // Held at the control's own hover tint while its list is open.
-                .when(activity.open, |el| el.bg(t.ink(0.11)))
+                .when(activity.open, |el| el.bg(t.layer(Fill::Control)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|s, e: &gpui::MouseDownEvent, _, _| s.activity_button_down(e)),
@@ -191,7 +197,7 @@ pub fn render_titlebar(
                 .child(
                     crate::icons::icon(crate::icons::INFO)
                         .size(px(16.))
-                        .text_color(t.muted),
+                        .text_color(icon),
                 ),
         )
 }
@@ -208,7 +214,7 @@ pub(crate) fn control(id: &'static str, t: &Theme) -> gpui::Stateful<gpui::Div> 
         .hover_fade(
             format!("titlebar-{id}"),
             gpui::transparent_black(),
-            t.ink(0.11),
+            t.layer(Fill::Control),
         )
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -342,6 +348,7 @@ mod tests {
                 "Bigger Text | tern::IncreaseFontSize | cmd-= | -",
                 "Smaller Text | tern::DecreaseFontSize | cmd-- | -",
                 "Actual Size | tern::ResetFontSize | cmd-0 | -",
+                "Theme… | tern::OpenThemePicker |  | -",
                 "-",
                 "Enter Full Screen | tern::ToggleFullScreen | ctrl-cmd-f | -",
             ],
@@ -364,6 +371,11 @@ mod tests {
                 "-",
                 "Snippets… | tern::ToggleSnippets | cmd-shift-s | -",
                 "Fill Password | tern::FillPassword | cmd-\\ | -",
+                "Port Forwards… | tern::OpenPortForwards |  | -",
+                "Start or Stop Broadcasting… | tern::ToggleBroadcast |  | -",
+                "Start or Stop Logging | tern::ToggleSessionLogging |  | -",
+                "-",
+                "Rename Tab… | tern::RenameTab |  | -",
             ],
         ),
         (

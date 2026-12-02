@@ -57,9 +57,12 @@ while IFS= read -r f; do
   fi
 done < <(find crates -name '*.rs' -not -path '*/tests/*' -not -name '*_tests.rs')
 
-# 6-9. A test's wait on accept() is bounded, no test names the real home folder, a type
-#    holding a secret does not derive Debug, and the feature that seals cheaply (tern-vault's
-#    `cheap-seals`) is turned on only by a dev-dependency: scripts/check-craft.py states each rule.
+# 6-10. A test's wait on accept() is bounded, no test names the real home folder, a type
+#    holding a secret does not derive Debug, the feature that seals cheaply (tern-vault's
+#    `cheap-seals`) is turned on only by a dev-dependency, and no text colour is given an
+#    opacity at a draw site: scripts/check-craft.py states each rule.
 python3 scripts/check-craft.py || fail=1
+# Rule 10 finds each break its samples mark, and no other (scripts/craft-fixtures/).
+python3 scripts/check-craft.py --self-test || fail=1
 
 exit $fail

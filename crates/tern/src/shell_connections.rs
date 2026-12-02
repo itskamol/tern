@@ -9,6 +9,7 @@ use tern_vault::{Key, Vault};
 use super::vault_ui::VaultUnlockFields;
 use super::{Alert, Shell};
 use crate::connections::{self, Connection, DEFAULT_KEEP_ALIVE, Draft};
+use crate::host_description::marks_prod;
 use crate::keeper::{Answer, Keeper, Typed};
 use crate::session::Session;
 use crate::text_input::TextInput;
@@ -19,7 +20,7 @@ mod advanced;
 mod view;
 
 pub(super) use view::row;
-pub(crate) use view::{action_button, button, note};
+pub(crate) use view::{action_button, button, button_on, note};
 
 /// Space kept free around the form sheet, per side.
 const FORM_MARGIN: f32 = 24.;
@@ -77,6 +78,15 @@ impl ConnectionForm {
         self.name.focus_handle(cx)
     }
 
+    /// Whether what is typed in the Group and Tags fields makes the Host prod, as the sidebar
+    /// will say it once saved.
+    fn is_prod(&self, cx: &gpui::App) -> bool {
+        marks_prod(
+            connections::typed_group(&read(&self.group, cx)).as_deref(),
+            &connections::parse_tags(&read(&self.tags, cx)),
+        )
+    }
+
     fn fields(&self) -> Vec<&Entity<TextInput>> {
         let mut all = vec![
             &self.name,
@@ -118,7 +128,7 @@ impl Shell {
             return;
         }
         let t = self.theme;
-        let colors = t.input_colors();
+        let colors = t.input_colors_on(crate::theme::Surface::POPUP_FIELD);
         let unlock = VaultUnlockFields::new(colors, cx);
         let mut field = |placeholder: &str, masked: bool, value: String| {
             cx.new(|cx| {
@@ -536,5 +546,52 @@ mod keychain_tests {
     fn only_a_typed_password_makes_the_form_ask_the_keychain() {
         assert!(!wants_keychain(""));
         assert!(wants_keychain("x"));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    //! The connection form's own idea of prod: it follows what is typed, before anything is saved.
+
+    use crate::connections::Connection;
+    use crate::shell::testing::TestShell;
+
+    /// Whether the form, once `group` and `tags` are typed into its fields, says its Host is prod.
+    fn says_prod(group: &str, tags: &str) -> bool {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = TestShell::open(dir.path());
+        shell.update(|s, window, cx| {
+            let draft = Connection {
+                name: "web".into(),
+                host: "10.0.0.5".into(),
+                port: 22,
+                user: "deploy".into(),
+                ..Connection::default()
+            };
+            s.open_form(None, Some(draft), window, cx);
+            let form = s.form.as_ref().unwrap();
+            form.group
+                .update(cx, |i, cx| i.set_text(group.to_owned(), cx));
+            form.tags
+                .update(cx, |i, cx| i.set_text(tags.to_owned(), cx));
+            s.form.as_ref().unwrap().is_prod(cx)
+        })
+    }
+
+    #[test]
+    fn the_form_says_prod_as_soon_as_a_tag_or_the_group_typed_makes_the_host_one() {
+        assert!(!says_prod("", ""));
+        assert!(says_prod("", "eu, prod"));
+        assert!(says_prod("", "Production"));
+        assert!(says_prod("PROD", ""));
+        assert!(says_prod("  production ", "eu"));
+    }
+
+    #[test]
+    fn the_form_does_not_say_prod_for_a_name_that_only_contains_it() {
+        assert!(!says_prod("", "preprod, prod-eu"));
+        assert!(!says_prod("preprod", "eu"));
+        assert!(!says_prod("staging", ""));
     }
 }

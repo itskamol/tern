@@ -370,6 +370,20 @@ impl ConnectSpec {
     pub fn parse(target: &str) -> Result<Self> {
         parse_target(target, load_config().as_ref())
     }
+
+    /// [`Self::parse`] with no `~/.ssh/config` read: the target is `[user@]host[:port]` and
+    /// nothing else (a missing user is the local user name, as in `parse`).
+    ///
+    /// Public, not `cfg(test)`, because the tests that use it are another crate's: a `cfg(test)`
+    /// item of this crate is not compiled for them (`tern`'s `TestShell` reads addresses with it,
+    /// so that no window test reads the person's SSH config).
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::parse`].
+    pub fn parse_without_config(target: &str) -> Result<Self> {
+        parse_target(target, None)
+    }
 }
 
 #[cfg(test)]
@@ -409,6 +423,27 @@ mod tests {
             (s.user.as_str(), s.host.as_str(), s.port),
             ("alice", "example.com", 2200)
         );
+    }
+
+    #[test]
+    fn a_target_read_without_the_ssh_config_is_a_user_a_host_and_a_port() {
+        for (target, user, host, port) in [
+            ("alice@example.com:2200", "alice", "example.com", 2200),
+            ("alice@example.com", "alice", "example.com", 22),
+            ("u@[::1]:2200", "u", "::1", 2200),
+            ("u@::1", "u", "::1", 22),
+        ] {
+            let spec = ConnectSpec::parse_without_config(target).unwrap();
+            assert_eq!(
+                (spec.user.as_str(), spec.host.as_str(), spec.port),
+                (user, host, port),
+                "{target}"
+            );
+        }
+        assert!(matches!(
+            ConnectSpec::parse_without_config("h:0"),
+            Err(Error::InvalidPort(_))
+        ));
     }
 
     #[test]

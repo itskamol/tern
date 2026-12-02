@@ -5,23 +5,25 @@ use crate::hover::Accessible as _;
 use crate::hover::HoverFade as _;
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Action, Animation, AnimationExt, AnyElement, AppContext, Context, ElementId, Entity,
-    FontWeight, Hsla, InteractiveElement, IntoElement, KeyBinding, MouseButton, ParentElement,
-    Pixels, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
-    actions, div, pulsating_between, px,
+    Action, AnyElement, AppContext, Context, Entity, FontWeight, Hsla, InteractiveElement,
+    IntoElement, KeyBinding, MouseButton, ParentElement, Pixels, Render, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Window, actions, div, px,
 };
 
 use crate::files_panel_clip::DraggedRows;
+use crate::host_description::{said, shorten};
 use crate::icons::{self, icon};
 use crate::indicator::Dot;
+use crate::prod_mark;
 use crate::shell::Shell;
+use crate::status_dot;
 use crate::tab_set::Heading;
 use crate::text_input::TextInput;
-use crate::theme::{CONTROL_RADIUS, Theme};
+use crate::theme::surface::{Fill, Ground, Wash};
+use crate::theme::{CONTROL_RADIUS, Mark, Surface, Text, Theme};
 
 actions!(tern, [CloseTab, NextTab, PrevTab]);
 
@@ -59,9 +61,10 @@ pub fn bindings() -> Vec<KeyBinding> {
 
 /// What the strip needs to know about one tab.
 pub struct TabInfo {
-    pub alias: String,
     /// What the tab is called and how many other panes it holds.
     pub heading: Heading,
+    /// The focused pane's Host is prod: the `PROD` mark follows the title.
+    pub prod: bool,
     /// The session's output is being written to a file.
     pub logging: bool,
     /// Typing here, or receiving what is typed in another tab.
@@ -82,11 +85,24 @@ impl TabInfo {
         &self.heading.text
     }
 
-    /// The focused pane's dot: what the sidebar shows for the host.
+    /// The title as the strip draws it: cut once in the middle. A prod Tab keeps as many
+    /// characters; on a crowded strip the title's own box gives way before the mark does.
+    pub fn title(&self) -> String {
+        shorten(self.label(), TITLE_CHARS)
+    }
+
+    /// The focused pane's dot.
     pub fn dot(&self) -> Dot {
         self.dots.get(self.front).copied().unwrap_or(Dot::Idle)
     }
 }
+
+/// The narrowest a tab gets: dots, a few characters of title and the close mark.
+const MIN_WIDTH: f32 = 72.;
+/// The widest a tab gets: room for the 18 characters a title keeps.
+const MAX_WIDTH: f32 = 200.;
+/// How many characters a title keeps before the middle is cut.
+pub(crate) const TITLE_CHARS: usize = 18;
 
 /// A tab's dots from its panes, in order; a pane with no session (a Files tab) is idle.
 pub fn tab_dots(panes: impl IntoIterator<Item = Option<Dot>>) -> Vec<Dot> {
@@ -194,7 +210,7 @@ pub fn strip(
             .child(
                 icon(icons::CHEVRON_RIGHT)
                     .size(px(16.))
-                    .text_color(t.muted)
+                    .text_color(t.mark_on(Mark::Icon, Surface::WINDOW))
                     .with_transformation(gpui::Transformation::rotate(gpui::radians(
                         std::f32::consts::FRAC_PI_2,
                     ))),
@@ -260,8 +276,8 @@ fn pill_box(ix: usize) -> gpui::Stateful<gpui::Div> {
         .group("tab")
         .h(px(26.))
         .flex_shrink(1.)
-        .min_w(px(72.))
-        .max_w(px(200.))
+        .min_w(px(MIN_WIDTH))
+        .max_w(px(MAX_WIDTH))
         .pl(px(10.))
         .pr(px(4.))
         .flex()
@@ -276,14 +292,32 @@ fn tab_pill(
     t: &Theme,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
+    let tab_surface = Surface::on(
+        Ground::Window,
+        if active { Fill::Active } else { Fill::Hover },
+    );
+    let popup = Surface::on(Ground::Popup, Fill::None);
     let dragged = DraggedTab {
         ix,
-        label: SharedString::from(middle_ellipsis(tab.label(), 18)),
-        background: t.popup,
-        color: t.text,
+        label: SharedString::from(tab.title()),
+        background: t.fill(popup),
+        color: t.text_on(Text::Main, popup),
     };
-    let accent = t.accent;
+    // A Tab a dragged Tab or row would land on: muted cannot hold on the accent there, so its
+    // words and its close mark are main.
+    let drop_fill = t.layer(Fill::DropTarget);
+    let on_drop = t.text_on(Text::Main, Surface::on(Ground::Window, Fill::DropTarget));
     let renaming = tab.rename.clone();
+    // The close button lays the hover fill over the Tab's under its own pointer.
+    let close_under = Surface::on(
+        Ground::Window,
+        if active {
+            Fill::HoverOnActive
+        } else {
+            Fill::DoubleHover
+        },
+    );
+    let close_hover = t.text_on(Text::Main, close_under);
     pill_box(ix)
         .role(Role::Tab)
         .aria_label(tab_label(tab))
@@ -291,13 +325,23 @@ fn tab_pill(
         .rounded(px(CONTROL_RADIUS))
         .cursor_pointer()
         .text_sm()
-        .when(active, |el| el.bg(t.row_active).text_color(t.text))
+        // The mark is never cut, so a prod tab has its room on top of a Tab's, at the
+        // narrowest and at the widest.
+        .when(tab.prod, |el| {
+            el.min_w(px(MIN_WIDTH + prod_mark::room()))
+                .max_w(px(MAX_WIDTH + prod_mark::room()))
+        })
+        .when(active, |el| {
+            el.bg(t.layer(Fill::Active))
+                .text_color(t.text_on(Text::Main, tab_surface))
+        })
         .when(!active, |el| {
-            el.text_color(t.muted).hover_fade(
-                format!("tab-{ix}"),
-                gpui::transparent_black(),
-                t.row_hover,
-            )
+            el.text_color(t.text_on_hover(Text::Muted, Surface::WINDOW, tab_surface))
+                .hover_fade(
+                    format!("tab-{ix}"),
+                    gpui::transparent_black(),
+                    t.layer(Fill::Hover),
+                )
         })
         // A click on a tab must not also start a window drag from the titlebar.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -313,12 +357,12 @@ fn tab_pill(
             }
         }))
         .on_drag(dragged, |tab, _, _, cx| cx.new(|_| tab.clone()))
-        .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(accent.opacity(0.25)))
+        .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(drop_fill).text_color(on_drop))
         .on_drop(cx.listener(move |shell, from: &DraggedTab, window, cx| {
             shell.move_tab(from.ix, ix, window, cx)
         }))
         // Files panel rows dropped on a tab go to the pane focused in it.
-        .drag_over::<DraggedRows>(move |style, _, _, _| style.bg(accent.opacity(0.25)))
+        .drag_over::<DraggedRows>(move |style, _, _, _| style.bg(drop_fill).text_color(on_drop))
         .on_drop(cx.listener(move |shell, rows: &DraggedRows, window, cx| {
             shell.drop_rows_on_tab(ix, rows, window, cx)
         }))
@@ -333,7 +377,7 @@ fn tab_pill(
             MouseButton::Middle,
             cx.listener(move |shell, _, window, cx| shell.close_tab_at(ix, window, cx)),
         )
-        .child(pane_dots(ix, &tab.dots, t))
+        .child(pane_dots(ix, &tab.dots, active, t))
         .child(match renaming {
             Some(input) => div()
                 .flex_1()
@@ -348,43 +392,26 @@ fn tab_pill(
                 .min_w_0()
                 .truncate()
                 .when(active, |el| el.font_weight(FontWeight::MEDIUM))
-                .child(SharedString::from(middle_ellipsis(tab.label(), 18)))
+                .child(SharedString::from(tab.title()))
                 .into_any_element(),
         })
+        // After the title, which has already given up the room; never cut by the layout.
+        .when(tab.prod, |el| el.child(prod_mark::mark(t)))
         .when(tab.heading.others > 0, |el| {
-            el.child(badge(format!("+{}", tab.heading.others).into(), t))
+            el.child(badge(format!("+{}", tab.heading.others).into(), active, t))
         })
         // The tab's other panes are still there, out of sight.
-        .when(tab.zoomed, |el| el.child(badge("zoomed".into(), t)))
+        .when(tab.zoomed, |el| el.child(badge("zoomed".into(), active, t)))
         .when(tab.broadcast, |el| {
-            el.child(
-                div()
-                    .flex_none()
-                    .px(px(5.))
-                    .py(px(1.))
-                    .rounded(px(3.))
-                    .bg(t.accent.opacity(0.22))
-                    .text_color(t.accent)
-                    .text_size(px(10.))
-                    .child("BCAST"),
-            )
+            el.child(state_badge("BCAST", Wash::Broadcast, tab_surface, t))
         })
         .when(tab.logging, |el| {
-            el.child(
-                div()
-                    .flex_none()
-                    .px(px(5.))
-                    .py(px(1.))
-                    .rounded(px(3.))
-                    .bg(t.danger.opacity(0.18))
-                    .text_color(t.danger)
-                    .text_size(px(10.))
-                    .child("LOG"),
-            )
+            el.child(state_badge("LOG", Wash::Log, tab_surface, t))
         })
         .child(
             div()
                 .id(("close", ix))
+                // Not a command button: this closes the whole Tab, ⌘W closes one Pane of a split.
                 .icon_button("Close tab", t)
                 .size(px(20.))
                 .flex_none()
@@ -392,16 +419,18 @@ fn tab_pill(
                 .items_center()
                 .justify_center()
                 .rounded(px(5.))
-                .text_color(t.faint)
+                .text_color(t.mark_on(Mark::Faint, tab_surface))
                 .invisible()
                 .group_hover("tab", |s| s.visible())
                 .when(active, |el| el.visible())
                 .hover_fade(
                     format!("tab-close-{ix}"),
                     gpui::transparent_black(),
-                    t.row_hover,
+                    t.layer(close_under.fill),
                 )
-                .hover(|s| s.text_color(t.text))
+                .hover(move |s| s.text_color(close_hover))
+                .group_drag_over::<DraggedTab>("tab", move |s| s.text_color(on_drop))
+                .group_drag_over::<DraggedRows>("tab", move |s| s.text_color(on_drop))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     cx.stop_propagation();
@@ -409,6 +438,23 @@ fn tab_pill(
                 }))
                 .child("×"),
         )
+}
+
+/// A Tab's state word (BCAST, LOG) on its wash over the Tab's surface `on`.
+fn state_badge(word: &'static str, wash: Wash, on: Surface, t: &Theme) -> impl IntoElement {
+    let washed = Surface {
+        wash: Some(wash),
+        ..on
+    };
+    div()
+        .flex_none()
+        .px(px(5.))
+        .py(px(1.))
+        .rounded(px(3.))
+        .bg(t.wash(wash))
+        .text_color(t.text_on(Text::Main, washed))
+        .text_size(px(10.))
+        .child(word)
 }
 
 /// How a dot is said aloud; a host that is not connected has nothing to add.
@@ -434,7 +480,7 @@ fn tab_label(tab: &TabInfo) -> String {
         1 => format!("1{also} pane disconnected"),
         n => format!("{n}{also} panes disconnected"),
     };
-    let mut label = tab.label().to_owned();
+    let mut label = said(tab.label(), tab.prod);
     let more = format!("{} more panes", tab.heading.others);
     for (on, words) in [
         (tab.heading.others > 0, more.as_str()),
@@ -452,77 +498,73 @@ fn tab_label(tab: &TabInfo) -> String {
     label
 }
 
-/// zeron's `zeron-pulse` loader: 2.4 s, opacity 0.08 → 1.
-const PULSE: Duration = Duration::from_millis(2400);
+/// What a Tab's badge is drawn on: at rest, under the pointer, and under a drag that would land
+/// on its Tab, where the badge's active fill lies on the drop target.
+fn badge_surfaces(active: bool) -> [Surface; 3] {
+    let on = |fill| Surface::on(Ground::Window, fill);
+    if active {
+        [on(Fill::Badge), on(Fill::Badge), on(Fill::DropBadge)]
+    } else {
+        [on(Fill::Active), on(Fill::HoverBadge), on(Fill::DropBadge)]
+    }
+}
+
+/// A badge's words on each of [`badge_surfaces`]: main, but muted on an inactive Tab at rest.
+/// Muted cannot hold on the drop target, so a drag over the Tab makes them main, as it does
+/// the Tab's words and its close mark.
+fn badge_colors(active: bool, t: &Theme) -> [Hsla; 3] {
+    let [rest, pointed, dropped] = badge_surfaces(active);
+    let resting = if active { Text::Main } else { Text::Muted };
+    [
+        t.text_on(resting, rest),
+        t.text_on(Text::Main, pointed),
+        t.text_on(Text::Main, dropped),
+    ]
+}
 
 /// A small note on a tab's pill: how many more panes it holds, or that one is zoomed.
-fn badge(text: SharedString, t: &Theme) -> impl IntoElement + use<> {
+fn badge(text: SharedString, active: bool, t: &Theme) -> impl IntoElement + use<> {
+    let [color, hover_text, on_drop] = badge_colors(active, t);
     div()
         .flex_none()
         .px(px(5.))
         .py(px(1.))
         .rounded(px(3.))
-        .bg(t.row_active)
-        .text_color(t.muted)
+        .bg(t.layer(Fill::Active))
+        .text_color(color)
+        .when(!active, |el| {
+            el.group_hover("tab", move |s| s.text_color(hover_text))
+        })
+        .group_drag_over::<DraggedTab>("tab", move |s| s.text_color(on_drop))
+        .group_drag_over::<DraggedRows>("tab", move |s| s.text_color(on_drop))
         .text_size(px(10.))
         .child(text)
 }
 
-/// zeron's status dot.
-const DOT: f32 = 6.0;
-
-/// The tab's dots side by side, half a dot apart.
-fn pane_dots(ix: usize, dots: &[Dot], t: &Theme) -> impl IntoElement + use<> {
+/// The tab's dots side by side, half a dot apart: on the active fill, or on the window colour
+/// and the hover fill under the pointer; a drag that would land on the Tab lays the drop
+/// target under them.
+fn pane_dots(ix: usize, dots: &[Dot], active: bool, t: &Theme) -> impl IntoElement + use<> {
+    let on = |fill| Surface::on(Ground::Window, fill);
+    let drop = on(Fill::DropTarget);
+    let t = *t;
     div()
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(DOT / 2.0))
-        .children(
-            dots.iter().enumerate().map(|(n, dot)| {
-                status_dot(SharedString::from(format!("tab-dot-{ix}-{n}")), *dot, t)
-            }),
-        )
-}
-
-/// A connecting dot breathes; gpui holds it still when `App::reduce_motion` is set. Synced, so
-/// a host's tab dot and sidebar dot pulse together. A dot waiting for an answer is a still ring.
-pub fn status_dot(id: impl Into<ElementId>, dot: Dot, t: &Theme) -> AnyElement {
-    let color = dot.color(t);
-    let disc = div().flex_none().size(px(DOT)).rounded_full();
-    let disc = if dot.hollow() {
-        disc.border_1().border_color(color)
-    } else {
-        disc.bg(color)
-    };
-    if dot.pulses() {
-        disc.with_animation(
-            id,
-            Animation::new(PULSE)
-                .repeat_synced()
-                .with_easing(pulsating_between(0.08, 1.0)),
-            |disc, alpha| disc.opacity(alpha),
-        )
-        .into_any_element()
-    } else {
-        disc.into_any_element()
-    }
-}
-
-/// Long names lose their middle, not their end: hosts named alike ("db-replica-01",
-/// "db-replica-02") usually differ at the end, which plain truncation would cut.
-pub fn middle_ellipsis(name: &str, max_chars: usize) -> String {
-    let count = name.chars().count();
-    if count <= max_chars || max_chars < 5 {
-        return name.to_owned();
-    }
-    // A third for the head, the rest for the tail, where names like these differ.
-    let keep = max_chars - 1;
-    let head = keep / 3;
-    let tail = keep - head;
-    let start: String = name.chars().take(head).collect();
-    let end: String = name.chars().skip(count - tail).collect();
-    format!("{start}…{end}")
+        .gap(px(status_dot::SIZE / 2.0))
+        .children(dots.iter().enumerate().map(move |(n, &dot)| {
+            let color = if active {
+                dot.color(&t, on(Fill::Active))
+            } else {
+                dot.color_on_hover(&t, Surface::WINDOW, on(Fill::Hover))
+            };
+            let on_drop = dot.color(&t, drop);
+            let disc = status_dot::disc(dot, status_dot::SIZE, color)
+                .group_drag_over::<DraggedTab>("tab", move |s| status_dot::paint(s, dot, on_drop))
+                .group_drag_over::<DraggedRows>("tab", move |s| status_dot::paint(s, dot, on_drop));
+            status_dot::breathe(SharedString::from(format!("tab-dot-{ix}-{n}")), dot, disc)
+        }))
 }
 
 /// Moves the tab at `from` so it ends up at `to`, and returns where the active tab is now, so
@@ -553,162 +595,8 @@ pub fn step(active: usize, len: usize, delta: isize) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Heading, TabInfo, reorder, step, tab_dots, tab_label};
-    use crate::indicator::Dot;
-
-    #[test]
-    fn a_zoomed_tab_says_so_after_its_other_panes() {
-        let mut tab = info(Dot::Connected);
-        tab.heading.others = 2;
-        tab.zoomed = true;
-        assert!(tab_label(&tab).starts_with("web, 2 more panes, zoomed"));
-    }
-
-    #[test]
-    fn a_tab_has_one_dot_per_pane_in_order_and_a_files_pane_is_idle() {
-        assert_eq!(
-            tab_dots([Some(Dot::Connected), Some(Dot::Closed), None]),
-            [Dot::Connected, Dot::Closed, Dot::Idle]
-        );
-        assert_eq!(tab_dots([None]), [Dot::Idle]);
-    }
-
-    #[test]
-    fn a_dropped_pane_behind_the_focused_one_is_said_and_red() {
-        let mut tab = info(Dot::Connected);
-        tab.dots = vec![Dot::Connected, Dot::Closed, Dot::Closed];
-        assert_eq!(tab.dot(), Dot::Connected);
-        assert!(tab_label(&tab).ends_with("Connected, 2 panes disconnected"));
-        tab.front = 1;
-        assert_eq!(tab.dot(), Dot::Closed);
-        assert!(tab_label(&tab).ends_with("Disconnected, 1 more pane disconnected"));
-    }
-
-    fn info(dot: Dot) -> TabInfo {
-        TabInfo {
-            alias: "web".into(),
-            heading: Heading {
-                text: "web".into(),
-                others: 0,
-            },
-            logging: false,
-            broadcast: false,
-            dots: vec![dot],
-            front: 0,
-            zoomed: false,
-            rename: None,
-        }
-    }
-
-    #[test]
-    fn a_tab_is_read_as_title_then_badges_then_status() {
-        assert_eq!(tab_label(&info(Dot::Idle)), "web");
-        let mut tab = info(Dot::Connected);
-        tab.heading.text = "deploy".into();
-        assert_eq!(tab_label(&tab), "deploy, Connected");
-        tab.heading.others = 2;
-        assert_eq!(tab_label(&tab), "deploy, 2 more panes, Connected");
-        tab.heading.others = 0;
-        tab.broadcast = true;
-        tab.logging = true;
-        assert_eq!(tab_label(&tab), "deploy, broadcasting, logging, Connected");
-    }
-
-    /// Tabs named a..e, so a wrong move shows in the order and not only in an index.
-    fn tabs() -> Vec<&'static str> {
-        vec!["a", "b", "c", "d", "e"]
-    }
-
-    #[test]
-    fn dragging_right_puts_the_tab_at_the_drop_slot() {
-        let mut t = tabs();
-        let active = reorder(&mut t, 4, 1, 3);
-        assert_eq!(t, ["a", "c", "d", "b", "e"]);
-        assert_eq!(active, 4, "e was active and did not move");
-    }
-
-    #[test]
-    fn dragging_left_puts_the_tab_at_the_drop_slot() {
-        let mut t = tabs();
-        let active = reorder(&mut t, 0, 3, 1);
-        assert_eq!(t, ["a", "d", "b", "c", "e"]);
-        assert_eq!(active, 0);
-    }
-
-    #[test]
-    fn first_and_last_slots() {
-        let mut t = tabs();
-        assert_eq!(reorder(&mut t, 2, 4, 0), 3);
-        assert_eq!(t, ["e", "a", "b", "c", "d"]);
-        let mut t = tabs();
-        assert_eq!(reorder(&mut t, 2, 0, 4), 1);
-        assert_eq!(t, ["b", "c", "d", "e", "a"]);
-    }
-
-    #[test]
-    fn the_active_tab_follows_its_own_drag() {
-        let mut t = tabs();
-        assert_eq!(reorder(&mut t, 1, 1, 3), 3);
-        assert_eq!(t[3], "b");
-        let mut t = tabs();
-        assert_eq!(reorder(&mut t, 3, 3, 0), 0);
-        assert_eq!(t[0], "d");
-    }
-
-    #[test]
-    fn another_tab_passing_the_active_one_shifts_it() {
-        // c is active; a is dragged past it to the right.
-        let mut t = tabs();
-        assert_eq!(reorder(&mut t, 2, 0, 3), 1);
-        assert_eq!(t[1], "c");
-        // c is active; e is dragged past it to the left.
-        let mut t = tabs();
-        assert_eq!(reorder(&mut t, 2, 4, 1), 3);
-        assert_eq!(t[3], "c");
-        // Dropping exactly onto the active slot still passes it.
-        let mut t = tabs();
-        assert_eq!(reorder(&mut t, 2, 0, 2), 1);
-        let mut t = tabs();
-        assert_eq!(reorder(&mut t, 2, 4, 2), 3);
-    }
-
-    #[test]
-    fn a_move_that_does_not_cross_the_active_tab_leaves_it() {
-        let mut t = tabs();
-        assert_eq!(reorder(&mut t, 4, 0, 2), 4);
-        let mut t = tabs();
-        assert_eq!(reorder(&mut t, 0, 4, 2), 0);
-    }
-
-    #[test]
-    fn no_op_and_out_of_range_moves_change_nothing() {
-        let mut t = tabs();
-        assert_eq!(reorder(&mut t, 2, 3, 3), 2);
-        assert_eq!(reorder(&mut t, 2, 9, 0), 2);
-        assert_eq!(reorder(&mut t, 2, 0, 9), 2);
-        assert_eq!(t, tabs());
-    }
-
-    #[test]
-    fn long_names_keep_their_distinct_end() {
-        use super::middle_ellipsis;
-        assert_eq!(middle_ellipsis("short", 18), "short");
-        let a = middle_ellipsis("production-database-replica-01", 18);
-        let b = middle_ellipsis("production-database-replica-02", 18);
-        assert_ne!(a, b);
-        assert_eq!(a.chars().count(), 18);
-        assert!(a.ends_with("replica-01"), "{a}");
-    }
-
-    #[test]
-    fn stepping_wraps_both_ways() {
-        assert_eq!(step(0, 3, 1), 1);
-        assert_eq!(step(2, 3, 1), 0);
-        assert_eq!(step(0, 3, -1), 2);
-        assert_eq!(step(0, 0, 1), 0);
-    }
-}
+#[path = "tab_strip_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "tabs_tests.rs"]

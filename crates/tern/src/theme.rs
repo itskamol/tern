@@ -2,12 +2,17 @@
 // crates/ui/src/theme.rs (MIT).
 //! The Zeron Dark and Light palettes and layout tokens, values copied from zeron's source.
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{Hsla, Pixels, hsla, px, rgb};
 use tern_term::TerminalTheme;
 
 use themes::Scheme;
+
+#[path = "theme_surface.rs"]
+pub mod surface;
+pub use surface::{Mark, Surface, Text};
 
 /// Whether the window can blur the desktop behind it (macOS vibrancy). Windows and Linux
 /// compositors differ too much, so there the window is opaque.
@@ -76,12 +81,8 @@ pub struct Look {
     pub increase_contrast: bool,
     /// macOS's Reduce transparency: nothing may show through a surface.
     pub reduce_transparency: bool,
-}
-
-/// `retina` normally, `standard` on a 1x display: used for opacities that need a step more
-/// contrast where grayscale-only text is thin.
-pub fn by_dpi(retina: f32, standard: f32) -> f32 {
-    if low_dpi() { standard } else { retina }
+    /// A standard-density display with Sharper text on (`low_dpi`).
+    pub standard_density: bool,
 }
 
 const ANSI_DARK: [u32; 16] = [
@@ -94,9 +95,6 @@ const ANSI_LIGHT: [u32; 16] = [
     0x1f1f1f, 0xdc2626, 0x16a34a, 0xb45309, 0x2563eb, 0x9333ea, 0x0e7490, 0x3f3f46, 0x71717a,
     0xb91c1c, 0x15803d, 0x92400e, 0x1d4ed8, 0x7e22ce, 0x155e75, 0x18181b,
 ];
-
-/// WCAG AA for small text: what `Theme::secondary` keeps on the shell and popup.
-const SECONDARY_CONTRAST: f32 = 4.5;
 
 /// zeron `INK_HAIRLINE_SCALE` (crates/ui/src/theme.rs:374): light hairlines carry 1.35x the
 /// alpha so a 1 px edge survives a bright surround.
@@ -138,10 +136,14 @@ pub struct Theme {
     pub increase_contrast: bool,
     /// Whether macOS's Reduce transparency is on: surfaces are opaque.
     pub reduce_transparency: bool,
+    /// Whether this palette is for a standard-density display with Sharper text on.
+    pub standard_density: bool,
     pub shell: Hsla,
     pub text: Hsla,
     pub muted: Hsla,
-    pub faint: Hsla,
+    /// For marks only (the idle dot, a close mark, a chevron), at full strength: a draw site
+    /// asks for it as `Mark::Faint` on a surface, so it is not a field the drawing can read.
+    faint: Hsla,
     pub accent: Hsla,
     /// Text on an accent background, chosen to keep contrast (at least 4.5:1).
     pub on_accent: Hsla,
@@ -160,23 +162,37 @@ pub struct Theme {
     /// the panel's text show through unblurred.
     pub popup: Hsla,
     pub terminal_background: Hsla,
+    /// The text colours searched over the surface list for this palette.
+    shades: surface::Shades,
 }
 
 impl Theme {
     /// The palette for `look`: zeron's light or dark, strengthened under Increase contrast.
+    /// Each look is built once: the status line asks for the other appearance every frame.
     pub fn resolve(look: Look) -> Self {
-        let base = if look.light {
-            Self::zeron_light()
+        static BUILT: [OnceLock<Theme>; 16] = [const { OnceLock::new() }; 16];
+        let ix = usize::from(look.light)
+            | usize::from(look.increase_contrast) << 1
+            | usize::from(look.reduce_transparency) << 2
+            | usize::from(look.standard_density) << 3;
+        *BUILT[ix].get_or_init(|| Self::build(look))
+    }
+
+    fn build(look: Look) -> Self {
+        let mut theme = if look.light {
+            Self::light_base()
         } else {
-            Self::zeron_dark()
+            Self::dark_base()
         };
-        let base = if look.increase_contrast {
-            base.with_increased_contrast()
-        } else {
-            base
-        };
-        let mut theme = base;
+        if look.increase_contrast {
+            theme.increase_contrast = true;
+            theme.faint = theme.muted;
+            theme.border = hairline_for(theme.light, 0.40);
+            theme.hairline = hairline_for(theme.light, 0.30);
+        }
         theme.reduce_transparency = look.reduce_transparency;
+        theme.standard_density = look.standard_density;
+        theme.shades = theme.shades();
         theme
     }
 
@@ -186,55 +202,68 @@ impl Theme {
             light: self.light,
             increase_contrast: self.increase_contrast,
             reduce_transparency: self.reduce_transparency,
+            standard_density: self.standard_density,
         }
     }
 
-    /// The colours a text field draws with.
+    /// The colours a text field draws with on the search field (`Surface::SEARCH_FIELD`).
     pub fn input_colors(&self) -> crate::text_input::InputColors {
+        self.input_colors_on(Surface::SEARCH_FIELD)
+    }
+
+    /// The colours a text field draws with on `on`, the surface it sits on: its text there and
+    /// over its selection, its placeholder there.
+    pub fn input_colors_on(&self, on: Surface) -> crate::text_input::InputColors {
+        self.input_colors_for(on, None)
+    }
+
+    /// The colours of a field on `on` that lies on `tinted` while files from Finder are dragged
+    /// over it: its text on both, and its placeholder main during a drag.
+    pub fn input_colors_tinted(
+        &self,
+        on: Surface,
+        tinted: Surface,
+    ) -> crate::text_input::InputColors {
+        self.input_colors_for(on, Some(tinted))
+    }
+
+    /// The colours of a field on `on`, and on `tinted` during a drag when there is one.
+    pub fn input_colors_for(
+        &self,
+        on: Surface,
+        tinted: Option<Surface>,
+    ) -> crate::text_input::InputColors {
+        let selected = |s: Surface| Surface {
+            wash: Some(surface::Wash::Selection),
+            ..s
+        };
+        let mut under = vec![on, selected(on)];
+        under.extend(tinted.into_iter().flat_map(|s| [s, selected(s)]));
+        let placeholder = self.text_on(Text::Placeholder, on);
         crate::text_input::InputColors {
-            text: self.text,
-            placeholder: self.faint,
+            text: self.text_on_each(Text::Main, &under),
+            placeholder,
+            dragged_placeholder: tinted.map_or(placeholder, |s| self.text_on(Text::Main, s)),
             cursor: self.accent,
-            selection: self.accent.opacity(0.35),
+            selection: self.wash(surface::Wash::Selection),
+            on,
+            tinted,
         }
     }
 
-    /// This palette for macOS's Increase contrast: faint text as strong as muted, and edges
-    /// that keep WCAG's 3:1 for non-text against the shell (the default 8% hairline is nearer 1.2:1).
-    pub fn with_increased_contrast(mut self) -> Self {
-        self.increase_contrast = true;
-        self.faint = self.muted;
-        self.border = hairline_for(self.light, 0.40);
-        self.hairline = hairline_for(self.light, 0.30);
-        self
-    }
-
-    /// Small secondary text (host addresses, section labels): the dimmest `muted` that still
-    /// keeps 4.5:1 on the shell and popup. Full strength under Increase contrast and on a
-    /// standard-density display, where thin grayscale text needs the extra step.
-    pub fn secondary(&self) -> Hsla {
-        if self.increase_contrast || low_dpi() {
-            return self.muted;
-        }
-        let (shell, popup) = (rgb_u32(self.shell), rgb_u32(self.popup));
-        (12..=20)
-            .map(|step| flatten(self.muted.opacity(step as f32 * 0.05), self.shell))
-            .find(|c| {
-                let c = rgb_u32(*c);
-                [shell, popup]
-                    .iter()
-                    .all(|s| contrast_ratio(c, *s) >= SECONDARY_CONTRAST)
-            })
-            .unwrap_or(self.muted)
+    /// The dark palette.
+    pub fn zeron_dark() -> Self {
+        Self::resolve(Look::default())
     }
 
     /// zeron `zeron_light` (crates/theme/src/builtins.rs:273-304); washes, hairlines and the
     /// popup from crates/ui/src/theme.rs:1715-1733 (`popup` is the variant's `card`, #ffffff).
-    pub fn zeron_light() -> Self {
+    fn light_base() -> Self {
         Self {
             light: true,
             increase_contrast: false,
             reduce_transparency: false,
+            standard_density: false,
             shell: hex(0xf3f3f5),
             text: hex(0x303035),
             muted: hex(0x62626a),
@@ -245,19 +274,21 @@ impl Theme {
             danger: hex(0xdc2626),
             warning: hex(0xb45309),
             border: hairline_for(true, 0.08),
-            row_active: wash_for(true, 0.10),
+            row_active: wash_for(true, 0.09),
             row_hover: wash_for(true, 0.05),
             hairline: hairline_for(true, 0.06),
             popup: hex(0xffffff),
             terminal_background: hex(0xfafafa),
+            shades: surface::Shades::UNSET,
         }
     }
 
-    pub fn zeron_dark() -> Self {
+    fn dark_base() -> Self {
         Self {
             light: false,
             increase_contrast: false,
             reduce_transparency: false,
+            standard_density: false,
             shell: hex(0x0d0d0d),
             text: hex(0xe8e8ea),
             muted: hex(0xa9a9ae),
@@ -273,6 +304,7 @@ impl Theme {
             hairline: hairline_for(false, 0.06),
             popup: hsla(0.0, 0.0, 0.09, 1.0),
             terminal_background: hex(0x090909),
+            shades: surface::Shades::UNSET,
         }
     }
 
@@ -342,7 +374,7 @@ impl Theme {
     /// is used. Only macOS blurs what is
     /// behind the window; elsewhere the window is opaque, so the shell colour it is.
     pub fn surface(&self) -> Hsla {
-        if low_dpi() || !BLURS_BEHIND || self.reduce_transparency {
+        if self.standard_density || !BLURS_BEHIND || self.reduce_transparency {
             self.shell
         } else {
             self.glass()
@@ -546,174 +578,13 @@ pub mod themes {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
+#[path = "theme_tests.rs"]
+pub(crate) mod tests;
 
-    fn rgb_of(c: Hsla) -> u32 {
-        let c = gpui::Rgba::from(c);
-        let ch = |v: f32| (v * 255.0).round() as u32;
-        ch(c.r) << 16 | ch(c.g) << 8 | ch(c.b)
-    }
+#[cfg(test)]
+#[path = "theme_tabs_tests.rs"]
+mod tabs_tests;
 
-    #[test]
-    fn light_palette_is_zerons() {
-        let t = Theme::zeron_light();
-        assert!(t.light);
-        assert_eq!(rgb_of(t.shell), 0xf3f3f5);
-        assert_eq!(rgb_of(t.text), 0x303035);
-        assert_eq!(rgb_of(t.muted), 0x62626a);
-        assert_eq!(rgb_of(t.faint), 0x797981);
-        assert_eq!(rgb_of(t.accent), 0x5b43e8);
-        assert_eq!(rgb_of(t.on_accent), 0xffffff);
-        assert_eq!(rgb_of(t.terminal_background), 0xfafafa);
-        assert_eq!(rgb_of(t.popup), 0xffffff);
-        assert!(!Theme::zeron_dark().light);
-        assert_eq!(rgb_of(Theme::zeron_dark().on_accent), 0x0d0d0d);
-        let light = Look {
-            light: true,
-            ..Look::default()
-        };
-        assert!(Theme::resolve(light).light && !Theme::resolve(Look::default()).light);
-    }
-
-    #[test]
-    fn washes_and_hairlines_flip_tone_with_appearance() {
-        let (dark, light) = (Theme::zeron_dark(), Theme::zeron_light());
-        // Dark: pale ink; light: soft black at the same alpha.
-        assert!(dark.ink(0.1).l > 0.9 && light.ink(0.1).l < 0.2);
-        assert!((light.ink(0.1).a - 0.1).abs() < 1e-6);
-        // Light hairlines carry 1.35x the alpha; dark ones are unscaled.
-        assert!((light.hairline.a - 0.06 * 1.35).abs() < 1e-6 && light.hairline.l == 0.0);
-        assert!((dark.hairline.a - 0.06).abs() < 1e-6 && dark.hairline.l == 1.0);
-        assert!((light.border.a - 0.08 * 1.35).abs() < 1e-6);
-        // The scaled alpha is capped at 0.5.
-        assert_eq!(hairline_for(true, 0.9).a, 0.5);
-    }
-
-    #[test]
-    fn scrim_is_black_and_gentler_on_light() {
-        let (dark, light) = (Theme::zeron_dark(), Theme::zeron_light());
-        assert_eq!(dark.scrim(0.6).a, 0.6);
-        assert!((light.scrim(0.6).a - 0.32).abs() < 1e-6);
-        assert!((light.scrim(0.3).a - 0.16).abs() < 1e-6);
-        assert_eq!(light.scrim(0.6).l, 0.0);
-    }
-
-    #[test]
-    fn text_is_readable_on_its_surfaces_in_both_appearances() {
-        for t in [Theme::zeron_dark(), Theme::zeron_light()] {
-            let term = t.terminal(13.0, None);
-            let shell = rgb_of(t.shell);
-            assert!(contrast_ratio(rgb_of(t.text), shell) >= 7.0);
-            assert!(contrast_ratio(rgb_of(t.muted), shell) >= 4.5);
-            assert!(contrast_ratio(rgb_of(term.foreground), rgb_of(term.background)) >= 7.0);
-            assert!(contrast_ratio(rgb_of(t.accent), shell) >= 3.0);
-            assert!(contrast_ratio(rgb_of(t.on_accent), rgb_of(t.accent)) >= 4.5);
-        }
-    }
-
-    /// Both palettes, plain and strengthened.
-    fn palettes() -> Vec<(&'static str, Theme)> {
-        let mut all = Vec::new();
-        for base in [Theme::zeron_dark(), Theme::zeron_light()] {
-            let tag = if base.light { "light" } else { "dark" };
-            all.push((tag, base));
-            all.push((tag, base.with_increased_contrast()));
-        }
-        all
-    }
-
-    #[test]
-    fn secondary_text_keeps_aa_contrast_on_the_shell_and_popup() {
-        for (tag, t) in palettes() {
-            let text = rgb_of(flatten(t.secondary(), t.shell));
-            for surface in [t.shell, t.popup] {
-                let ratio = contrast_ratio(text, rgb_of(surface));
-                assert!(
-                    ratio >= 4.5,
-                    "{tag} (strong {}): {ratio}",
-                    t.increase_contrast
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn secondary_text_is_full_strength_under_increase_contrast() {
-        for base in [Theme::zeron_dark(), Theme::zeron_light()] {
-            let strong = base.with_increased_contrast();
-            assert_eq!(strong.secondary(), strong.muted);
-            assert_eq!(strong.faint, strong.muted);
-            assert_ne!(base.faint, base.muted);
-        }
-    }
-
-    #[test]
-    fn increase_contrast_edges_keep_three_to_one_on_the_shell() {
-        for base in [Theme::zeron_dark(), Theme::zeron_light()] {
-            let edge =
-                |t: Theme| contrast_ratio(rgb_of(flatten(t.border, t.shell)), rgb_of(t.shell));
-            assert!(edge(base.with_increased_contrast()) >= 3.0);
-            assert!(edge(base) < 1.5);
-        }
-    }
-
-    #[test]
-    fn default_terminal_palette_follows_the_appearance() {
-        let dark = Theme::zeron_dark().terminal(13.0, None);
-        let light = Theme::zeron_light().terminal(13.0, None);
-        assert_eq!(rgb_of(dark.ansi[1]), 0xf87171);
-        assert_eq!(rgb_of(light.ansi[1]), 0xdc2626);
-        assert_eq!(rgb_of(light.ansi[15]), 0x18181b);
-        assert_eq!(rgb_of(light.background), 0xfafafa);
-    }
-
-    #[test]
-    fn a_chosen_scheme_stays_as_chosen_in_light_mode() {
-        let scheme = themes::find("Dracula").unwrap();
-        let on_light = Theme::zeron_light().terminal(13.0, Some(scheme));
-        let on_dark = Theme::zeron_dark().terminal(13.0, Some(scheme));
-        assert_eq!(on_light.background, on_dark.background);
-        assert_eq!(on_light.ansi, on_dark.ansi);
-        assert_eq!(rgb_of(on_light.background), scheme.background);
-    }
-
-    #[test]
-    fn reduce_transparency_makes_the_window_fill_the_shell_colour() {
-        let solid = Theme::resolve(Look {
-            reduce_transparency: true,
-            ..Look::default()
-        });
-        assert_eq!(solid.surface(), solid.shell);
-    }
-
-    #[test]
-    fn text_on_a_dark_scheme_takes_the_dark_palette_under_the_light_appearance() {
-        let light = Theme::zeron_light();
-        let on_dark = light.on(hex(0x0e0e0d));
-        assert!(!on_dark.light);
-        assert!(contrast_ratio(rgb_of(on_dark.muted), 0x0e0e0d) >= 4.5);
-        assert_eq!(light.on(light.shell), light);
-        let dark = Theme::zeron_dark();
-        assert!(dark.on(hex(0xfafafa)).light);
-    }
-
-    #[test]
-    fn a_palette_is_rebuilt_from_what_it_was_built_from() {
-        let look = Look {
-            light: true,
-            increase_contrast: true,
-            reduce_transparency: false,
-        };
-        let t = Theme::resolve(look);
-        assert_eq!(t.look(), look);
-        assert!(t.light && t.increase_contrast);
-        assert_eq!(t.faint, t.muted, "Increase contrast strengthens faint text");
-        // The other appearance keeps every other input, so a dark terminal scheme under the
-        // light appearance keeps contrast.
-        let other = t.on(t.terminal_background.opacity(1.0)).on(hex(0x0e0e0d));
-        assert!(!other.light && other.increase_contrast);
-        assert_eq!(Theme::resolve(Look::default()), Theme::zeron_dark());
-    }
-}
+#[cfg(test)]
+#[path = "theme_marks_tests.rs"]
+mod marks_tests;

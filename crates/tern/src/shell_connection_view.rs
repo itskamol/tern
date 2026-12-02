@@ -1,6 +1,8 @@
 // Adapted from zeron crates/ui/src/shell/command_palette.rs (palette card and overlay) (MIT).
 //! Connection form overlay rendering and shared form widgets (`row`, `note`, `button`).
 
+use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
+
 use crate::hover::HoverFade as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -11,9 +13,14 @@ use gpui::{
 
 use super::{ConnectionForm, FORM_MARGIN, Shell, VaultStep};
 use crate::keeper::{Ask, Keeper};
+use crate::prod_mark;
+use crate::settings_widgets::description_text;
 use crate::sidebar;
 use crate::text_input::TextInput;
 use crate::theme::Theme;
+
+/// Under the Tags field: what makes a Host prod.
+const PROD_LINE: &str = "A tag or a group named prod or production marks the Host as prod.";
 
 impl Shell {
     pub(in super::super) fn render_form(
@@ -43,8 +50,16 @@ impl Shell {
                         .py(px(2.))
                         .rounded(px(6.))
                         .text_xs()
-                        .text_color(t.muted)
-                        .hover_fade(format!("group-chip-{n}"), t.row_hover, t.row_active)
+                        .text_color(t.text_on_hover(
+                            Text::Muted,
+                            Surface::on(Ground::Popup, Fill::Hover),
+                            Surface::on(Ground::Popup, Fill::Active),
+                        ))
+                        .hover_fade(
+                            format!("group-chip-{n}"),
+                            t.layer(Fill::Hover),
+                            t.layer(Fill::Active),
+                        )
                         .cursor_pointer()
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             if let Some(form) = shell.form.as_ref() {
@@ -73,7 +88,14 @@ impl Shell {
             .child(row("Key file", &form.key, t))
             .child(row("Group", &form.group, t))
             .child(groups)
-            .child(row("Tags", &form.tags, t))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(row("Tags", &form.tags, t))
+                    .child(description_text(t, Surface::POPUP, PROD_LINE)),
+            )
             .child(row("Password", &form.password, t))
             .child(self.advanced_section(form, cx));
         match step {
@@ -106,7 +128,7 @@ impl Shell {
                 .border_1()
                 .border_color(t.border)
                 .bg(t.popup)
-                .text_color(t.text)
+                .text_color(t.text_on(Text::Main, Surface::POPUP))
                 .on_key_down(cx.listener(Self::on_form_key))
                 .child(
                     div()
@@ -116,7 +138,11 @@ impl Shell {
                         .border_b_1()
                         .border_color(t.hairline)
                         .text_size(px(14.))
-                        .child(title),
+                        .flex()
+                        .items_center()
+                        .gap(px(prod_mark::GAP))
+                        .child(title)
+                        .when(form.is_prod(cx), |el| el.child(prod_mark::mark(t))),
                 )
                 .child(
                     div()
@@ -141,7 +167,7 @@ impl Shell {
                                 .flex_1()
                                 .min_w_0()
                                 .text_xs()
-                                .text_color(t.danger)
+                                .text_color(t.text_on(Text::Plain(Status::Danger), Surface::POPUP))
                                 .children(form.error.clone().map(SharedString::from)),
                         )
                         .child(button("form-cancel", "Cancel", false, t).on_click(
@@ -225,7 +251,12 @@ pub(in super::super) fn row(
         .flex()
         .flex_col()
         .gap(px(4.))
-        .child(div().text_xs().text_color(t.muted).child(label))
+        .child(
+            div()
+                .text_xs()
+                .text_color(t.text_on(Text::Muted, Surface::POPUP))
+                .child(label),
+        )
         .child(
             div()
                 .h(px(30.))
@@ -235,7 +266,7 @@ pub(in super::super) fn row(
                 .rounded(px(8.))
                 .border_1()
                 .border_color(t.border)
-                .bg(t.row_hover)
+                .bg(t.layer(Fill::Hover))
                 .overflow_hidden()
                 .text_sm()
                 .child(input.clone()),
@@ -243,19 +274,45 @@ pub(in super::super) fn row(
 }
 
 pub(crate) fn note(text: &'static str, t: &Theme) -> impl IntoElement + use<> {
-    div().text_xs().text_color(t.muted).child(text)
+    div()
+        .text_xs()
+        .text_color(t.text_on(Text::Muted, Surface::POPUP))
+        .child(text)
 }
 
+/// A form's button, on a popup.
 pub(crate) fn button(
     id: &'static str,
     label: impl Into<SharedString>,
     primary: bool,
     t: &Theme,
 ) -> gpui::Stateful<gpui::Div> {
-    action_button(id, format!("form-button-{id}"), label, primary, t)
+    button_on(Ground::Popup, id, label, primary, t)
+}
+
+/// A form's button drawn on `ground`, the surface it sits on, which its words are asked on.
+pub(crate) fn button_on(
+    ground: Ground,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    primary: bool,
+    t: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    drawn_on(ground, id, format!("form-button-{id}"), label, primary, t)
 }
 
 pub(crate) fn action_button(
+    id: impl Into<ElementId>,
+    hover_key: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    primary: bool,
+    t: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    drawn_on(Ground::Popup, id, hover_key, label, primary, t)
+}
+
+fn drawn_on(
+    ground: Ground,
     id: impl Into<ElementId>,
     hover_key: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -271,10 +328,17 @@ pub(crate) fn action_button(
         .rounded(px(8.))
         .text_sm()
         .cursor_pointer()
-        .when(primary, |el| el.bg(t.accent).text_color(t.on_accent))
+        .when(primary, |el| {
+            el.bg(t.layer(Fill::Accent))
+                .text_color(t.text_on(Text::OnAccent, Surface::on(ground, Fill::Accent)))
+        })
         .when(!primary, |el| {
-            el.hover_fade(hover_key, t.row_hover, t.row_active)
-                .text_color(t.text)
+            el.hover_fade(hover_key, t.layer(Fill::Hover), t.layer(Fill::Active))
+                .text_color(t.text_on_hover(
+                    Text::Main,
+                    Surface::on(ground, Fill::Hover),
+                    Surface::on(ground, Fill::Active),
+                ))
         })
         .child(label.into())
 }

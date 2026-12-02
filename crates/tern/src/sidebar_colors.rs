@@ -1,0 +1,86 @@
+//! The colours the sidebar's drawing takes from the theme: each text asks for its colour on the
+//! surface it is drawn on, and the filled row is painted with the theme's layer for it.
+
+use gpui::Hsla;
+
+use crate::indicator::Dot;
+use crate::theme::Theme;
+use crate::theme::surface::{Fill, Ground, Surface, Text};
+
+/// The sidebar's window colour, and the filled row on it.
+const WINDOW: Surface = Surface::WINDOW;
+const FILLED: Surface = Surface::on(Ground::Window, Fill::Filled);
+
+/// What a row is drawn on.
+fn row_surface(filled: bool) -> Surface {
+    if filled { FILLED } else { WINDOW }
+}
+
+/// The layer painted on the row the keyboard is on, or that ↑/↓ reached.
+pub(super) fn row_fill(t: &Theme) -> Hsla {
+    t.layer(Fill::Filled)
+}
+
+/// "Hosts".
+pub(super) fn title(t: &Theme) -> Hsla {
+    t.text_on(Text::Title, WINDOW)
+}
+
+/// A section or group label.
+pub(super) fn section_label(t: &Theme) -> Hsla {
+    t.text_on(Text::Secondary, WINDOW)
+}
+
+/// A row's name: main on the row the keyboard is on, a named strength on the others.
+pub(super) fn row_name(t: &Theme, active: bool, filled: bool) -> Hsla {
+    let text = if active { Text::Main } else { Text::RowName };
+    t.text_on(text, row_surface(filled))
+}
+
+/// A row's address at its end.
+pub(super) fn row_address(t: &Theme, filled: bool) -> Hsla {
+    t.text_on(Text::Secondary, row_surface(filled))
+}
+
+/// A row's status dot, on the row's surface.
+pub(super) fn row_dot(t: &Theme, dot: Dot, filled: bool) -> Hsla {
+    dot.color(t, row_surface(filled))
+}
+
+/// "No hosts match".
+pub(super) fn no_match(t: &Theme) -> Hsla {
+    t.text_on(Text::Muted, WINDOW)
+}
+
+#[cfg(test)]
+mod tests {
+    //! A row's texts hold on the surface the row is drawn on, filled or not. What the filled row
+    //! is painted as is `fill_layer_tests.rs`'.
+
+    use super::*;
+    use crate::theme::tests::{every_look, rgb_u32 as rgb};
+    use crate::theme::{contrast_ratio, flatten};
+
+    #[test]
+    fn a_hosts_address_is_readable_on_the_filled_row_and_on_the_window() {
+        for t in every_look() {
+            for filled in [true, false] {
+                let on = t.fill(row_surface(filled));
+                let ratio = contrast_ratio(rgb(row_address(&t, filled)), rgb(on));
+                assert!(ratio >= 4.5, "{:?} filled {filled}: {ratio:.2}", t.look());
+            }
+        }
+    }
+
+    #[test]
+    fn a_rows_name_holds_on_the_surface_it_is_drawn_on() {
+        for t in every_look() {
+            for (active, filled) in [(true, true), (false, true), (false, false)] {
+                let on = t.fill(row_surface(filled));
+                let name = flatten(row_name(&t, active, filled), on);
+                let ratio = contrast_ratio(rgb(name), rgb(on));
+                assert!(ratio >= 4.5, "{:?} {active} {filled}: {ratio:.2}", t.look());
+            }
+        }
+    }
+}

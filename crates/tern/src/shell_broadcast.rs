@@ -2,13 +2,18 @@
 //! picked from a popover. Every tab that takes part carries a badge; Escape or the tab menu
 //! ends it. Input never goes to a closed session (see `Session::send_if_live`).
 
+use crate::theme::surface::{Fill, Ground, Status as TextStatus, Surface, Text};
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
-    SharedString, StatefulInteractiveElement, Styled, anchored, deferred, div, px,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Point, Role,
+    SharedString, StatefulInteractiveElement, Styled, Toggled, anchored, deferred, div, px,
 };
 
 use super::Shell;
+use crate::chrome_list::ChromeList;
+use crate::host_description::{said, shorten};
+use crate::prod_mark;
 use crate::session::Status;
 
 /// A tab's identity for as long as it is open; unlike its slot it survives reordering, and
@@ -57,6 +62,48 @@ impl Broadcast {
     }
 }
 
+/// One row of the receiver list: a Tab, and what is known of the Host its Focused pane is on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct BroadcastRow {
+    /// The Tab's identity: what a click toggles, whatever the list has become since.
+    pub id: TabId,
+    /// The Tab's slot when the row was made; it names the row's element.
+    pub ix: usize,
+    pub label: String,
+    /// The Focused pane's Host is prod.
+    pub prod: bool,
+    /// The Focused pane's Session is connected, so it can take input.
+    pub live: bool,
+    /// Already a target.
+    pub on: bool,
+}
+
+impl BroadcastRow {
+    /// The name as the list draws it: cut once, in the middle, as the Tab strip cuts it, so two
+    /// names that differ at their end still differ here. The row's own `truncate` ends a name
+    /// that is still too wide in an ellipsis, as it does on a Tab.
+    pub fn title(&self) -> String {
+        shorten(&self.label, crate::tabs::TITLE_CHARS)
+    }
+
+    /// A row that can be picked draws its tick box; one that cannot keeps the box's place empty,
+    /// so names start in one column.
+    pub fn shows_tick_box(&self) -> bool {
+        self.live
+    }
+
+    /// What VoiceOver reads: the Tab's name, then "production" when marked, then "not connected"
+    /// when the row cannot be picked.
+    pub fn spoken(&self) -> String {
+        let name = said(&self.label, self.prod);
+        if self.live {
+            name
+        } else {
+            format!("{name}, not connected")
+        }
+    }
+}
+
 /// The popover that picks the receivers, and where it sits.
 pub(super) struct BroadcastPicker {
     pub source: TabId,
@@ -64,6 +111,21 @@ pub(super) struct BroadcastPicker {
 }
 
 impl Shell {
+    /// Opens the receiver list for the Active tab, or ends the broadcast it is in, or closes the
+    /// list when it is open.
+    pub(super) fn toggle_active_broadcast(&mut self, cx: &mut Context<Self>) {
+        let Some(ix) = self.active_session_tab() else {
+            return;
+        };
+        let id = self.tabs[ix].id;
+        if self.is_broadcasting(id) || self.is_overlay_open(crate::main_area::Overlay::Broadcast) {
+            self.stop_broadcast(cx);
+            return;
+        }
+        let position = self.main_area_popover_origin();
+        self.open_broadcast_picker(ix, position, cx);
+    }
+
     pub(crate) fn is_broadcasting(&self, id: TabId) -> bool {
         self.broadcast
             .as_ref()
@@ -103,10 +165,11 @@ impl Shell {
         }
     }
 
-    pub(crate) fn toggle_broadcast_target(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(id) = self.tabs.get(ix).map(|t| t.id) else {
+    pub(crate) fn toggle_broadcast_target(&mut self, id: TabId, cx: &mut Context<Self>) {
+        // A row drawn for a Tab that has closed since picks nothing.
+        if !self.tabs.iter().any(|t| t.id == id) {
             return;
-        };
+        }
         if let Some(broadcast) = self.broadcast.as_mut() {
             broadcast.toggle(id);
         }
@@ -174,7 +237,39 @@ impl Shell {
         false
     }
 
-    pub(super) fn render_broadcast_picker(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The receiver list as it is drawn: a row for each Tab but `source`, marked by the Host its
+    /// Focused pane is on.
+    pub(super) fn broadcast_rows(
+        &self,
+        source: TabId,
+        list: &ChromeList,
+        cx: &App,
+    ) -> Vec<BroadcastRow> {
+        self.tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| tab.id != source)
+            .map(|(ix, tab)| BroadcastRow {
+                id: tab.id,
+                ix,
+                label: tab.heading().text,
+                prod: list.is_prod(tab.front()),
+                live: tab
+                    .session()
+                    .is_some_and(|s| s.read(cx).status() == Status::Connected),
+                on: self
+                    .broadcast
+                    .as_ref()
+                    .is_some_and(|b| b.targets.contains(&tab.id)),
+            })
+            .collect()
+    }
+
+    pub(super) fn render_broadcast_picker(
+        &self,
+        list: &ChromeList,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let picker = self.broadcast_picker.as_ref()?;
         let t = self.theme;
         let source_label = self
@@ -186,7 +281,7 @@ impl Shell {
         let mut card = div()
             .id("broadcast-picker")
             .occlude()
-            .w(px(264.))
+            .w(px(PICKER_WIDTH))
             .p(px(6.))
             .flex()
             .flex_col()
@@ -197,7 +292,7 @@ impl Shell {
             .bg(t.popup)
             .shadow_lg()
             .text_size(px(13.))
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .on_mouse_down_out(cx.listener(|s, _, _, cx| {
                 s.on_broadcast_escape(cx);
             }))
@@ -206,68 +301,90 @@ impl Shell {
                     .px(px(8.))
                     .py(px(4.))
                     .text_size(px(11.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child(SharedString::from(format!(
                         "What you type in {source_label} also goes to:"
                     ))),
             );
-        let mut any = false;
-        for (ix, tab) in self.tabs.iter().enumerate() {
-            let id = tab.id;
-            if id == picker.source {
-                continue;
-            }
-            any = true;
-            let live = tab
-                .session()
-                .is_some_and(|s| s.read(cx).status() == Status::Connected);
-            let on = self
-                .broadcast
-                .as_ref()
-                .is_some_and(|b| b.targets.contains(&id));
-            let label = tab.heading().text;
+        let rows = self.broadcast_rows(picker.source, list, cx);
+        let any = !rows.is_empty();
+        for row in rows {
+            let BroadcastRow {
+                id,
+                ix,
+                live,
+                on,
+                prod,
+                ..
+            } = row;
+            let (spoken, title, shows_box) = (row.spoken(), row.title(), row.shows_tick_box());
             card = card.child(
                 div()
                     .id(("broadcast-target", ix))
+                    // gpui has no disabled state: a row that cannot be picked is read as plain
+                    // text that says so, not as a check box that does nothing.
+                    .when(live, |el| {
+                        el.role(Role::CheckBox).aria_toggled(if on {
+                            Toggled::True
+                        } else {
+                            Toggled::False
+                        })
+                    })
+                    .when(!live, |el| el.role(Role::ListItem))
+                    .aria_label(spoken)
                     .px(px(8.))
                     .py(px(6.))
                     .rounded(px(7.))
                     .flex()
                     .items_center()
                     .gap(px(10.))
+                    // A live row takes the active fill under the pointer.
                     .when(live, |el| {
-                        el.cursor_pointer().hover(|s| s.bg(t.row_active)).on_click(
-                            cx.listener(move |s, _, _, cx| s.toggle_broadcast_target(ix, cx)),
-                        )
+                        el.cursor_pointer()
+                            .text_color(t.text_on_each(Text::Main, &POINTED_ROW))
+                            .hover(|s| s.bg(t.layer(Fill::Active)))
+                            .on_click(
+                                cx.listener(move |s, _, _, cx| s.toggle_broadcast_target(id, cx)),
+                            )
                     })
-                    .when(!live, |el| el.opacity(0.5))
                     .child(
                         div()
                             .flex_none()
                             .size(px(14.))
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(if on { t.accent } else { t.muted })
-                            .when(on, |el| el.bg(t.accent))
+                            // A row that cannot be picked keeps the place, not the box.
+                            .when(shows_box, |el| {
+                                el.rounded(px(4.)).border_1().border_color(if on {
+                                    t.accent
+                                } else {
+                                    t.muted
+                                })
+                            })
+                            .when(on && shows_box, |el| el.bg(t.layer(Fill::Accent)))
                             .flex()
                             .items_center()
                             .justify_center()
                             .text_size(px(10.))
-                            .text_color(t.text)
-                            .child(if on { "✓" } else { "" }),
+                            .text_color(
+                                t.text_on(Text::OnAccent, Surface::on(Ground::Popup, Fill::Accent)),
+                            )
+                            .child(if on && shows_box { "✓" } else { "" }),
                     )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .child(SharedString::from(label)),
+                            .flex()
+                            .items_center()
+                            .gap(px(prod_mark::GAP))
+                            .child(div().min_w_0().truncate().child(SharedString::from(title)))
+                            .when(prod, |el| el.child(prod_mark::mark(&t))),
                     )
                     .when(!live, |el| {
                         el.child(
                             div()
+                                .flex_none()
                                 .text_size(px(11.))
-                                .text_color(t.faint)
+                                .text_color(t.text_on(Text::Secondary, Surface::POPUP))
                                 .child("not connected"),
                         )
                     }),
@@ -278,7 +395,7 @@ impl Shell {
                 div()
                     .px(px(8.))
                     .py(px(6.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child("No other tab is open"),
             );
         }
@@ -295,8 +412,9 @@ impl Shell {
                     .py(px(6.))
                     .rounded(px(7.))
                     .cursor_pointer()
-                    .text_color(t.danger)
-                    .hover(|s| s.bg(t.row_active))
+                    // The active fill under the pointer.
+                    .text_color(t.text_on_each(Text::Plain(TextStatus::Danger), &POINTED_ROW))
+                    .hover(|s| s.bg(t.layer(Fill::Active)))
                     .on_click(cx.listener(|s, _, _, cx| s.stop_broadcast(cx)))
                     .child("Stop broadcasting"),
             );
@@ -314,9 +432,52 @@ impl Shell {
     }
 }
 
+/// Popover width: room for the 14 pt tick box, an 18-character middle-cut name, the `PROD` mark
+/// and "not connected" without cutting a shortened name a second time.
+const PICKER_WIDTH: f32 = 340.;
+
+/// A row of the picker that can be clicked: on the popup at rest, on the active fill under the
+/// pointer.
+const POINTED_ROW: [Surface; 2] = [Surface::POPUP, Surface::on(Ground::Popup, Fill::Active)];
+
 #[cfg(test)]
 mod tests {
-    use super::{Broadcast, TabId};
+    use super::{Broadcast, BroadcastRow, TabId};
+    use super::{POINTED_ROW, Text, TextStatus};
+    use crate::theme::tests::{every_look, ratio_on};
+
+    fn row(live: bool) -> BroadcastRow {
+        BroadcastRow {
+            id: 0,
+            ix: 0,
+            label: "web".into(),
+            prod: false,
+            live,
+            on: false,
+        }
+    }
+
+    #[test]
+    fn only_a_row_that_can_be_picked_draws_a_tick_box() {
+        assert!(row(true).shows_tick_box());
+        assert!(
+            !row(false).shows_tick_box(),
+            "its place is kept, not its box"
+        );
+    }
+
+    #[test]
+    fn a_live_row_and_stop_broadcasting_hold_at_rest_and_under_the_pointer() {
+        for t in every_look() {
+            for text in [Text::Main, Text::Plain(TextStatus::Danger)] {
+                let color = t.text_on_each(text, &POINTED_ROW);
+                for on in POINTED_ROW {
+                    let r = ratio_on(&t, color, on);
+                    assert!(r >= 4.5, "{:?} {text:?} on {on:?}: {r:.2}", t.look());
+                }
+            }
+        }
+    }
 
     fn id(n: u64) -> TabId {
         n

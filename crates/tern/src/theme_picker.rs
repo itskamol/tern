@@ -4,6 +4,8 @@
 //! Moving the highlight previews the scheme on the affected tabs; Enter keeps it, Escape
 //! puts the saved one back. It sets the default scheme, or one host's.
 
+use crate::theme::surface::{Fill, Ground, Surface, Text};
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
@@ -257,6 +259,7 @@ impl Render for ThemePicker {
                         .min_w_0()
                         .truncate()
                         .text_sm()
+                        .text_color(t.text_on(Text::Main, Surface::on(Ground::Popup, Fill::Active)))
                         .child(SharedString::from(choice.label(t.light))),
                 )
         });
@@ -275,7 +278,7 @@ impl Render for ThemePicker {
             .border_1()
             .border_color(t.border)
             .bg(t.popup)
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.revert(cx)))
             .child(
@@ -283,7 +286,7 @@ impl Render for ThemePicker {
                     .px(px(16.))
                     .pt(px(12.))
                     .text_xs()
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child(SharedString::from(title)),
             )
             .child(
@@ -296,7 +299,9 @@ impl Render for ThemePicker {
                     .border_b_1()
                     .border_color(t.hairline)
                     .text_size(px(14.))
-                    .when(self.query.is_empty(), |el| el.text_color(t.faint))
+                    .when(self.query.is_empty(), |el| {
+                        el.text_color(t.text_on(Text::Placeholder, Surface::POPUP))
+                    })
                     .child(query),
             )
             .child(
@@ -318,7 +323,7 @@ impl Render for ThemePicker {
                     .border_t_1()
                     .border_color(t.hairline)
                     .text_size(px(10.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child("↑ ↓ preview · ↵ keep · Esc revert"),
             );
         deferred(
@@ -351,10 +356,14 @@ fn swatch(choice: Choice, t: &Theme) -> impl IntoElement + use<> {
                 .border_1()
                 .border_color(t.border);
         }
-        Choice::Zeron => (t.terminal_background, t.text, {
-            let ansi = t.terminal(13.0, None).ansi;
-            [ansi[1], ansi[2], ansi[3], ansi[4], ansi[5], ansi[6]]
-        }),
+        Choice::Zeron => (
+            t.terminal_background,
+            t.text_on(Text::Main, Surface::TERMINAL),
+            {
+                let ansi = t.terminal(13.0, None).ansi;
+                [ansi[1], ansi[2], ansi[3], ansi[4], ansi[5], ansi[6]]
+            },
+        ),
         Choice::Scheme(s) => (
             hex(s.background),
             hex(s.foreground),

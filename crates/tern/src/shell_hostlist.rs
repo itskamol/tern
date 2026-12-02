@@ -25,7 +25,7 @@ pub(super) struct HostList {
     pub collapsed_groups: Vec<String>,
     pub recent: Recent,
     /// The row ↑ and ↓ have reached while the search box has focus, as a position in
-    /// [`visible_order`]; a new query starts again at the top.
+    /// [`crate::chrome_list::SidebarList::visible_order`]; a new query starts again at the top.
     pub cursor: usize,
     query: String,
     _repaint: Subscription,
@@ -81,21 +81,13 @@ impl Shell {
             .update(cx, |input, cx| input.set_text("", cx));
     }
 
-    /// The rows the sidebar shows, top to bottom.
-    fn visible_hosts(&self, cx: &gpui::App) -> Vec<usize> {
-        visible_order(
-            &self.search_query(cx),
-            Self::saved(cx).list(),
-            &self.hostlist.collapsed_groups,
-        )
-    }
-
-    /// The host ↑/↓ point at, drawn selected while the search box has focus.
-    pub(super) fn sidebar_selection(&self, window: &Window, cx: &gpui::App) -> Option<usize> {
-        let focused = self.hostlist.search.focus_handle(cx).is_focused(window);
-        focused
-            .then(|| self.visible_hosts(cx).get(self.hostlist.cursor).copied())
-            .flatten()
+    /// The cursor position in the sidebar's visible list while the search box has focus.
+    pub(super) fn sidebar_cursor(&self, window: &Window, cx: &gpui::App) -> Option<usize> {
+        self.hostlist
+            .search
+            .focus_handle(cx)
+            .is_focused(window)
+            .then_some(self.hostlist.cursor)
     }
 
     /// Escape clears the query and gives the terminal its keys back; ↑ and ↓ move through the
@@ -112,19 +104,29 @@ impl Shell {
                 self.restore_focus(window, cx);
             }
             "down" | "up" => {
-                let last = self.visible_hosts(cx).len().saturating_sub(1);
+                let last = self
+                    .chrome_list(window, cx)
+                    .sidebar
+                    .visible_order()
+                    .len()
+                    .saturating_sub(1);
                 let at = &mut self.hostlist.cursor;
                 *at = match event.keystroke.key.as_str() {
                     "down" => (*at + 1).min(last),
-                    _ => at.saturating_sub(1),
+                    _ => at.saturating_sub(1).min(last),
                 };
                 cx.notify();
             }
             "enter" => {
-                let at = self.visible_hosts(cx).get(self.hostlist.cursor).copied();
+                let at = self
+                    .chrome_list(window, cx)
+                    .sidebar
+                    .visible_order()
+                    .get(self.hostlist.cursor)
+                    .copied();
                 if let Some(host) = at.and_then(|ix| Self::saved(cx).hosts().get(ix).cloned()) {
                     self.clear_search(cx);
-                    self.connect_host(host, window, cx);
+                    self.connect_host(&host, window, cx);
                 }
             }
             _ => return,
@@ -168,6 +170,19 @@ impl Shell {
             .collect();
         let recent: Vec<&str> = self.hostlist.recent.aliases().collect();
         picker::order(&self.picker_query(), &labels, &aliases, &recent)
+    }
+
+    /// The Saved connection a row names, and where the list holds it now. A row finds its Host
+    /// this way when it is clicked, not by the place it was drawn at: the list may have changed
+    /// between the frame and the click.
+    pub(crate) fn host_named(
+        &self,
+        name: &str,
+        cx: &gpui::App,
+    ) -> Option<(usize, tern_ssh::HostEntry)> {
+        let hosts = self.hosts(cx);
+        let ix = hosts.iter().position(|h| h.alias == name)?;
+        Some((ix, hosts[ix].clone()))
     }
 
     pub fn recent_aliases(&self) -> Vec<String> {
@@ -242,25 +257,6 @@ impl Shell {
             }
         }
     }
-}
-
-/// The connections the sidebar lists, in screen order: the ranked matches for a query, else
-/// the ungrouped hosts then each group by name, leaving out the folded ones.
-fn visible_order(
-    query: &str,
-    connections: &[connections::Connection],
-    folded: &[String],
-) -> Vec<usize> {
-    if !query.trim().is_empty() {
-        return sidebar::search(query, connections);
-    }
-    let layout = sidebar::layout(connections);
-    let open = layout
-        .groups
-        .into_iter()
-        .filter(|(name, _)| !folded.contains(name))
-        .flat_map(|(_, rows)| rows);
-    layout.ungrouped.into_iter().chain(open).collect()
 }
 
 const FILE_NAME: &str = "recent.json";
@@ -340,36 +336,6 @@ pub fn now() -> u64 {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::connections::Connection;
-
-    fn conn(name: &str, group: Option<&str>) -> Connection {
-        Connection {
-            name: name.into(),
-            host: format!("{name}.example.com"),
-            group: group.map(Into::into),
-            ..Connection::default()
-        }
-    }
-
-    #[test]
-    fn arrows_walk_the_rows_in_screen_order_skipping_folded_groups() {
-        let all = [
-            conn("web", Some("prod")),
-            conn("laptop", None),
-            conn("db", Some("prod")),
-            conn("ci", Some("build")),
-        ];
-        assert_eq!(visible_order("", &all, &[]), [1, 3, 0, 2]);
-        assert_eq!(visible_order("", &all, &["prod".into()]), [1, 3]);
-        assert_eq!(visible_order("  ", &all, &["build".into()]), [1, 0, 2]);
-    }
-
-    #[test]
-    fn with_a_query_the_arrows_walk_the_matches_even_in_folded_groups() {
-        let all = [conn("web", Some("prod")), conn("laptop", None)];
-        assert_eq!(visible_order("web", &all, &["prod".into()]), [0]);
-    }
-
     fn aliases(r: &Recent) -> Vec<&str> {
         r.aliases().collect()
     }

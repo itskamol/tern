@@ -53,7 +53,12 @@ actions!(
         FocusPaneDown,
         OpenSettings,
         ShowAbout,
-        CheckForUpdates
+        CheckForUpdates,
+        OpenPortForwards,
+        ToggleBroadcast,
+        ToggleSessionLogging,
+        RenameTab,
+        OpenThemePicker
     ]
 );
 
@@ -92,6 +97,8 @@ mod sample_ui;
 mod settings_ui;
 #[path = "shell_split.rs"]
 mod split_ui;
+#[path = "shell_start_page.rs"]
+mod start_page_ui;
 #[path = "shell_sync.rs"]
 mod sync_ui;
 #[path = "shell_tabs.rs"]
@@ -113,12 +120,27 @@ mod themes_ui;
 
 pub(crate) use crate::theme_picker::ThemeTarget;
 
+#[cfg(test)]
+#[path = "shell_command_tests.rs"]
+mod command_tests;
+#[cfg(test)]
+#[path = "shell_connect_tests.rs"]
+mod connect_tests;
 #[path = "shell_connections.rs"]
 pub(crate) mod connections_ui;
 #[path = "shell_hostlist.rs"]
 mod hostlist;
 #[path = "shell_import.rs"]
 mod import_ui;
+#[cfg(test)]
+#[path = "shell_pane_host_tests.rs"]
+mod pane_host_tests;
+#[cfg(test)]
+#[path = "shell_pane_names_tests.rs"]
+mod pane_names_tests;
+#[cfg(test)]
+#[path = "shell_prod_marks_tests.rs"]
+mod prod_marks_tests;
 #[path = "shell_snippets.rs"]
 mod snippets_ui;
 #[cfg(test)]
@@ -162,11 +184,59 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
 }
 
 /// Opens the main window on the configuration folder it is given (`None`: there is none) and
-/// the store that keeps the open tabs. A test passes a temporary folder.
+/// the store that keeps the open tabs. It reads the real outside inputs (`Outside::real`): the
+/// person's `~/.ssh/config`, log directory and `known_hosts`.
 pub(crate) fn open_main_window_in(
     cx: &mut App,
     config_dir: Option<PathBuf>,
     tab_store: Box<dyn TabStore>,
+) -> anyhow::Result<WindowHandle<Shell>> {
+    open_main_window_with(cx, config_dir, tab_store, Outside::real())
+}
+
+/// What the window reads from outside its configuration folder. The opener takes it, so it
+/// holds from the first Tab the last run left, and a test hands in its own.
+#[derive(Debug, Clone)]
+pub(crate) struct Outside {
+    /// How a name that is no Saved connection's is read as an address.
+    pub(crate) read_address: fn(&str) -> tern_ssh::Result<ConnectSpec>,
+    /// Where a session log is written, one the person starts or one "log every session" starts;
+    /// `None` when there is no home directory.
+    pub(crate) session_logs: Option<PathBuf>,
+    /// The `known_hosts` file every Session and Files tab panel the window dials looks a server up
+    /// in, ahead of any a Saved connection names; `None`: the person's own.
+    pub(crate) known_hosts: Option<PathBuf>,
+}
+
+impl Outside {
+    /// The person's `~/.ssh/config` and `known_hosts`, and the log directory. A debug build takes
+    /// `TERN_KNOWN_HOSTS` for the `known_hosts` file, to keep scripted logins out of the real one.
+    pub(crate) fn real() -> Self {
+        Self {
+            read_address: ConnectSpec::parse,
+            session_logs: crate::session_log::directory(),
+            known_hosts: Self::dev_known_hosts(),
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn dev_known_hosts() -> Option<PathBuf> {
+        std::env::var_os("TERN_KNOWN_HOSTS").map(Into::into)
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn dev_known_hosts() -> Option<PathBuf> {
+        None
+    }
+}
+
+/// [`open_main_window_in`] over `outside`, for a test whose window must read nothing of the
+/// person's.
+pub(crate) fn open_main_window_with(
+    cx: &mut App,
+    config_dir: Option<PathBuf>,
+    tab_store: Box<dyn TabStore>,
+    outside: Outside,
 ) -> anyhow::Result<WindowHandle<Shell>> {
     let bounds = open::start_bounds(cx);
     let options = WindowOptions {
@@ -239,6 +309,7 @@ pub(crate) fn open_main_window_in(
                 update_subs: Vec::new(),
                 _clock: None,
                 config_dir,
+                outside,
             };
             shell._subs = vec![
                 cx.subscribe(
@@ -322,6 +393,9 @@ pub struct Shell {
     focus: FocusHandle,
     /// The configuration folder this window and its stores were given; `None` when there is none.
     config_dir: Option<PathBuf>,
+    /// What the window reads outside its configuration folder: how an address is read, where a
+    /// session log is written and which `known_hosts` file it dials with.
+    outside: Outside,
     settings: Settings,
     theme: Theme,
     form: Option<connections_ui::ConnectionForm>,
@@ -373,18 +447,26 @@ pub struct Shell {
     _clock: Option<gpui::Task<()>>,
 }
 
-/// Debug builds: keep scripted logins out of the real ~/.ssh/known_hosts.
+/// Debug builds: keep scripted logins out of the real ~/.ssh/known_hosts. The window reads this
+/// once, in [`Outside::real`]; the broker, which has no window, asks for it here.
 #[cfg(debug_assertions)]
 pub(crate) fn with_dev_known_hosts(spec: ConnectSpec) -> ConnectSpec {
     ConnectSpec {
-        known_hosts: std::env::var_os("TERN_KNOWN_HOSTS")
-            .map(Into::into)
-            .or(spec.known_hosts),
+        known_hosts: Outside::dev_known_hosts().or(spec.known_hosts),
         ..spec
     }
 }
 
 impl Shell {
+    /// `spec` as this window dials it: with the window's own `known_hosts` file when it has one,
+    /// ahead of any `spec` names. Every Session and Files tab panel is dialled through this.
+    pub(crate) fn dialled(&self, spec: ConnectSpec) -> ConnectSpec {
+        ConnectSpec {
+            known_hosts: self.outside.known_hosts.clone().or(spec.known_hosts),
+            ..spec
+        }
+    }
+
     pub fn toggle_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.is_overlay_open(Overlay::Picker);
         tracing::debug!(open, "picker_toggle");
@@ -616,15 +698,20 @@ impl Shell {
         self.picker.as_mut()
     }
 
-    pub(super) const COULD_NOT_OPEN: &str = "Could not open that";
-
     fn fail(&mut self, error: String, cx: &mut Context<Self>) {
         tracing::warn!(error = %error, "connect_target_invalid");
         if self.tabs.active_tab().is_some() {
-            self.alert_failed(format!("{}: {error}", Self::COULD_NOT_OPEN), cx);
+            self.alert_failed(
+                format!("{}: {error}", crate::start_page::COULD_NOT_OPEN),
+                cx,
+            );
         } else {
             self.error = Some(error);
             cx.notify();
         }
     }
 }
+
+#[cfg(test)]
+#[path = "shell_status_address_tests.rs"]
+mod status_address_tests;

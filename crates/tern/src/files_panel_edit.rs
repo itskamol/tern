@@ -22,7 +22,7 @@ impl FilesPanel {
         if self.load() != Load::Ready || !self.model.start_new_folder() {
             return;
         }
-        let colors = self.theme.input_colors();
+        let colors = crate::files_panel_view::colors::edit_field(&self.theme);
         let input = cx.new(|cx| TextInput::new("New folder", false, colors, cx));
         window.focus(&input.read(cx).focus_handle(cx), cx);
         self.edit_input = Some(input);
@@ -34,7 +34,7 @@ impl FilesPanel {
         let Some(path) = self.model.start_rename() else {
             return;
         };
-        let colors = self.theme.input_colors();
+        let colors = crate::files_panel_view::colors::edit_field(&self.theme);
         let input = cx.new(|cx| {
             let mut input = TextInput::new("Name", false, colors, cx);
             input.set_text(tern_ssh::file_name(&path).to_owned(), cx);

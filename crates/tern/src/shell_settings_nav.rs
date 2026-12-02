@@ -6,6 +6,8 @@
 //! zeron's `scroll_faded` edge fade (a 451-line `edge_fade.rs`) is not ported: the list scrolls
 //! plain when the window is too short.
 
+use crate::theme::surface::{Fill, Ground, Mark, Surface, Text};
+
 use std::time::Instant;
 
 use gpui::prelude::FluentBuilder;
@@ -54,12 +56,6 @@ pub(super) fn target(current: Section, key: &str) -> Option<Section> {
         _ => return None,
     };
     Some(all[next])
-}
-
-/// zeron `section_tab`'s selected fill: `glass_selected_bg` (theme.rs:1781), the 11% wash in
-/// dark and 6% in light.
-fn selected_bg(t: &Theme) -> gpui::Hsla {
-    t.ink(if t.light { 0.06 } else { 0.11 })
 }
 
 /// zeron `TAB_SLIDE` (motion.rs:446): 150 ms CSS ease-out (motion.rs:356).
@@ -117,9 +113,13 @@ fn selection_t(window: &mut Window, key: String, selected: bool, reduced: bool) 
 /// theme hover wash. A 2 px edge is held transparent for the focus ring so focusing never
 /// shifts the label.
 fn tab(th: &Theme, selected: bool, t: f32, id: &'static str, hover_key: String) -> Stateful<Div> {
-    let base_bg = hover::mix(th.ink(0.0), selected_bg(th), t);
-    let base_text = hover::mix(th.muted, th.text, t);
-    let hover_bg = if selected { base_bg } else { th.row_hover };
+    let surface = Surface::on(Ground::Window, Fill::SettingsNav);
+    let base_bg = hover::mix(gpui::transparent_black(), th.layer(surface.fill), t);
+    let hover_bg = if selected {
+        base_bg
+    } else {
+        th.layer(Fill::Hover)
+    };
     div()
         .flex()
         .flex_row()
@@ -134,10 +134,44 @@ fn tab(th: &Theme, selected: bool, t: f32, id: &'static str, hover_key: String) 
         .flex_shrink_0()
         .text_size(theme::crisp(13.))
         .when(selected, |el| el.font_weight(FontWeight::MEDIUM))
-        .text_color(hover::blend(&hover_key, base_text, th.text))
+        .text_color(label_color(th, t, &hover_key))
         .bg(hover::blend(&hover_key, base_bg, hover_bg))
         .id(id)
         .on_hover(hover::hover_listener(hover_key.into()))
+}
+
+/// What a section's tab is drawn on: the window at rest, the hover fill under the pointer, the
+/// picked page's fill.
+const NAV: [Surface; 3] = [
+    Surface::WINDOW,
+    Surface::on(Ground::Window, Fill::Hover),
+    Surface::on(Ground::Window, Fill::SettingsNav),
+];
+
+/// A section's label at its two ends: muted, and main once picked or under the pointer.
+fn label_ends(th: &Theme) -> (gpui::Hsla, gpui::Hsla) {
+    (
+        th.text_on_each(Text::Muted, &NAV),
+        th.text_on_each(Text::Main, &NAV),
+    )
+}
+
+/// A section's label: muted brightening to main as the selection (`t`) or the pointer arrives.
+fn label_color(th: &Theme, t: f32, hover_key: &str) -> gpui::Hsla {
+    let (muted, main) = label_ends(th);
+    hover::blend(hover_key, hover::mix(muted, main, t), main)
+}
+
+/// A section's icon at its two ends, as its label's: a mark, the icon colour on each of the
+/// tab's surfaces, and the label's main once picked or under the pointer.
+fn icon_ends(th: &Theme) -> (gpui::Hsla, gpui::Hsla) {
+    (th.mark_on_each(Mark::Icon, &NAV), label_ends(th).1)
+}
+
+/// A section's icon: brightening with its label as the selection (`t`) or the pointer arrives.
+fn icon_color(th: &Theme, t: f32, hover_key: &str) -> gpui::Hsla {
+    let (rest, end) = icon_ends(th);
+    hover::blend(hover_key, hover::mix(rest, end, t), end)
 }
 
 pub(super) fn render(
@@ -157,7 +191,7 @@ pub(super) fn render(
         .read(cx)
         .clone();
     let reduced = cx.reduce_motion();
-    let faint = th.secondary();
+    let faint = th.text_on(Text::Secondary, Surface::WINDOW);
 
     let header = div()
         .flex_none()
@@ -176,7 +210,7 @@ pub(super) fn render(
             div()
                 .text_size(px(15.))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(th.text)
+                .text_color(th.text_on(Text::Main, Surface::WINDOW))
                 .child("Settings"),
         );
 
@@ -216,8 +250,8 @@ pub(super) fn render(
                 selected,
                 reduced,
             );
-            let glyph = hover::blend(&hover_key, hover::mix(th.muted, th.text, t), th.text);
             let handles = handles.clone();
+            let glyph = icon_color(&th, t, &hover_key);
             list = list.child(
                 tab(&th, selected, t, item.id(), hover_key)
                     .role(gpui::Role::Tab)
@@ -275,12 +309,12 @@ fn search_field(shell: &Shell, th: &Theme) -> impl IntoElement + use<> {
             .items_center()
             .gap(px(8.))
             .rounded(px(8.))
-            .bg(th.ink(0.04))
+            .bg(th.layer(Fill::Field))
             .text_size(px(13.))
             .child(
                 crate::icons::icon(crate::icons::SEARCH)
                     .size(px(13.))
-                    .text_color(th.muted),
+                    .text_color(th.mark_on(Mark::Icon, Surface::SEARCH_FIELD)),
             )
             .child(
                 div()
@@ -296,6 +330,40 @@ fn search_field(shell: &Shell, th: &Theme) -> impl IntoElement + use<> {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_sections_label_and_icon_hold_at_rest_under_the_pointer_and_picked() {
+        use crate::theme::tests::{every_look, ratio_on};
+        for th in every_look() {
+            let (muted, main) = label_ends(&th);
+            let (icon, _) = icon_ends(&th);
+            for on in NAV {
+                for color in [muted, main] {
+                    let r = ratio_on(&th, color, on);
+                    assert!(r >= 4.5, "{:?} label on {on:?}: {r:.2}", th.look());
+                }
+                let r = ratio_on(&th, icon, on);
+                assert!(r >= 3.0, "{:?} icon on {on:?}: {r:.2}", th.look());
+            }
+            assert_eq!(icon, th.mark_on(Mark::Icon, Surface::WINDOW));
+        }
+    }
+
+    #[test]
+    fn a_sections_icon_is_the_icon_colour_at_rest_and_its_labels_main_picked() {
+        use crate::theme::tests::{every_look, rgb_u32};
+        for th in every_look() {
+            let rest = if th.light { 0x62626a } else { 0xa9a9ae };
+            let key = "a-section-the-pointer-is-not-over";
+            assert_eq!(rgb_u32(icon_color(&th, 0.0, key)), rest, "{:?}", th.look());
+            assert_eq!(
+                icon_color(&th, 1.0, key),
+                label_ends(&th).1,
+                "{:?}",
+                th.look()
+            );
+        }
+    }
 
     #[test]
     fn every_section_is_in_exactly_one_group_in_nav_order() {

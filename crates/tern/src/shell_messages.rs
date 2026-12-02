@@ -2,6 +2,8 @@
 //! message goes and [`crate::decisions`] owns the FIFO Decision queue; this file raises messages,
 //! schedules wake-ups, and draws the Decision card and Activity list.
 
+use crate::theme::surface::{Status, Surface, Text};
+
 use std::time::{Instant, SystemTime};
 
 use gpui::prelude::FluentBuilder;
@@ -150,8 +152,8 @@ impl Shell {
         self.show_snackbar(alert, cx);
     }
 
-    /// The status line is drawn: the setting is on, Settings is closed and a session tab is in
-    /// front.
+    /// The status line is drawn: the setting is on, Settings is closed and a Tab with a Session
+    /// is in front.
     pub(super) fn status_line_showing(&self) -> bool {
         self.settings.show_status_line
             && !self.in_settings()
@@ -298,6 +300,26 @@ impl Shell {
         self.activity.snackbars.showing_text()
     }
 
+    /// The snackbar on show has started to leave.
+    #[cfg(test)]
+    pub(crate) fn snackbar_is_leaving(&mut self) -> bool {
+        self.activity.snackbars.showing_is_leaving()
+    }
+
+    /// Presses the action of the snackbar on show, as its click does; false when it has none.
+    #[cfg(test)]
+    pub(crate) fn trigger_snackbar_action(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(run) = self.activity.snackbars.showing_action() else {
+            return false;
+        };
+        self.press_snackbar_action(&run, window, cx);
+        true
+    }
+
     pub(super) fn activity_list_open(&self) -> bool {
         self.activity.list_state == ListState::Open
     }
@@ -352,14 +374,16 @@ impl Shell {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .when(e.failed, |el| el.text_color(t.danger))
+                        .when(e.failed, |el| {
+                            el.text_color(t.text_on(Text::Plain(Status::Danger), Surface::POPUP))
+                        })
                         .child(SharedString::from(e.text.clone())),
                 )
                 .child(
                     div()
                         .flex_none()
                         .text_size(px(11.))
-                        .text_color(t.muted)
+                        .text_color(t.text_on(Text::Muted, Surface::POPUP))
                         .child(SharedString::from(crate::files_text::modified(e.at, now))),
                 )
         });
@@ -379,7 +403,7 @@ impl Shell {
             .bg(t.popup)
             .shadow_lg()
             .text_size(px(13.))
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .on_mouse_down_out(cx.listener(|s, e: &MouseDownEvent, _, cx| {
                 s.activity.list_state = s.activity.list_state.pressed_outside(e.position);
                 cx.notify();
@@ -389,7 +413,7 @@ impl Shell {
                     .px(px(8.))
                     .py(px(4.))
                     .text_size(px(11.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child("Activity"),
             )
             .when(empty, |el| {
@@ -397,7 +421,7 @@ impl Shell {
                     div()
                         .px(px(8.))
                         .py(px(6.))
-                        .text_color(t.muted)
+                        .text_color(t.text_on(Text::Muted, Surface::POPUP))
                         .child("Nothing yet"),
                 )
             })
@@ -433,7 +457,8 @@ mod tests {
     use crate::messages::Kind;
     use crate::platform::SshRuntime;
     use crate::saved_connections::SavedConnections;
-    use crate::shell::open_main_window_in;
+    use crate::shell::open_main_window_with;
+    use crate::shell::testing::TestShell;
     use crate::tabs_store::DiskTabs;
 
     #[derive(Debug)]
@@ -505,10 +530,11 @@ mod tests {
 
         // Open the main window afterwards: the Alert stays in the list and is not replayed.
         let window = app.update(|cx| {
-            open_main_window_in(
+            open_main_window_with(
                 cx,
                 Some(dir.path().to_path_buf()),
                 Box::new(DiskTabs::new(Some(dir.path().to_path_buf()))),
+                TestShell::outside(dir.path()),
             )
             .unwrap()
         });

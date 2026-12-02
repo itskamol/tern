@@ -24,7 +24,7 @@ use crate::tabs_store::{SavedKind, SavedTab, SavedTabs};
 /// Set for the child run of [`the_window_leaves_every_other_folder_alone`]: the folder to open.
 const GIVEN: &str = "TERN_TEST_GIVEN_DIR";
 
-fn host(name: &str) -> Connection {
+pub(super) fn host(name: &str) -> Connection {
     Connection {
         name: name.into(),
         host: "10.0.0.1".into(),
@@ -82,14 +82,14 @@ struct Shown {
 fn shown(shell: &TestShell) -> Shown {
     shell.read(|s, cx| Shown {
         hosts: s.hosts(cx).iter().map(|h| h.alias.clone()).collect(),
-        tabs: s.tabs.iter().map(|t| t.alias.clone()).collect(),
+        tabs: s.tabs.iter().map(|t| t.front().host.clone()).collect(),
         sidebar_width: s.settings.sidebar_width,
         snippets: s.snippets.items.iter().map(|i| i.name.clone()).collect(),
         recent: s.recent_aliases(),
     })
 }
 
-fn names(of: &[&str]) -> Vec<String> {
+pub(super) fn names(of: &[&str]) -> Vec<String> {
     of.iter().map(|s| (*s).to_owned()).collect()
 }
 
@@ -355,17 +355,20 @@ fn failed_split_raises_an_alert() {
 }
 
 #[test]
-fn failed_open_with_no_tab_shows_the_empty_window_text() {
+fn failed_open_with_no_tab_says_why_on_the_start_page() {
     let dir = tempfile::tempdir().unwrap();
     let mut shell = TestShell::open(dir.path());
     assert!(shell.read(|s, _| s.tabs.active_tab().is_none()));
 
     shell.update(|s, window, cx| s.connect_target("deploy@example.com:notaport", window, cx));
 
-    let (title, detail) = shell.read(|s, cx| s.empty_window_message(cx));
-    assert_eq!(title.as_ref(), "Could not open that");
+    let heading = shell
+        .update(|s, window, cx| s.chrome_list(window, cx).start_page)
+        .unwrap()
+        .heading;
+    assert_eq!(heading.title, "Could not open that");
     assert_eq!(
-        detail.as_deref(),
+        heading.detail.as_deref(),
         Some("invalid port in connection target: notaport")
     );
     let entries = shell.read(|_, cx| {
@@ -382,7 +385,7 @@ fn failed_open_with_no_tab_shows_the_empty_window_text() {
 }
 
 #[test]
-fn failed_open_with_no_tab_while_settings_is_open_is_kept_for_the_empty_window() {
+fn failed_open_with_no_tab_while_settings_is_open_is_kept_for_the_start_page() {
     let dir = tempfile::tempdir().unwrap();
     let mut shell = TestShell::open(dir.path());
     shell.update(|s, window, cx| s.toggle_settings(window, cx));
@@ -400,7 +403,7 @@ fn failed_open_with_no_tab_while_settings_is_open_is_kept_for_the_empty_window()
     assert_eq!(
         shell.read(|s, _| s.error.clone()),
         Some("invalid port in connection target: notaport".to_owned()),
-        "the empty window shows it when Settings closes"
+        "the Start page shows it when Settings closes"
     );
 }
 

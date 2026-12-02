@@ -1,19 +1,13 @@
 //! What VoiceOver reads for the sidebar's rows and group headers. AccessKit's macOS adapter
 //! does not pass `expanded` on, so a group's state is spoken in its label.
 
-use tern_ssh::HostEntry;
+use crate::host_description::HostDescription;
 
-use crate::indicator::Dot;
-
-/// A host row: the name, where it connects, and how its newest tab is doing.
-pub(super) fn host_label(host: &HostEntry, status: Option<Dot>) -> String {
-    let mut label = host.alias.clone();
-    let address = super::address(host);
-    if address != host.alias {
-        label.push_str(", ");
-        label.push_str(&address);
-    }
-    if let Some(words) = status.and_then(crate::tabs::status_words) {
+/// What VoiceOver reads for a host row: the name, "production" when it is marked, where it
+/// connects, and the Host's state, from the same answer as its dot.
+pub(super) fn row_label(host: &HostDescription) -> String {
+    let mut label = host.label();
+    if let Some(words) = host.state.and_then(crate::tabs::status_words) {
         label.push_str(", ");
         label.push_str(words);
     }
@@ -33,40 +27,57 @@ pub(super) fn group_label(name: &str, hosts: usize, collapsed: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::indicator::Dot;
 
-    fn host(alias: &str, host_name: &str, user: Option<&str>) -> HostEntry {
-        HostEntry {
-            alias: alias.into(),
-            host_name: host_name.into(),
-            port: 22,
-            user: user.map(Into::into),
-            ..Default::default()
-        }
+    /// What VoiceOver reads for a Host on port 22 in the state `status`.
+    fn label_at(name: &str, host_name: &str, user: Option<&str>, status: Option<Dot>) -> String {
+        row_label(&HostDescription::unsaved(name, user, host_name, 22, status))
     }
 
     #[test]
     fn a_host_is_read_as_name_then_address_then_status() {
-        let h = host("web", "10.0.0.5", Some("deploy"));
-        assert_eq!(host_label(&h, None), "web, deploy@10.0.0.5");
-        assert_eq!(
-            host_label(&h, Some(Dot::Connected)),
-            "web, deploy@10.0.0.5, Connected"
-        );
+        let h = |status| label_at("web", "10.0.0.5", Some("deploy"), status);
+        assert_eq!(h(None), "web, deploy@10.0.0.5");
+        assert_eq!(h(Some(Dot::Connected)), "web, deploy@10.0.0.5, Connected");
     }
 
     #[test]
     fn an_address_that_repeats_the_name_is_not_read_twice() {
-        assert_eq!(host_label(&host("web", "web", None), None), "web");
+        assert_eq!(label_at("web", "web", None, None), "web");
     }
 
     #[test]
     fn a_host_that_is_not_connected_says_nothing_about_it() {
-        let h = host("web", "web", None);
-        assert_eq!(host_label(&h, Some(Dot::Idle)), "web");
+        let h = |status| label_at("web", "web", None, status);
+        assert_eq!(h(Some(Dot::Idle)), "web");
         assert_eq!(
-            host_label(&h, Some(Dot::WaitingForInput)),
+            h(Some(Dot::WaitingForInput)),
             "web, Waiting for your answer"
         );
+    }
+
+    #[test]
+    fn a_host_is_read_with_the_words_of_its_state() {
+        let h = |status| label_at("web", "web", None, status);
+        let words = [
+            Dot::Idle,
+            Dot::Connecting,
+            Dot::WaitingForInput,
+            Dot::Connected,
+            Dot::Closed,
+        ]
+        .map(|dot| h(Some(dot)));
+        assert_eq!(
+            words,
+            [
+                "web",
+                "web, Connecting…",
+                "web, Waiting for your answer",
+                "web, Connected",
+                "web, Disconnected",
+            ]
+        );
+        assert_eq!(h(None), "web", "a Host with no Session");
     }
 
     #[test]

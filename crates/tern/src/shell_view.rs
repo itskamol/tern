@@ -1,32 +1,32 @@
-//! Main window rendering: titlebar, sidebar/main tiles, empty state and top-level action wiring.
-
-use std::rc::Rc;
+//! Main window rendering: titlebar, sidebar/main tiles, the Start page and top-level action wiring.
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Render, Styled,
+    Window, div,
 };
 
-use super::connections_ui;
 use super::forwards_ui::{ClearTerminal, FillPassword};
 use super::history_ui::ToggleCommandHistory;
 use super::hostlist::{FocusHostSearch, RedoHosts, UndoHosts};
 use super::snippets_ui::ToggleSnippets;
 use super::split_ui;
 use super::{
-    CheckForUpdates, DecreaseFontSize, IncreaseFontSize, NewConnection, OpenFiles, OpenSettings,
-    ResetFontSize, Shell, ShowAbout, ToggleFilesPanel, ToggleSidebar,
+    CheckForUpdates, DecreaseFontSize, IncreaseFontSize, NewConnection, OpenFiles,
+    OpenPortForwards, OpenSettings, OpenThemePicker, RenameTab, ResetFontSize, Shell, ShowAbout,
+    ToggleBroadcast, ToggleFilesPanel, ToggleSessionLogging, ToggleSidebar,
 };
 use crate::chrome::{self, SidebarResize};
+use crate::chrome_list::{ChromeList, SidebarInput, SyncPill};
 use crate::picker::{self, ToggleHostPicker};
 use crate::settings;
 use crate::sidebar;
+use crate::start_page::StartPage;
 use crate::tabs::{self, ActivateTab, CloseTab, NextTab, PrevTab, TabInfo};
-use crate::theme::UI_FONT;
+use crate::theme::{Surface, Text, UI_FONT};
 
 impl Shell {
-    pub(super) fn tab_infos(&self, cx: &App) -> Vec<TabInfo> {
+    pub(super) fn tab_infos(&self, list: &ChromeList, cx: &App) -> Vec<TabInfo> {
         self.tabs
             .iter()
             .map(|tab| {
@@ -34,8 +34,8 @@ impl Shell {
                 (tab, panes)
             })
             .map(|(tab, panes)| TabInfo {
-                alias: tab.alias.clone(),
                 heading: tab.heading(),
+                prod: list.is_prod(tab.front()),
                 logging: tab.session().is_some_and(|s| s.read(cx).is_logging()),
                 broadcast: self.is_broadcasting(tab.id),
                 dots: tabs::tab_dots(panes.iter().map(|p| p.session().map(|s| s.read(cx).dot()))),
@@ -50,96 +50,38 @@ impl Shell {
             .collect()
     }
 
-    /// Heading and detail shown when no tab is open.
-    pub(super) fn empty_window_message(&self, cx: &App) -> (SharedString, Option<SharedString>) {
-        match &self.error {
-            Some(e) => (Self::COULD_NOT_OPEN.into(), Some(e.clone().into())),
-            None if Self::saved(cx).hosts().is_empty() => (
-                "No hosts yet".into(),
-                Some("Add a connection, or copy your hosts over from ~/.ssh/config".into()),
-            ),
-            None => ("No session open".into(), None),
-        }
+    /// What the chrome lists, as it is drawn now.
+    pub(super) fn chrome_list(&self, window: &Window, cx: &App) -> ChromeList {
+        let live = self.host_live(cx);
+        let query = self.search_query(cx);
+        let sync = crate::sync_module::SyncModule::global(cx).read(cx);
+        let sync_pill = SyncPill::of(sync.busy(), sync.state());
+        let recent: Vec<&str> = self.hostlist.recent.aliases().collect();
+        ChromeList::of(
+            Self::saved(cx).list(),
+            &live,
+            &SidebarInput {
+                query: &query,
+                folded: &self.hostlist.collapsed_groups,
+                cursor: self.sidebar_cursor(window, cx),
+                width: self.settings.sidebar_width,
+                low_dpi: crate::theme::low_dpi(),
+            },
+            sync_pill,
+            self.start_input(&recent, window, cx),
+        )
     }
 
-    /// The main panel's content: the active tab's panes, or the empty view.
-    fn panel_content(&self, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(tab) = self.tabs.active_tab() {
-            return self.render_panes(tab, cx);
+    /// The main panel's content: the Start page the frame's chrome list worked out, which it
+    /// does exactly when no Tab is open, else the active tab's panes.
+    fn panel_content(&self, start_page: Option<&StartPage>, cx: &mut Context<Self>) -> AnyElement {
+        match start_page {
+            Some(page) => self.render_start_page(page, cx),
+            None => self.tabs.active_tab().map_or_else(
+                || div().into_any_element(),
+                |tab| self.render_panes(tab, cx),
+            ),
         }
-        let t = self.theme;
-        let keymap = cx.global::<crate::keymap::Keymap>();
-        let hint = |id: crate::keymap::ShortcutId, label: &'static str| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .min_w(px(44.))
-                        .flex()
-                        .justify_end()
-                        .text_sm()
-                        .text_color(t.text)
-                        .child(SharedString::from(crate::keymap::badge(keymap.combo(id)))),
-                )
-                .child(div().text_sm().text_color(t.muted).child(label))
-        };
-        let (title, detail) = self.empty_window_message(cx);
-        div()
-            .size_full()
-            .relative()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(16.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(div().text_size(px(15.)).text_color(t.text).child(title))
-                    .when_some(detail, |el, d| {
-                        el.child(div().text_sm().text_color(t.muted).child(d))
-                    }),
-            )
-            .when(Self::saved(cx).hosts().is_empty(), |el| {
-                el.child(
-                    div()
-                        .flex()
-                        .gap(px(8.))
-                        .child(
-                            connections_ui::button("empty-main-new", "New connection", true, &t)
-                                .on_click(
-                                    cx.listener(|s, _, w, cx| s.open_form(None, None, w, cx)),
-                                ),
-                        )
-                        .child(
-                            connections_ui::button(
-                                "empty-main-import",
-                                "Import from ~/.ssh/config…",
-                                false,
-                                &t,
-                            )
-                            .on_click(cx.listener(|s, _, w, cx| s.open_import(w, cx))),
-                        ),
-                )
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(hint(crate::keymap::ShortcutId::HostPicker, "Find a host"))
-                    .child(hint(
-                        crate::keymap::ShortcutId::NewConnection,
-                        "New connection",
-                    ))
-                    .child(hint(crate::keymap::ShortcutId::Settings, "Settings")),
-            )
-            .into_any_element()
     }
 }
 
@@ -151,29 +93,20 @@ impl Render for Shell {
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
-        self.sync_density(window);
+        self.sync_density(window, cx);
         // ⌥⌘ released in another app never reaches this window: no labels while it is behind.
         self.pane_numbers &= window.is_window_active();
         self.sync_sample(window, cx);
         self.sync_frame(window);
         let t = self.theme;
-        let infos = self.tab_infos(cx);
-        let active_alias = infos.get(self.tabs.active()).map(|i| i.alias.clone());
+        let chrome_list = self.chrome_list(window, cx);
+        let infos = self.tab_infos(&chrome_list, cx);
         let strip = tabs::strip(&infos, self.tabs.active(), &self.tab_scroll, &t, cx);
-        let query = self.search_query(cx);
-        let hosts = Rc::clone(Self::saved(cx).hosts());
-        let connections = Rc::clone(Self::saved(cx).list());
         let sidebar = sidebar::render(
             &sidebar::SidebarState {
-                hosts: &hosts,
-                connections: &connections,
-                open: &infos,
-                active_alias: active_alias.as_deref(),
+                list: &chrome_list,
                 width: self.settings.sidebar_width,
-                collapsed_groups: &self.hostlist.collapsed_groups,
-                query: &query,
                 search: &self.hostlist.search,
-                selected: self.sidebar_selection(window, cx),
             },
             &t,
             cx,
@@ -183,7 +116,7 @@ impl Render for Shell {
         let snippet_form = self.render_snippet_form(window, cx);
         let panel_bg = self.panel_background();
         let (line_activity, bar_activity) = self.activity_slots(cx);
-        let status_line = self.render_status_line(panel_bg, line_activity, cx);
+        let status_line = self.render_status_line(&chrome_list, panel_bg, line_activity, cx);
         let toast = self.render_top_right(window, cx);
         let activity_list = self.render_activity_list(window, cx);
         let context_menu = self.render_menu(cx);
@@ -209,7 +142,7 @@ impl Render for Shell {
             .flex_col()
             .bg(self.window_base())
             .font_family(UI_FONT)
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::WINDOW))
             .on_action(cx.listener(|s, _: &CloseTab, w, cx| s.close_pane_or_tab(w, cx)))
             .map(|el| split_ui::pane_actions(el, cx))
             .on_action(cx.listener(|s, _: &NextTab, w, cx| {
@@ -233,6 +166,17 @@ impl Render for Shell {
             .on_action(cx.listener(|s, _: &ToggleFilesPanel, _, cx| s.toggle_files_panel(cx)))
             .on_action(cx.listener(|s, _: &FillPassword, w, cx| s.fill_password(w, cx)))
             .on_action(cx.listener(|s, _: &ClearTerminal, _, cx| s.clear_terminal(cx)))
+            .on_action(
+                cx.listener(|s, _: &OpenPortForwards, w, cx| s.open_active_forwards_panel(w, cx)),
+            )
+            .on_action(cx.listener(|s, _: &ToggleBroadcast, _, cx| s.toggle_active_broadcast(cx)))
+            .on_action(
+                cx.listener(|s, _: &ToggleSessionLogging, _, cx| s.toggle_active_logging(cx)),
+            )
+            .on_action(cx.listener(|s, _: &RenameTab, w, cx| s.rename_active_tab(w, cx)))
+            .on_action(
+                cx.listener(|s, _: &OpenThemePicker, w, cx| s.open_active_theme_picker(w, cx)),
+            )
             .on_action(cx.listener(|s, _: &NewConnection, w, cx| s.open_form(None, None, w, cx)))
             .on_action(cx.listener(|s, _: &OpenSettings, w, cx| s.toggle_settings(w, cx)))
             .on_action(cx.listener(|s, _: &ShowAbout, w, cx| s.open_settings_at_about(w, cx)))
@@ -308,7 +252,12 @@ impl Render for Shell {
                     .child(self.side_tile(sidebar_now, sidebar))
                     .child(
                         self.main_tile(panel_bg)
-                            .child(div().flex_1().min_h_0().child(self.panel_content(cx)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .child(self.panel_content(chrome_list.start_page.as_ref(), cx)),
+                            )
                             .when_some(status_line, |el, line| el.child(line)),
                     )
                     .children(self.files_panel_tile(cx))
@@ -322,18 +271,19 @@ impl Render for Shell {
             .when_some(snippet_form, |el, f| el.child(f))
             .when_some(self.theme_picker(), |el, p| el.child(p))
             .when_some(context_menu, |el, m| el.child(m))
-            .when_some(self.render_broadcast_picker(cx), |el, p| el.child(p))
+            .when_some(self.render_broadcast_picker(&chrome_list, cx), |el, p| {
+                el.child(p)
+            })
             .children(self.render_panels(cx))
             .children(self.render_conflict_sheet(window, cx))
             .children(self.render_quit_sheet(window, cx))
             .children(activity_list)
             .when_some(toast, |el, t| el.child(t))
             .when_some(self.picker.as_ref(), |el, p| {
-                let hosts = Rc::clone(Self::saved(cx).hosts());
                 let matches = self.picker_matches(cx);
                 el.child(picker::render(
                     p,
-                    &hosts,
+                    &chrome_list.hosts,
                     &matches,
                     &self.recent_aliases(),
                     window.viewport_size(),
@@ -348,3 +298,10 @@ impl Render for Shell {
         root
     }
 }
+
+#[cfg(test)]
+#[path = "shell_view_tests.rs"]
+mod chrome_tests;
+#[cfg(test)]
+#[path = "sidebar_list_tests.rs"]
+mod sidebar_list_tests;

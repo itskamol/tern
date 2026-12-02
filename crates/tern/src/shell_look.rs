@@ -16,6 +16,8 @@ use gpui::{
 };
 
 use super::*;
+use crate::chrome_list::ChromeList;
+use crate::tab_set::Paned as _;
 use crate::theme::Look;
 
 impl Shell {
@@ -49,6 +51,7 @@ impl Shell {
             light: self.settings.appearance.is_light(self.system_light),
             increase_contrast: self.theme.increase_contrast,
             reduce_transparency: self.theme.reduce_transparency,
+            standard_density: self.theme.standard_density,
         }
     }
 
@@ -79,16 +82,26 @@ impl Shell {
         self.retheme_with(look, cx);
     }
 
-    /// Standard-density mode for this frame, from the monitor the window is on right now.
-    pub(super) fn sync_density(&self, window: &Window) {
-        crate::theme::set_low_dpi(
-            self.settings.sharp_text && window.scale_factor() < crate::theme::LOW_DPI_BELOW,
-        );
+    /// Standard-density mode for this frame, from the monitor the window is on right now. The
+    /// palette takes density as an input, so a move to the other kind of display rebuilds it.
+    pub(super) fn sync_density(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let standard =
+            self.settings.sharp_text && window.scale_factor() < crate::theme::LOW_DPI_BELOW;
+        crate::theme::set_low_dpi(standard);
+        if standard != self.theme.standard_density {
+            self.retheme_with(
+                Look {
+                    standard_density: standard,
+                    ..self.look()
+                },
+                cx,
+            );
+        }
     }
 
     /// Text fields read their colours from this global, so open ones follow the theme.
     pub(crate) fn install_input_colors(&self, cx: &mut Context<Self>) {
-        cx.set_global(self.theme.input_colors());
+        cx.set_global(crate::text_input::FieldTheme(self.theme));
     }
 
     pub(super) fn terminal_theme(&self, alias: &str) -> tern_term::TerminalTheme {
@@ -106,25 +119,31 @@ impl Shell {
     pub(super) fn restyle_tabs(&self, cx: &mut Context<Self>) {
         self.restyle_sample(cx);
         for tab in &self.tabs {
-            for session in tab.panes().iter().filter_map(Pane::session) {
-                let theme = self.terminal_theme(&tab.alias);
+            for pane in tab.panes() {
+                let Some(session) = pane.session() else {
+                    continue;
+                };
+                let theme = self.terminal_theme(pane.host());
                 let view = session.read(cx).view.clone();
                 view.update(cx, |v, cx| v.set_theme(theme, cx));
             }
         }
     }
 
-    /// Background of the main panel: the active tab's scheme, so no seam shows around it.
+    /// Background of the Main area: the Focused pane's Host's scheme, so no seam shows around
+    /// it. Behind a Files tab, and with no tab, it is the default: a Saved connection named
+    /// like the Files tab lends it nothing.
     pub(super) fn panel_background(&self) -> gpui::Hsla {
         match self.tabs.active_tab() {
-            Some(tab) => self.terminal_theme(&tab.alias).background,
-            None => self.theme.terminal_background,
+            Some(tab) if tab.is_session() => self.terminal_theme(tab.front().host()).background,
+            _ => self.theme.terminal_background,
         }
     }
 
     /// The strip under the active tab's terminal, when the setting is on.
     pub(super) fn render_status_line(
         &self,
+        list: &ChromeList,
         bg: gpui::Hsla,
         activity: Option<gpui::SharedString>,
         cx: &App,
@@ -135,13 +154,23 @@ impl Shell {
         let session = self.tabs.active_tab()?.session()?.read(cx);
         Some(statusline::render(
             &self.theme,
-            &session.label(),
+            statusline::Address {
+                label: &session.label(),
+                prod: self.active_host_is_prod(list),
+            },
             session.dot(),
             session.latency(),
             session.elapsed(),
             activity,
             bg,
         ))
+    }
+
+    /// The active Tab's Focused pane is on a prod Host: the status line carries the mark.
+    pub(super) fn active_host_is_prod(&self, list: &ChromeList) -> bool {
+        self.tabs
+            .active_tab()
+            .is_some_and(|tab| list.is_prod(tab.front()))
     }
 
     /// Repaints once a second while the active tab is connected, so its session time counts.

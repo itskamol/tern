@@ -6,6 +6,8 @@
 //! the open question, the status), and the window's side of a sync (what it owns of what a sync
 //! changed). The sync itself is the module's.
 
+use crate::theme::surface::{Status, Surface, Text};
+
 use crate::hover::Accessible as _;
 
 use gpui::InteractiveElement as _;
@@ -57,7 +59,7 @@ impl Shell {
             return;
         }
         let t = self.theme;
-        let colors = t.input_colors();
+        let colors = t.input_colors_on(crate::theme::Surface::CARD_FIELD);
         let token_input =
             cx.new(|cx| TextInput::new("ghp_… with the gist scope", true, colors, cx));
         let pass_input = cx.new(|cx| TextInput::new("Vault passphrase", true, colors, cx));
@@ -244,7 +246,7 @@ impl Shell {
             let sync = SyncModule::global(cx).read(cx);
             (
                 sync.busy(),
-                sync.status().map(str::to_owned),
+                sync.state().sentence().map(std::borrow::Cow::into_owned),
                 sync.ask().cloned(),
             )
         };
@@ -403,7 +405,10 @@ impl Shell {
                 },
             ))
             .when_some(ask.as_ref().map(conflict_text), |el, text| {
-                el.child(w::page_subtitle(&t, SharedString::from(text)).text_color(t.danger))
+                el.child(
+                    w::page_subtitle(&t, SharedString::from(text))
+                        .text_color(t.text_on(Text::Plain(Status::Danger), Surface::WINDOW)),
+                )
             })
             .child(w::section(
                 &t,

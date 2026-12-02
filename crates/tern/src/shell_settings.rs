@@ -3,6 +3,8 @@
 //! The Settings page. ⌘, swaps the window body for it, as zeron does; Escape or Back returns.
 //! Every control writes `settings.json` at once.
 
+use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
+
 use crate::hover::Accessible as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -297,7 +299,8 @@ impl Shell {
             appearance_modes = appearance_modes.child(
                 w::button(&t, id, label)
                     .when(selected, |el| {
-                        el.bg(t.ink(0.18)).font_weight(gpui::FontWeight::MEDIUM)
+                        el.bg(t.layer(Fill::ButtonSelected))
+                            .font_weight(gpui::FontWeight::MEDIUM)
                     })
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.update_settings(|st| st.appearance = mode, cx);
@@ -439,6 +442,8 @@ impl Shell {
             }
             card = card.child(w::row(&t, ix == 0, cmd.label, None, control));
         }
+        // A fixed shortcut's chord, on its card.
+        let chord = t.text_on(Text::Muted, Surface::on(Ground::Window, Fill::Card));
         w::page_column()
             .child(w::page_header(&t, "Shortcuts"))
             .child(w::page_subtitle(
@@ -452,7 +457,7 @@ impl Shell {
                 },
             ))
             .when_some(self.record_notice.clone(), |el, notice| {
-                el.child(w::page_subtitle(&t, notice).text_color(t.danger))
+                el.child(w::page_subtitle(&t, notice).text_color(t.text_on(Text::Plain(Status::Danger), Surface::WINDOW)))
             })
             .child(w::section(&t, "App", card))
             .child(w::section(
@@ -464,7 +469,7 @@ impl Shell {
                         true,
                         "Switch to tab 1–9",
                         None,
-                        div().text_sm().text_color(t.muted).child(if cfg!(target_os = "macos") {
+                        div().text_sm().text_color(chord).child(if cfg!(target_os = "macos") {
                             "⌘1 … ⌘9"
                         } else {
                             "Alt+1 … Alt+9"
@@ -475,7 +480,7 @@ impl Shell {
                         false,
                         "Focus pane 1–9 (hold to see the numbers)",
                         None,
-                        div().text_sm().text_color(t.muted).child(if cfg!(target_os = "macos") {
+                        div().text_sm().text_color(chord).child(if cfg!(target_os = "macos") {
                             "⌥⌘1 … ⌥⌘9"
                         } else {
                             "Ctrl+Shift+1 … Ctrl+Shift+9"
@@ -486,7 +491,7 @@ impl Shell {
                         false,
                         "Next / previous tab",
                         None,
-                        div().text_sm().text_color(t.muted).child(if cfg!(target_os = "macos") {
+                        div().text_sm().text_color(chord).child(if cfg!(target_os = "macos") {
                             "⌃Tab  ⌃⇧Tab"
                         } else {
                             "Ctrl+Tab  Ctrl+Shift+Tab"
@@ -501,11 +506,7 @@ impl Shell {
                             "Quit"
                         },
                         None,
-                        div().text_sm().text_color(t.muted).child(if cfg!(target_os = "macos") {
-                            "⌘Q  ⌘H  ⌘M"
-                        } else {
-                            "Ctrl+Shift+Q"
-                        }),
+                        div().text_sm().text_color(chord).child(system_command_chords()),
                     )),
             ))
     }
@@ -570,11 +571,7 @@ impl Shell {
             ));
         }
         for (ix, c) in Self::saved(cx).list().iter().enumerate() {
-            let address = if c.port == 22 {
-                format!("{}@{}", c.user, c.host)
-            } else {
-                format!("{}@{}:{}", c.user, c.host, c.port)
-            };
+            let host = crate::host_description::HostDescription::saved(c, None);
             let confirming = self.confirm_delete == Some(ix);
             let actions = div()
                 .flex()
@@ -593,14 +590,16 @@ impl Shell {
                         ("settings-delete", ix),
                         if confirming { "Delete?" } else { "Remove" },
                     )
-                    .when(confirming, |el| el.text_color(t.danger))
+                    .when(confirming, |el| {
+                        el.text_color(t.text_on(Text::Plain(Status::Danger), Surface::WINDOW))
+                    })
                     .on_click(cx.listener(move |s, _, _, cx| s.delete_connection(ix, cx))),
                 );
             list = list.child(w::row(
                 &t,
                 ix == 0,
-                c.name.clone(),
-                Some(SharedString::from(address)),
+                host.name,
+                Some(SharedString::from(host.address)),
                 actions,
             ));
         }
@@ -635,7 +634,10 @@ impl Shell {
                 ),
             ))
             .when_some(Self::saved(cx).store_error().map(str::to_owned), |el, e| {
-                el.child(w::page_subtitle(&t, e).text_color(t.danger))
+                el.child(
+                    w::page_subtitle(&t, e)
+                        .text_color(t.text_on(Text::Plain(Status::Danger), Surface::WINDOW)),
+                )
             })
             .child(w::section(&t, "Saved in tern", list))
     }
@@ -707,5 +709,30 @@ impl Shell {
                         div(),
                     )),
             ))
+    }
+}
+
+fn system_command_chords() -> String {
+    [ShortcutId::Quit, ShortcutId::Hide, ShortcutId::Minimize]
+        .into_iter()
+        .filter_map(crate::commands::by_id)
+        .map(|command| command.default_combo())
+        .filter(|combo| !combo.is_empty())
+        .map(badge)
+        .collect::<Vec<_>>()
+        .join("  ")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn quit_hide_and_minimise_display_the_chords_a_person_reads() {
+        let expected = if cfg!(target_os = "macos") {
+            "⌘Q  ⌘H  ⌘M"
+        } else {
+            // Hide and Minimize have no chord off a Mac.
+            "Ctrl+Shift+Q"
+        };
+        assert_eq!(super::system_command_chords(), expected);
     }
 }

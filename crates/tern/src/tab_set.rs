@@ -53,7 +53,6 @@ pub trait TabStore {
 
 pub struct Tab<P> {
     pub id: TabId,
-    pub alias: String,
     /// The user's name for the tab. It belongs to the tab, not the session, so a reconnect
     /// keeps it.
     title: Option<String>,
@@ -68,11 +67,10 @@ pub struct Tab<P> {
 }
 
 impl<P: Paned> Tab<P> {
-    fn new(id: TabId, alias: String, title: Option<String>, pane: P) -> Self {
+    fn new(id: TabId, title: Option<String>, pane: P) -> Self {
         let first = pane.pane_id();
         Self {
             id,
-            alias,
             title,
             tree: Node::Leaf(first),
             focused: first,
@@ -230,22 +228,22 @@ impl<P: Paned> TabSet<P> {
     }
 
     /// Opens a tab with one pane and brings it to the front.
-    pub fn open(&mut self, alias: String, pane: P) -> usize {
+    pub fn open(&mut self, pane: P) -> usize {
         self.next_tab += 1;
-        self.tabs.push(Tab::new(self.next_tab, alias, None, pane));
+        self.tabs.push(Tab::new(self.next_tab, None, pane));
         self.active = self.tabs.len() - 1;
         self.changed();
         self.active
     }
 
     /// The last run's tabs, all at once, so a half-restored list is never saved.
-    pub fn restore(&mut self, tabs: Vec<(String, Option<String>, P)>, active: usize) {
+    pub fn restore(&mut self, tabs: Vec<(Option<String>, P)>, active: usize) {
         if tabs.is_empty() {
             return;
         }
-        for (alias, title, pane) in tabs {
+        for (title, pane) in tabs {
             self.next_tab += 1;
-            self.tabs.push(Tab::new(self.next_tab, alias, title, pane));
+            self.tabs.push(Tab::new(self.next_tab, title, pane));
         }
         self.active = active.min(self.tabs.len() - 1);
         self.changed();
@@ -333,10 +331,24 @@ impl<P: Paned> TabSet<P> {
         if !tab.tree.can_split(target, side, floor) || !tab.tree.split(target, side, id) {
             return Err(pane);
         }
+        let before = tab.untitled().to_owned();
         tab.panes.push(pane);
         tab.focused = id;
         tab.zoomed = None;
+        self.save_if_shown_host_left(&before);
         Ok(())
+    }
+
+    /// Saves when the front Tab no longer shows `before`: a Tab is saved by the Host its
+    /// Focused pane is on.
+    fn save_if_shown_host_left(&mut self, before: &str) {
+        if self
+            .tabs
+            .get(self.active)
+            .is_some_and(|t| t.untitled() != before)
+        {
+            self.changed();
+        }
     }
 
     /// Zooms the front tab's focused pane, or ends the zoom. False when the tab has one pane.
@@ -397,9 +409,12 @@ impl<P: Paned> TabSet<P> {
         let tree = std::mem::replace(&mut tab.tree, Node::Leaf(tab.focused));
         tab.tree = tree.remove(tab.focused)?;
         let ix = tab.panes.iter().position(|p| p.pane_id() == tab.focused)?;
+        let before = tab.untitled().to_owned();
         tab.focused = next;
         tab.zoomed = None;
-        Some(tab.panes.remove(ix))
+        let closed = tab.panes.remove(ix);
+        self.save_if_shown_host_left(&before);
+        Some(closed)
     }
 
     /// Gives pane `id` of the front tab the keyboard. False when it already has it or is not
@@ -408,11 +423,13 @@ impl<P: Paned> TabSet<P> {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return false;
         };
-        if tab.focused == id || !tab.tree.contains(id) {
+        if tab.pane(id).is_none() || tab.focused == id {
             return false;
         }
+        let before = tab.untitled().to_owned();
         tab.focused = id;
         tab.zoomed = None;
+        self.save_if_shown_host_left(&before);
         true
     }
 
@@ -439,6 +456,19 @@ impl<P: Paned> TabSet<P> {
         }
     }
 
+    /// Puts `pane` in the place of the Pane of Tab `tab` that has its id, and returns that Pane:
+    /// the layout and the focus stay as they are. The saved list stays as it is when `pane` is
+    /// on the Host the old Pane was on, as its caller gives it; nothing here saves. `None`, and
+    /// nothing changed, when the Tab has no such Pane.
+    pub fn replace_pane(&mut self, tab: TabId, pane: P) -> Option<P> {
+        let tab = self.tabs.iter_mut().find(|t| t.id == tab)?;
+        let at = tab
+            .panes
+            .iter()
+            .position(|p| p.pane_id() == pane.pane_id())?;
+        Some(std::mem::replace(&mut tab.panes[at], pane))
+    }
+
     /// The "Reopen tabs" setting, as it is now; turned on, the list is saved at once.
     pub fn set_saving(&mut self, on: bool) {
         let was = std::mem::replace(&mut self.saving, on);
@@ -460,7 +490,7 @@ impl<P: Paned> TabSet<P> {
                 .iter()
                 .map(|tab| SavedTab {
                     kind: SavedKind::Ssh {
-                        alias: tab.alias.clone(),
+                        alias: tab.untitled().to_owned(),
                     },
                     title: tab.title.clone(),
                 })
@@ -484,7 +514,6 @@ impl<P> std::fmt::Debug for Tab<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Tab")
             .field("id", &self.id)
-            .field("alias", &self.alias)
             .field("title", &self.title)
             .field("focused", &self.focused)
             .field("panes", &self.panes.len())
@@ -518,6 +547,10 @@ impl<'a, P> IntoIterator for &'a TabSet<P> {
         self.tabs.iter()
     }
 }
+
+#[cfg(test)]
+#[path = "tab_set_stand_in.rs"]
+pub(crate) mod stand_in;
 
 #[cfg(test)]
 #[path = "tab_set_tests.rs"]

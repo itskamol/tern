@@ -8,6 +8,8 @@
 //! the words highlighted, and [`section`] drops a section none of whose rows did. The scope is
 //! per thread and ends with the frame, so no page needs to know about search.
 
+use crate::theme::surface::{Fill, Ground, Surface, Text};
+
 use crate::hover::Accessible as _;
 use std::time::Instant;
 
@@ -85,10 +87,26 @@ fn with_scope<R>(f: impl FnOnce(&mut Scope) -> R) -> Option<R> {
     SEARCH.with(|s| s.borrow_mut().as_mut().map(f))
 }
 
-/// The search's tint on matched words: the drop zone's accent wash (`shell_split.rs`).
-fn highlighted(text: SharedString, ranges: Vec<std::ops::Range<usize>>, t: &Theme) -> StyledText {
+/// The search's tint on matched words, over the row's `rest` and `pointed` surfaces: the drop
+/// zone's accent wash (`shell_split.rs`).
+fn highlighted(
+    text: SharedString,
+    ranges: Vec<std::ops::Range<usize>>,
+    t: &Theme,
+    rest: Surface,
+    pointed: Surface,
+) -> StyledText {
+    // A hit on a card, or on a card's row under the pointer.
+    let hit = |row: Surface| {
+        let fill = match row.fill {
+            Fill::CardField => Fill::CardFieldSearchHit,
+            _ => Fill::SettingsSearchHit,
+        };
+        Surface::on(Ground::Window, fill)
+    };
     let style = HighlightStyle {
-        background_color: Some(t.accent.opacity(0.22)),
+        background_color: Some(t.layer(Fill::SettingsSearchHit)),
+        color: Some(t.text_on_hover(Text::Main, hit(rest), hit(pointed))),
         ..Default::default()
     };
     StyledText::new(text).with_highlights(ranges.into_iter().map(|r| (r, style)))
@@ -118,7 +136,7 @@ pub fn page_header(t: &Theme, title: &'static str) -> Div {
         .text_size(px(20.))
         .line_height(px(26.))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(t.text)
+        .text_color(t.text_on(Text::Main, Surface::WINDOW))
         .child(title)
 }
 
@@ -128,7 +146,7 @@ pub fn page_subtitle(t: &Theme, copy: impl Into<SharedString>) -> Div {
         .px(px(SECTION_LABEL_INSET))
         .text_size(px(13.))
         .line_height(px(17.))
-        .text_color(t.muted)
+        .text_color(t.text_on(Text::Muted, Surface::WINDOW))
         .child(copy.into())
 }
 
@@ -148,26 +166,57 @@ pub fn section(t: &Theme, label: &'static str, block: impl IntoElement) -> Div {
                 .px(px(SECTION_LABEL_INSET))
                 .text_size(px(13.))
                 .line_height(px(17.))
-                .text_color(t.muted)
+                .text_color(t.text_on(Text::Muted, Surface::WINDOW))
                 .child(label),
         )
         .child(block)
 }
+
+/// What a row of a card is drawn on.
+const CARD: Surface = Surface::on(Ground::Window, Fill::Card);
 
 /// zeron `section_card`: radius 12, a 4.5% ink fill, no outline.
 pub fn card(t: &Theme) -> Div {
     with_scope(|s| s.in_card = 0);
     div()
         .rounded(px(12.))
-        .bg(t.ink(0.045))
+        .bg(t.layer(Fill::Card))
         .overflow_hidden()
         .flex()
         .flex_col()
 }
 
+/// The description under a row's title, on `on`: 12 pt, muted. Where else a line explains a
+/// field, it is drawn the same.
+pub fn description_text(t: &Theme, on: Surface, text: impl IntoElement) -> Div {
+    described(t.text_on(Text::Muted, on), text)
+}
+
+fn described(color: Hsla, text: impl IntoElement) -> Div {
+    div()
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .text_color(color)
+        .child(text)
+}
+
 /// One row: text on the left, control on the right, a hairline above all but the first.
 pub fn row(
     t: &Theme,
+    first: bool,
+    title: impl Into<SharedString>,
+    description: Option<SharedString>,
+    control: impl IntoElement,
+) -> Div {
+    row_on(t, CARD, CARD, first, title, description, control)
+}
+
+/// [`row`] drawn on `rest`, and on `pointed` under the pointer: a row filled under the pointer
+/// asks its texts on both.
+pub fn row_on(
+    t: &Theme,
+    rest: Surface,
+    pointed: Surface,
     first: bool,
     title: impl Into<SharedString>,
     description: Option<SharedString>,
@@ -188,8 +237,8 @@ pub fn row(
         Some(None) => return div(),
         Some(Some((hits, first_shown))) => (hits, first_shown),
     };
-    let title = highlighted(title, hits.title, t);
-    let description = description.map(|d| highlighted(d, hits.description, t));
+    let title = highlighted(title, hits.title, t, rest, pointed);
+    let description = description.map(|d| highlighted(d, hits.description, t, rest, pointed));
     div()
         .mx(px(16.))
         .py(px(12.))
@@ -211,18 +260,12 @@ pub fn row(
                         .text_size(px(13.))
                         .line_height(px(17.))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.text)
+                        .text_color(t.text_on_hover(Text::Main, rest, pointed))
                         .child(title),
                 )
                 .when_some(description, |el, d| {
-                    el.child(
-                        div()
-                            .mt(px(1.))
-                            .text_size(px(12.))
-                            .line_height(px(16.))
-                            .text_color(t.muted)
-                            .child(d),
-                    )
+                    let muted = t.text_on_hover(Text::Muted, rest, pointed);
+                    el.child(described(muted, d).mt(px(1.)))
                 }),
         )
         .child(div().flex_none().child(control))
@@ -248,8 +291,12 @@ pub fn button(
         .py(px(5.))
         .text_size(crate::theme::crisp(12.5))
         .cursor_pointer()
-        .hover_fade(key, t.ink(0.06), t.ink(0.10))
-        .text_color(t.text)
+        .hover_fade(key, t.layer(Fill::Button), t.layer(Fill::ButtonHover))
+        .text_color(t.text_on_hover(
+            Text::Main,
+            Surface::on(Ground::Window, Fill::Button),
+            Surface::on(Ground::Window, Fill::ButtonHover),
+        ))
         .child(label.into())
 }
 
@@ -266,7 +313,7 @@ pub fn stepper(
             .flex()
             .justify_center()
             .text_size(px(13.))
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, CARD))
             .child(value.into()),
         button(t, (id, 1usize), "+").icon_button("Increase", t),
     )

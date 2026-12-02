@@ -7,8 +7,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Context, TestApp, Window, WindowHandle};
+use tern_ssh::ConnectSpec;
 
-use super::{Shell, open_main_window_in};
+use super::{Outside, Shell, open_main_window_with};
 use crate::activity_log::ActivityLog;
 use crate::agents::attention::{AgentAttention, AttentionCue};
 use crate::agents::coordinator::AgentCoordinator;
@@ -51,13 +52,55 @@ impl TestShell {
 
     /// Like [`Self::open`], over the update feed `updates` (a daily check that runs, say).
     pub fn open_with(dir: &Path, updates: Arc<Fake>) -> Self {
-        Self::open_over(dir, updates, false, Arc::new(MemoryStore::default()))
+        Self::open_over(
+            dir,
+            updates,
+            false,
+            Arc::new(MemoryStore::default()),
+            Self::outside(dir),
+        )
+    }
+
+    /// Like [`Self::open`], with `read_address` reading a name that is no Saved connection's,
+    /// the last run's Tabs included.
+    pub fn open_reading(
+        dir: &Path,
+        read_address: fn(&str) -> tern_ssh::Result<ConnectSpec>,
+    ) -> Self {
+        let outside = Outside {
+            read_address,
+            ..Self::outside(dir)
+        };
+        Self::open_over(
+            dir,
+            Fake::without_daily_check(),
+            false,
+            Arc::new(MemoryStore::default()),
+            outside,
+        )
+    }
+
+    /// What the window reads outside `dir`, put inside it: a typed address is read without the
+    /// person's SSH config, a log the person starts goes in `dir/sessions` and every server is
+    /// looked up in `dir/known_hosts`.
+    pub(crate) fn outside(dir: &Path) -> Outside {
+        Outside {
+            read_address: ConnectSpec::parse_without_config,
+            session_logs: Some(dir.join("sessions")),
+            known_hosts: Some(dir.join("known_hosts")),
+        }
     }
 
     /// [`Self::open`] with the Keychain opt-in `keychain` and the keeper over `store`, so a test
     /// can count what is read from it.
     pub fn open_with_keeper(dir: &Path, keychain: bool, store: Arc<dyn CredentialStore>) -> Self {
-        Self::open_over(dir, Fake::without_daily_check(), keychain, store)
+        Self::open_over(
+            dir,
+            Fake::without_daily_check(),
+            keychain,
+            store,
+            Self::outside(dir),
+        )
     }
 
     fn open_over(
@@ -65,6 +108,7 @@ impl TestShell {
         updates: Arc<Fake>,
         keychain: bool,
         store: Arc<dyn CredentialStore>,
+        outside: Outside,
     ) -> Self {
         let mut app = TestApp::new();
         let window = app.update(|cx| {
@@ -85,10 +129,11 @@ impl TestShell {
                 false,
                 cx,
             );
-            open_main_window_in(
+            open_main_window_with(
                 cx,
                 Some(dir.to_path_buf()),
                 Box::new(DiskTabs::new(Some(dir.to_path_buf()))),
+                outside,
             )
             .unwrap()
         });
@@ -123,6 +168,41 @@ impl TestShell {
         self.app.run_until_parked();
     }
 
+    /// The window's content is made `size`, as dragging its edge does.
+    pub fn resize(&mut self, size: gpui::Size<gpui::Pixels>) {
+        let handle: gpui::AnyWindowHandle = self.window.into();
+        self.app.update(|cx| {
+            cx.update_window(handle, |_, window, cx| {
+                window.resize(size);
+                window.bounds_changed(cx);
+            })
+            .unwrap();
+        });
+        self.app.run_until_parked();
+    }
+
+    /// Draws a frame and says how many animation frames the window asks for next: how many
+    /// things on the screen asked to be drawn again at once (a fade, a dot that breathes), none
+    /// for a screen that stays as it is. A window's first frame asks for one more on its own, so
+    /// a test of a still screen draws once before it counts.
+    pub fn frames_asked(&mut self) -> usize {
+        let handle: gpui::AnyWindowHandle = self.window.into();
+        let asked = self.app.update(|cx| {
+            cx.update_window(handle, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx)
+            })
+            .unwrap()
+        });
+        self.app.run_until_parked();
+        asked
+    }
+
+    /// The Session of the Active tab's Focused pane.
+    pub fn active_session(&self) -> gpui::Entity<crate::session::Session> {
+        self.read(|s, _| s.tabs.active_tab().unwrap().session().unwrap().clone())
+    }
+
     pub fn update<R>(
         &mut self,
         f: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) -> R,
@@ -148,6 +228,18 @@ impl TestShell {
         self.app.run_until_parked();
     }
 
+    /// Types `text` a character at a time, each a keystroke that produces it: `c->c` is the key
+    /// `c` and the character it types. For a hyphen that reads `-->-`, which gpui parses as the
+    /// key `-` with no character (its parser splits on `-`, and an empty piece followed by another
+    /// in a keystroke that ends with `-` is taken as the key `-`, the rest, `>-` included, dropped);
+    /// `dispatch_keystroke` then fills the character in from the key, so the `-` is typed, as
+    /// `web-01` in the host picker shows.
+    pub fn type_text(&mut self, text: &str) {
+        for c in text.chars() {
+            self.dispatch_keystroke(&format!("{c}->{c}"));
+        }
+    }
+
     pub fn dispatch_event(&mut self, event: gpui::PlatformInput) {
         let window = self.window;
         self.app.update(|cx| {
@@ -158,4 +250,9 @@ impl TestShell {
         });
         self.app.run_until_parked();
     }
+}
+
+/// The spec a Session on `target` (`user@host[:port]`) dials, read without the SSH config.
+pub(crate) fn spec(target: &str) -> ConnectSpec {
+    ConnectSpec::parse_without_config(target).unwrap()
 }

@@ -6,19 +6,22 @@
 use crate::hover::HoverFade as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Pixels, ScrollHandle, SharedString, Size,
-    StatefulInteractiveElement, Styled, Window, actions, anchored, deferred, div, point, px,
+    AnyElement, App, Context, Div, ElementId, FocusHandle, FontWeight, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, Pixels, Role, ScrollHandle, SharedString, Size,
+    Stateful, StatefulInteractiveElement, Styled, Window, actions, anchored, deferred, div, point,
+    px,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 use tern_ssh::HostEntry;
 
 use crate::empty_state;
+use crate::host_description::HostDescription;
+use crate::prod_mark;
 use crate::shell::Shell;
 use crate::shell::connections_ui::button;
-use crate::sidebar;
-use crate::theme::Theme;
+use crate::theme::surface::{Fill, Ground};
+use crate::theme::{Surface, Text, Theme};
 
 actions!(tern, [ToggleHostPicker]);
 
@@ -91,17 +94,6 @@ pub fn classify(event: &KeyDownEvent) -> Key {
     }
 }
 
-/// Indices into `hosts` that match `query`, best first. An empty query keeps config order.
-/// Each host is matched as "alias user@hostname", so either the name or the address finds it.
-#[cfg(test)]
-pub fn rank(query: &str, hosts: &[HostEntry]) -> Vec<usize> {
-    let labels: Vec<String> = hosts
-        .iter()
-        .map(|host| format!("{} {}", host.alias, sidebar::address(host)))
-        .collect();
-    rank_labels(query, &labels)
-}
-
 /// What the picker lists: the ranked matches for a query; with none typed, the recent hosts
 /// (newest first) and then everyone else in list order. `labels[i]` and `aliases[i]` describe
 /// host `i`.
@@ -158,6 +150,38 @@ pub fn rank_labels<S: AsRef<str>>(query: &str, labels: &[S]) -> Vec<usize> {
 }
 
 impl Shell {
+    /// A listed host picked, with ↩ or a click: it opens in the new Pane when the picker was
+    /// opened for a split. Otherwise the Pane the host's row takes its state from comes to the
+    /// front, and a host with no Pane opens a new Tab (see `connect_host`).
+    pub(crate) fn pick_host(
+        &mut self,
+        host: &HostEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let split = self.picker_mut().and_then(|p| p.split);
+        self.close_picker(window, cx);
+        let Some(side) = split else {
+            return self.connect_host(host, window, cx);
+        };
+        if let Some(pane) = self.focused_pane() {
+            self.split_with_host(pane, side, host, window, cx);
+        }
+    }
+
+    /// A listed Host picked by its name, as a click on its row does: the row finds the Host it
+    /// was drawn for by name, not by its place, which may have moved since the frame.
+    pub(crate) fn pick_host_named(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((_, host)) = self.host_named(name, cx) {
+            self.pick_host(&host, window, cx);
+        }
+    }
+
     pub fn on_picker_key(
         &mut self,
         event: &KeyDownEvent,
@@ -194,28 +218,22 @@ impl Shell {
                 let chosen = matches
                     .get(picker.active)
                     .map(|&ix| self.hosts(cx)[ix].clone());
+                if let Some(host) = chosen {
+                    return self.pick_host(&host, window, cx);
+                }
                 self.close_picker(window, cx);
-                if let Some(side) = split {
-                    let target = self.focused_pane();
-                    match (chosen, target) {
-                        (Some(host), Some(pane)) => {
-                            self.split_with_host(pane, side, &host, window, cx)
-                        }
-                        (None, Some(pane)) if !query.trim().is_empty() => {
-                            self.split_with_target(pane, side, query.trim(), window, cx)
-                        }
-                        _ => {}
-                    }
+                let text = query.trim();
+                if text.is_empty() {
                     return;
                 }
-                match chosen {
-                    Some(host) => self.connect_host(host, window, cx),
-                    // Nothing listed matches: treat the text as a target, so `user@host:port`
-                    // and `~/.ssh/config` aliases that were never imported still connect.
-                    None if !query.trim().is_empty() => {
-                        self.connect_target(query.trim(), window, cx)
+                // Nothing listed matches: treat the text as a target, so `user@host:port` and
+                // `~/.ssh/config` aliases that were never imported still connect.
+                match (split, self.focused_pane()) {
+                    (Some(side), Some(pane)) => {
+                        self.split_with_target(pane, side, text, window, cx)
                     }
-                    None => {}
+                    (Some(_), None) => {}
+                    (None, _) => self.connect_target(text, window, cx),
                 }
                 return;
             }
@@ -226,64 +244,121 @@ impl Shell {
     }
 }
 
+/// A Host's row as the host picker and the Start page's recent list both draw it. Its sizes are
+/// named here once; the Start page counts how many rows fit from the same constants.
+pub(crate) mod row {
+    pub const PAD_X: f32 = 12.;
+    pub const PAD_Y: f32 = 4.;
+    /// At least this tall: a `text_sm` line with `PAD_Y` above and below is a little taller.
+    pub const MIN_HEIGHT: f32 = 30.;
+    pub const RADIUS: f32 = 10.;
+    /// Between the name with its mark and the address.
+    pub const GAP: f32 = 10.;
+}
+
+/// One Host's row: its name, then the `PROD` mark when it is prod, then its address. The row sits
+/// on `ground`: its texts are asked at rest and under the pointer, and it takes the active fill
+/// under the pointer, which the picker also lays on the row its arrows reached. A name too long
+/// for the row ends in an ellipsis; the mark keeps its width. The caller sets the click, the
+/// margin and anything that follows the address.
+pub(crate) fn host_row(
+    id: impl Into<ElementId>,
+    hover_key: String,
+    host: &HostDescription,
+    active: bool,
+    ground: Ground,
+    t: &Theme,
+) -> Stateful<Div> {
+    let rest = Surface::on(ground, Fill::None);
+    let pointed = Surface::on(ground, Fill::Active);
+    let fill = t.layer(Fill::Active);
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(host.label())
+        .px(px(row::PAD_X))
+        .py(px(row::PAD_Y))
+        .min_h(px(row::MIN_HEIGHT))
+        .rounded(px(row::RADIUS))
+        .flex()
+        .items_center()
+        .gap(px(row::GAP))
+        .cursor_pointer()
+        .hover_fade(hover_key, gpui::transparent_black(), fill)
+        .when(active, |el| el.bg(fill))
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(prod_mark::GAP))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.text_on_hover(Text::Main, rest, pointed))
+                        .child(SharedString::from(host.name.clone())),
+                )
+                .when(host.prod, |el| el.child(prod_mark::mark(t))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(t.text_on_hover(Text::Muted, rest, pointed))
+                .child(SharedString::from(host.address.clone())),
+        )
+}
+
 /// Results list height: zeron's `palette_results_height`.
 pub(crate) fn results_height(viewport: Size<Pixels>) -> f32 {
     (f32::from(viewport.height) - 180.0).clamp(100.0, 360.0)
 }
 
+/// `hosts[i]` describes the window's Saved connection `i`.
 pub fn render(
     picker: &Picker,
-    hosts: &[HostEntry],
+    hosts: &[HostDescription],
     matches: &[usize],
     recent: &[String],
     viewport: Size<Pixels>,
     t: &Theme,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    let popup = Surface::POPUP;
+    let active_row = Surface::on(Ground::Popup, Fill::Active);
     let active = picker.active.min(matches.len().saturating_sub(1));
     let rows = matches.iter().enumerate().map(|(row, &ix)| {
         let host = &hosts[ix];
-        let target = host.clone();
-        div()
-            .id(("pick", row))
-            .mx(px(4.))
-            .px(px(12.))
-            .py(px(4.))
-            .min_h(px(30.))
-            .rounded(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .cursor_pointer()
-            .hover_fade(
-                format!("pick-{row}"),
-                gpui::transparent_black(),
-                t.row_active,
-            )
-            .when(row == active, |el| el.bg(t.row_active))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.close_picker(window, cx);
-                shell.connect_host(target.clone(), window, cx);
-            }))
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(SharedString::from(host.alias.clone())),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(t.muted)
-                    .child(SharedString::from(sidebar::address(host))),
-            )
-            .when(
-                picker.query.is_empty() && recent.contains(&host.alias),
-                |el| el.child(div().text_xs().text_color(t.faint).child("Recent")),
-            )
+        // The row picks the Host it was drawn for, found by its name, not by its place.
+        let name = host.name.clone();
+        host_row(
+            ("pick", row),
+            format!("pick-{row}"),
+            host,
+            row == active,
+            Ground::Popup,
+            t,
+        )
+        .mx(px(4.))
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.pick_host_named(&name, window, cx);
+        }))
+        .when(
+            picker.query.is_empty() && recent.contains(&host.name),
+            |el| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(t.text_on(Text::Secondary, active_row))
+                        .child("Recent"),
+                )
+            },
+        )
     });
     let query: SharedString = if picker.query.is_empty() {
         "Connect to a host…".into()
@@ -300,7 +375,7 @@ pub fn render(
         .border_1()
         .border_color(t.border)
         .bg(t.popup)
-        .text_color(t.text)
+        .text_color(t.text_on(Text::Main, popup))
         .on_key_down(cx.listener(Shell::on_picker_key))
         .on_mouse_down_out(cx.listener(|shell, _, window, cx| shell.close_picker(window, cx)))
         .child(
@@ -319,7 +394,9 @@ pub fn render(
                         .min_w_0()
                         .truncate()
                         .text_size(px(14.))
-                        .when(picker.query.is_empty(), |el| el.text_color(t.faint))
+                        .when(picker.query.is_empty(), |el| {
+                            el.text_color(t.text_on(Text::Placeholder, popup))
+                        })
                         .child(query),
                 )
                 .child(kbd(
@@ -328,6 +405,7 @@ pub fn render(
                             .combo(crate::keymap::ShortcutId::HostPicker),
                     )),
                     t,
+                    &[KEY_CHIP],
                 )),
         )
         .child(
@@ -345,7 +423,7 @@ pub fn render(
                     if empty_state::picker_is_empty(&picker.query, hosts.len(), matches.len()) {
                         return el.child(
                             div().py(px(24.)).child(
-                                empty_state::view(t, empty_state::HOSTS, "No hosts yet.")
+                                empty_state::view(t, popup, empty_state::HOSTS, "No hosts yet.")
                                     .gap(px(12.))
                                     .child(
                                         button("picker-empty-new", "New connection", true, t)
@@ -363,7 +441,7 @@ pub fn render(
                             .flex()
                             .justify_center()
                             .text_sm()
-                            .text_color(t.muted)
+                            .text_color(t.text_on(Text::Muted, popup))
                             .child(SharedString::from(format!(
                                 "No hosts match. Enter connects to \"{}\".",
                                 picker.query.trim()
@@ -401,13 +479,23 @@ pub fn render(
     .into_any_element()
 }
 
-pub(crate) fn kbd(keys: SharedString, t: &Theme) -> impl IntoElement + use<> {
+/// A key chip on a popup: the hover fill laid on what it sits on.
+pub(crate) const KEY_CHIP: Surface = Surface::on(Ground::Popup, Fill::Hover);
+
+/// A key chip's words, drawn in turn on each of `on`, the surfaces of the chip itself.
+pub(crate) fn kbd_color(t: &Theme, on: &[Surface]) -> gpui::Hsla {
+    t.text_on_each(Text::Muted, on)
+}
+
+/// A key chip, its fill and words on each of `on`, the surfaces of the chip itself (its hover
+/// fill over what it sits on, at rest and under the pointer).
+pub(crate) fn kbd(keys: SharedString, t: &Theme, on: &[Surface]) -> impl IntoElement + use<> {
     div()
         .px(px(5.))
         .rounded(px(4.))
         .bg(t.row_hover)
         .text_size(px(10.))
-        .text_color(t.muted)
+        .text_color(kbd_color(t, on))
         .child(keys)
 }
 
@@ -416,34 +504,45 @@ pub(crate) fn hint(keys: &'static str, label: &'static str, t: &Theme) -> impl I
         .flex()
         .items_center()
         .gap(px(5.))
-        .child(kbd(keys.into(), t))
-        .child(div().text_size(px(10.)).text_color(t.muted).child(label))
+        .child(kbd(keys.into(), t, &[KEY_CHIP]))
+        .child(
+            div()
+                .text_size(px(10.))
+                .text_color(t.text_on(Text::Muted, Surface::POPUP))
+                .child(label),
+        )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{order, rank};
-    use tern_ssh::HostEntry;
+    use super::order;
+    use crate::connections::Connection;
+    use crate::sidebar::search_label;
 
-    fn host(alias: &str, host_name: &str) -> HostEntry {
-        HostEntry {
-            alias: alias.into(),
-            host_name: host_name.into(),
+    fn host(name: &str, host: &str) -> Connection {
+        Connection {
+            name: name.into(),
+            host: host.into(),
             port: 22,
-            user: Some("deploy".into()),
-            identity_files: Vec::new(),
-            proxy_command: None,
-            ..Default::default()
+            user: "deploy".into(),
+            ..Connection::default()
         }
     }
 
-    fn hosts() -> Vec<HostEntry> {
+    fn hosts() -> Vec<Connection> {
         vec![
             host("grape", "203.0.113.40"),
             host("strong-b", "192.168.1.40"),
             host("grape-2", "203.0.113.41"),
             host("tino_charge", "10.0.0.7"),
         ]
+    }
+
+    /// What the picker lists for `query` with no recent Hosts, matched as the picker matches.
+    fn rank(query: &str, hosts: &[Connection]) -> Vec<usize> {
+        let labels: Vec<String> = hosts.iter().map(search_label).collect();
+        let names: Vec<&str> = hosts.iter().map(|c| c.name.as_str()).collect();
+        order(query, &labels, &names, &[])
     }
 
     #[test]
@@ -477,8 +576,8 @@ mod tests {
     #[test]
     fn an_empty_query_lists_recents_first_then_the_rest_in_order() {
         let hosts = hosts();
-        let labels: Vec<String> = hosts.iter().map(|h| h.alias.clone()).collect();
-        let aliases: Vec<&str> = hosts.iter().map(|h| h.alias.as_str()).collect();
+        let labels: Vec<String> = hosts.iter().map(search_label).collect();
+        let aliases: Vec<&str> = hosts.iter().map(|h| h.name.as_str()).collect();
         // newest first; "gone" no longer exists and is skipped
         let recent = ["tino_charge", "gone", "grape"];
         assert_eq!(order("", &labels, &aliases, &recent), vec![3, 0, 1, 2]);

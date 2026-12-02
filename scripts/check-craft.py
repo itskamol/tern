@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rules 6 to 9 of scripts/check-craft.sh: four things a reviewer used to find by reading.
+"""Rules 6 to 10 of scripts/check-craft.sh: five things a reviewer used to find by reading.
 
 Test code is a *_tests.rs file, a file under tests/, or what follows `#[cfg(test)] mod` (or a
 longer form such as `#[cfg(all(test, unix))] mod`) in any other file.
@@ -21,6 +21,27 @@ longer form such as `#[cfg(all(test, unix))] mod`) in any other file.
    `[build-dependencies]` table, `[workspace.dependencies]`, another crate's `[features]`
    (which would make it a flag of a shipped build) or `default`.
 
+10. No text colour is made at a draw site (docs/ui.md, Text at a draw site): no main, muted,
+   faint or on-accent colour given an opacity outside the theme (`theme.rs`,
+   `theme_surface.rs`) and test code, nor any colour the theme hands out (`text_on(..)`,
+   `mark_on(..)` and their `_hover` and `_each` forms), the call wrapped over lines or not;
+   and no text colour (the argument of `text_color(`, or a style's `color: Some(..)`) that
+   reads a palette colour off the theme anywhere in it (`t.muted`,
+   `if a { t.muted } else { th.text }`, `self.theme.danger.opacity(0.8)`, `palette.accent`:
+   whatever the receiver is called). A
+   status colour given an opacity is a fill elsewhere (`.bg(t.accent.opacity(0.22))`) and is
+   left alone there. A text asks `Theme::text_on` for its colour on a named surface, so the
+   theme's contrast test knows it. The rule is a pattern check, not a proof: a colour put in a
+   variable first is not seen, nor a literal colour. It skips `theme.rs` and
+   `theme_surface.rs`, where the colours are made; the opacity half holds in every other file.
+   The Agents' files keep the palette they read and are left out of the other half by name.
+   Two places keep colours of their own: the Alert (`shell_toast.rs`, left out of the other
+   half by name), and the pill that follows a drag of files (`drag_ghost`), white on a dark
+   pill, which the rule does not see because its colours are literals. An element's own
+   opacity (`div().opacity(..)`) is not a text colour and is left alone. `--self-test` runs
+   the rule on the samples in scripts/craft-fixtures/ and says whether it finds each break
+   they mark, and nothing else.
+
 Run from the repository root. Prints one line per break and exits 1 when there is one.
 """
 
@@ -37,6 +58,138 @@ TEST_CFG = re.compile(r"\s*#\[cfg\(.*\btest\b")
 TEST_MOD = re.compile(r"\s*(pub(\(\w+\))? )?mod \w+")
 
 
+# Rule 10: a text colour of the palette, then `.opacity(`, with any spacing or line break between.
+TEXT_OPACITY = re.compile(r"\.(?:text|muted|faint|on_accent)\s*\.opacity\(")
+# Rule 10: a colour the theme hands out; what follows its closing parenthesis is looked at.
+ASKED = re.compile(r"\b(?:text|mark)_on(?:_hover|_each)?\s*\(")
+OPACITY_NEXT = re.compile(r"(?:\s|//[^\n]*)*\.opacity\(")
+# Rule 10: where a text colour is given: `text_color(` or a style's `color: Some(`.
+TEXT_COLOUR_AT = re.compile(r"\.text_color\(|\bcolor\s*:\s*Some\(")
+# Rule 10: a palette colour read off the theme, anywhere in a text colour's argument.
+PALETTE_COLOUR = re.compile(
+    r"[\w)\]]\s*\.\s*"
+    r"(?:text|muted|faint|on_accent|danger|warning|success|accent)\b(?!\s*\()"
+)
+# A character literal, so `'('` is not counted as a parenthesis.
+CHAR = re.compile(r"'(?:\\u\{[0-9a-fA-F]+\}|\\.|[^\\'])'")
+# The start of a raw string: `r"`, `r#"`, `br##"`.
+RAW = re.compile(r'b?r(#*)"')
+
+
+def skip_literal(code, i):
+    """The index after the string, raw string or character literal starting at `i`, or `i`."""
+    raw = RAW.match(code, i)
+    if raw and (i == 0 or not (code[i - 1].isalnum() or code[i - 1] == "_")):
+        end = code.find('"' + raw.group(1), raw.end())
+        return len(code) if end < 0 else end + 1 + len(raw.group(1))
+    if code[i] == '"':
+        k = i + 1
+        while k < len(code) and code[k] != '"':
+            k += 2 if code[k] == "\\" else 1
+        return k + 1
+    if code[i] == "'":
+        char = CHAR.match(code, i)
+        if char:
+            return char.end()
+    return i
+
+
+def closing(code, open_at):
+    """The index of the parenthesis closing the one that opens at `open_at - 1`, past strings,
+    character literals and line comments."""
+    depth = 1
+    i = open_at
+    while i < len(code):
+        after = skip_literal(code, i)
+        if after != i:
+            i = after
+            continue
+        if code.startswith("//", i):
+            newline = code.find("\n", i)
+            i = len(code) if newline < 0 else newline
+            continue
+        if code[i] == "(":
+            depth += 1
+        elif code[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return len(code)
+
+
+def argument(code, open_at):
+    """The text between the parenthesis that opens at `open_at - 1` and the one closing it."""
+    return code[open_at : closing(code, open_at)]
+
+
+# Where a text colour may be made: the theme.
+THEME_FILES = {"theme.rs", "theme_surface.rs"}
+# The Alert's file: its colours are its own (seed-design's inverted surface), named like the
+# palette's.
+OWN_COLOURS = {"shell_toast.rs"}
+# The Agents' files, which keep the palette they read.
+AGENTS_FILES = {
+    "agent_menu.rs",
+    "decisions.rs",
+    "decision_center.rs",
+    "shell_decision_card.rs",
+    "shell_agents.rs",
+    "shell_agent_vault.rs",
+    "shell_settings_agents.rs",
+}
+
+
+def check_text_colours(path, lines, tests_from):
+    """Rule 10 on one source file, above its test code."""
+    name = path.rsplit("/", 1)[-1]
+    if name in THEME_FILES:
+        return []
+    kept = [("" if line.lstrip().startswith("//") else line) for line in lines[:tests_from]]
+    code = "\n".join(kept)
+    line = lambda at: code.count("\n", 0, at) + 1
+    found = [
+        f"a text colour is given an opacity at a draw site: {path}:{line(m.start())}"
+        for m in TEXT_OPACITY.finditer(code)
+    ]
+    found += [
+        f"a colour the theme hands out is given an opacity at a draw site: {path}:{line(m.start())}"
+        for m in ASKED.finditer(code)
+        if OPACITY_NEXT.match(code, closing(code, m.end()) + 1)
+    ]
+    if name in AGENTS_FILES or name in OWN_COLOURS or "/agents/" in path:
+        return found
+    found += [
+        f"a text colour is read off the palette at a draw site, not asked on a surface: {path}:{line(m.start())}"
+        for m in TEXT_COLOUR_AT.finditer(code)
+        if PALETTE_COLOUR.search(argument(code, m.end()))
+    ]
+    return found
+
+
+FIXTURES = "scripts/craft-fixtures"
+# A line of a sample that rule 10 must find a break on.
+EXPECT = "craft-fixture: break"
+
+
+def self_test():
+    """Rule 10 on its samples, each read as the file it stands for: every line marked with
+    `EXPECT` is found, and no other."""
+    failed = []
+    for sample, stands_for in [
+        ("rule10.rs", "crates/tern/src/fixture.rs"),
+        ("rule10_agents.rs", "crates/tern/src/agents/fixture.rs"),
+        ("rule10_own_colours.rs", "crates/tern/src/shell_toast.rs"),
+    ]:
+        lines = open(f"{FIXTURES}/{sample}", encoding="utf-8").read().split("\n")
+        want = {n for n, text in enumerate(lines, 1) if EXPECT in text}
+        got = {int(found.rsplit(":", 1)[1]) for found in check_text_colours(stands_for, lines, len(lines))}
+        failed += [f"rule 10 misses {sample}:{n}" for n in sorted(want - got)]
+        failed += [f"rule 10 finds a break that is none, {sample}:{n}" for n in sorted(got - want)]
+    print("\n".join(failed), end="\n" if failed else "")
+    return 1 if failed else 0
+
+
 def tests_start(path, lines):
     """The index of the first line of test code; len(lines) when the file has none."""
     if path.endswith("_tests.rs") or "/tests/" in path:
@@ -50,7 +203,7 @@ def tests_start(path, lines):
 def check(path):
     lines = open(path, encoding="utf-8").read().split("\n")
     tests_from = tests_start(path, lines)
-    found = []
+    found = check_text_colours(path, lines, tests_from)
 
     for i in range(tests_from, len(lines)):
         line = lines[i]
@@ -120,6 +273,8 @@ def check_manifest(path):
 
 def main():
     args = sys.argv[1:]
+    if args == ["--self-test"]:
+        return self_test()
     paths = [a for a in args if a.endswith(".rs")]
     manifests = [a for a in args if a.endswith("Cargo.toml")]
     if not args:

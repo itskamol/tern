@@ -109,7 +109,7 @@ impl FilesView {
         cx: &mut Context<Self>,
     ) -> Self {
         let rt = crate::platform::SshRuntime::handle(cx);
-        let colors = theme.input_colors();
+        let colors = theme.input_colors_on(crate::theme::Surface::TERMINAL_FIELD);
         let panel = |target: Target, cx: &mut Context<Self>| {
             let path = cx.new(|cx| TextInput::new("/", false, colors, cx));
             cx.observe(&path, |_, _, cx| cx.notify()).detach();
@@ -238,10 +238,11 @@ impl FilesView {
 
     /// No open session to the host: the panel connects on its own.
     fn login(&mut self, side: usize, access: HostAccess, cx: &mut Context<Self>) {
-        let colors = self.theme.input_colors();
-        let spec = dev_spec(access.spec);
+        let colors = self
+            .theme
+            .input_colors_on(crate::theme::Surface::TERMINAL_FIELD);
         let label = access.label;
-        let login = cx.new(|cx| PanelLogin::start(spec, access.auth, colors, cx));
+        let login = cx.new(|cx| PanelLogin::start(access.spec, access.auth, colors, cx));
         let sub = cx.subscribe(&login, move |this, login, event: &LoginEvent, cx| {
             match event {
                 LoginEvent::Connected => {
@@ -423,15 +424,4 @@ impl FilesView {
         }
         cx.notify();
     }
-}
-
-/// Debug builds keep scripted logins out of the real known_hosts, as a session's tab does.
-#[cfg(debug_assertions)]
-fn dev_spec(spec: ConnectSpec) -> ConnectSpec {
-    crate::shell::with_dev_known_hosts(spec)
-}
-
-#[cfg(not(debug_assertions))]
-fn dev_spec(spec: ConnectSpec) -> ConnectSpec {
-    spec
 }

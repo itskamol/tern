@@ -102,3 +102,21 @@ zeron, and checking the code. ✓ marks what is done; each open line names how i
 | ✓ P2 | Auto-update | Manual cargo install |
 | ✓ P3 | Homebrew cask | No one-line install |
 | ✓ P4 | Accessibility (VoiceOver labels) | Unlabelled controls |
+
+## 8. The chrome
+
+Found 2026-12-01 by an architecture review of the window's chrome and the UI critique it was
+scoped by (spec #108).
+
+| # | Gap | Impact |
+| --- | --- | --- |
+| ✓ C1 | A Host's row shows its own state | In a split Tab the row of the Host the Tab was opened on takes the other Host's dot and fill; the tabs menu, the port forwards popover and the disconnect Alert name that first Host |
+| ✓ C2 | A Tab's menu, a Pane's theme, the Files tab and the saved Tab follow the Pane's Host | They follow the Host the Tab was opened on; a click in the host picker opened for a split opens a new Tab |
+| ✓ C3 | `PROD` mark | Nothing in the window tells a prod Host from any other |
+| ✓ C4 | One description of a Host | The address is written with two rules for the port, a long name is cut at three lengths, and the status dot is drawn by three pieces of code |
+| ✓ C5 | Small text at 4.5:1 | Placeholder text, the address on a filled row, LOG and BCAST on an active Tab and small danger text are below it; one derived colour is tested |
+| ✓ C6 | The sidebar's list decided once | A grouped row's address budget ignores its indent; folded groups are left out twice, for drawing and for ↑/↓ |
+| ✓ C7 | Start page | An empty window says "No session open" and lists three shortcuts |
+| ✓ C8 | Commands within reach | Port forwards, Broadcast input, Session logging, Rename tab and Theme have no menu bar item and no row in Settings → Shortcuts; no tip names a chord |
+| ✓ C9 | Sync pill state | A sync that runs, waits for a choice or failed shows nothing on the pill |
+| C10 | The documents and the chords | The README's screenshots show ⌘K and a wallpaper that was removed. The rest is done: the UI spec, the README's text, the site and the smoke script say ⌘T and ⌘B, and a test reads the keyboard document against the Commands table |

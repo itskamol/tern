@@ -2,6 +2,8 @@
 //! "Port forwards…" on a tab: the forwards running on that session, each with Stop, and a line
 //! to add another (`-L 8080:db:5432`, `-R …`, `-D 1080`) while connected.
 
+use crate::theme::surface::{Fill, Ground, Status as TextStatus, Surface, Text};
+
 use gpui::actions;
 use gpui::{
     AnyElement, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement,
@@ -52,6 +54,18 @@ fn describe(forward: &Forward, bound_port: u16) -> String {
 }
 
 impl Shell {
+    pub(super) fn open_active_forwards_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ix) = self.active_session_tab() else {
+            return;
+        };
+        let position = self.main_area_popover_origin();
+        self.open_forwards_panel(ix, position, window, cx);
+    }
+
     pub(crate) fn open_forwards_panel(
         &mut self,
         ix: usize,
@@ -63,7 +77,7 @@ impl Shell {
             return;
         };
         let t = self.theme;
-        let colors = t.input_colors();
+        let colors = t.input_colors_on(crate::theme::Surface::POPUP_FIELD);
         let input = cx.new(|cx| {
             TextInput::new(
                 "-L 8080:db:5432  (-R, -D too)".to_owned(),
@@ -137,12 +151,26 @@ impl Shell {
         self.render_forwards_panel(cx).into_iter().collect()
     }
 
+    /// The Tab the open port forwards popover is drawn for: none when it is closed, or its Tab
+    /// is gone or has no Session.
+    pub(super) fn forwards_tab(&self) -> Option<&super::Tab> {
+        let panel = self.panels.forwards.as_ref()?;
+        let tab = self.tabs.iter().find(|tab| tab.id == panel.tab)?;
+        tab.session()?;
+        Some(tab)
+    }
+
+    /// Title shown at the top of the port forwards popover drawn for `tab`.
+    pub(super) fn forwards_title(tab: &super::Tab) -> String {
+        format!("Port forwards on {}", tab.heading().text)
+    }
+
     fn render_forwards_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let panel = self.panels.forwards.as_ref()?;
         let t = self.theme;
-        let tab = self.tabs.iter().find(|tab| tab.id == panel.tab)?;
-        let label = tab.title().map_or_else(|| tab.alias.clone(), str::to_owned);
+        let tab = self.forwards_tab()?;
         let session = tab.session()?.clone();
+        let title = Self::forwards_title(tab);
         let running = session.read(cx).active_forwards();
         let mut card = div()
             .id("forwards-panel")
@@ -158,7 +186,7 @@ impl Shell {
             .bg(t.popup)
             .shadow_lg()
             .text_size(px(13.))
-            .text_color(t.text)
+            .text_color(t.text_on(Text::Main, Surface::POPUP))
             .on_key_down(cx.listener(Self::on_forwards_key))
             .on_mouse_down_out(cx.listener(|s, _, w, cx| s.close_forwards_panel(w, cx)))
             .child(
@@ -166,15 +194,15 @@ impl Shell {
                     .px(px(8.))
                     .py(px(4.))
                     .text_size(px(11.))
-                    .text_color(t.muted)
-                    .child(SharedString::from(format!("Port forwards on {label}"))),
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
+                    .child(SharedString::from(title)),
             );
         if running.is_empty() {
             card = card.child(
                 div()
                     .px(px(8.))
                     .py(px(6.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::POPUP))
                     .child("None running"),
             );
         }
@@ -205,8 +233,11 @@ impl Shell {
                             .py(px(2.))
                             .rounded(px(6.))
                             .cursor_pointer()
-                            .text_color(t.danger)
-                            .hover(|s| s.bg(t.row_active))
+                            .text_color(t.text_on(
+                                Text::Plain(TextStatus::Danger),
+                                Surface::on(Ground::Popup, Fill::Active),
+                            ))
+                            .hover(|s| s.bg(t.layer(Fill::Active)))
                             .on_click(move |_, _, cx| {
                                 session.update(cx, |s, cx| s.stop_forward(id, cx))
                             })
@@ -245,7 +276,7 @@ impl Shell {
                 div()
                     .px(px(8.))
                     .text_size(px(11.))
-                    .text_color(t.danger)
+                    .text_color(t.text_on(Text::Plain(TextStatus::Danger), Surface::POPUP))
                     .child(SharedString::from(e.clone())),
             );
         }
@@ -253,7 +284,7 @@ impl Shell {
             deferred(
                 anchored()
                     .position(panel.position)
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(px(super::tabs_ui::POPOVER_MARGIN))
                     .child(card),
             )
             .priority(2)

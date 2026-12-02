@@ -8,6 +8,7 @@
 //! the settings it owns ([`SyncModule::configure`]); the module keeps the values it was last
 //! told, so automatic sync keeps its schedule when the window closes.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -31,6 +32,63 @@ mod watch;
 use engine::{Outcome, Resolutions, Snapshot, run, snapshot};
 pub(crate) use tern_sync::bundle::Side;
 use timing::{End, Facts, Next, Timing};
+
+/// How often the watcher looks at the synced files, for a window test that lets a poll pass.
+#[cfg(test)]
+pub(crate) const WATCH_POLL: std::time::Duration = watch::POLL;
+
+/// The last sync's outcome.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) enum SyncOutcome {
+    #[default]
+    None,
+    UpToDate,
+    Uploaded,
+    Downloaded,
+    Merged,
+    WaitingForChoice,
+    Failed(String),
+}
+
+impl SyncOutcome {
+    /// The sentence shown in Settings → Sync and on the Sync pill's hover tip / VoiceOver label.
+    #[must_use]
+    pub(crate) fn sentence(&self) -> Option<Cow<'static, str>> {
+        match self {
+            Self::None => None,
+            Self::UpToDate => Some(Cow::Borrowed("Up to date")),
+            Self::Uploaded => Some(Cow::Borrowed("Uploaded this Mac's changes")),
+            Self::Downloaded => Some(Cow::Borrowed("Downloaded the remote's changes")),
+            Self::Merged => Some(Cow::Borrowed("Merged this Mac with the remote")),
+            Self::WaitingForChoice => Some(Cow::Borrowed("Waiting for your choice")),
+            Self::Failed(reason) => Some(Cow::Owned(format!("Last sync failed: {reason}"))),
+        }
+    }
+}
+
+/// What Settings → Sync and the sidebar's Sync pill read, so they cannot disagree: the last
+/// sync's outcome, and whether automatic sync is waiting for the vault. The wait is kept apart
+/// from the outcome: while it lasts the sentence says the wait, and the pill's dot keeps the
+/// failure, which stays marked until a sync succeeds.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct SyncState {
+    pub(crate) last: SyncOutcome,
+    pub(crate) waiting_for_vault: bool,
+}
+
+impl SyncState {
+    /// The sentence shown in Settings → Sync and on the Sync pill's hover tip / VoiceOver label:
+    /// the wait for the vault while there is one, else the last outcome.
+    #[must_use]
+    pub(crate) fn sentence(&self) -> Option<Cow<'static, str>> {
+        if self.waiting_for_vault {
+            return Some(Cow::Borrowed(
+                "Automatic sync is waiting for the vault to be unlocked",
+            ));
+        }
+        self.last.sentence()
+    }
+}
 
 /// What the person still has to decide after a conflict.
 #[derive(Debug, Clone)]
@@ -95,8 +153,7 @@ pub(crate) struct SyncModule {
     ask: Option<Ask>,
     /// The text of the last automatic failure already shown as an Alert.
     alerted: Option<String>,
-    /// The line shown in Settings → Sync.
-    status: Option<String>,
+    state: SyncState,
 }
 
 impl EventEmitter<SyncEvent> for SyncModule {}
@@ -117,7 +174,7 @@ impl SyncModule {
             busy: false,
             ask: None,
             alerted: None,
-            status: None,
+            state: SyncState::default(),
         });
         cx.set_global(GlobalSyncModule(entity.clone()));
         entity
@@ -139,8 +196,26 @@ impl SyncModule {
     }
 
     #[must_use]
-    pub(crate) fn status(&self) -> Option<&str> {
-        self.status.as_deref()
+    pub(crate) fn state(&self) -> &SyncState {
+        &self.state
+    }
+
+    /// Sets whether a sync runs and what the pill reads, for a window test of a state only a
+    /// remote brings: a sync running, its outcome, a failure, a wait for a choice after a
+    /// conflict. A window test has no remote to sync with. The wait for the vault is not set this
+    /// way: a window test reaches it as a person does, through [`SyncModule::configure`] and a
+    /// poll with the vault locked. The module's own transitions are tested through a fake remote
+    /// in `sync_module_tests.rs`.
+    #[cfg(test)]
+    pub(crate) fn set_state_for_test(
+        &mut self,
+        busy: bool,
+        state: SyncState,
+        cx: &mut Context<Self>,
+    ) {
+        self.busy = busy;
+        self.state = state;
+        cx.notify();
     }
 
     /// Tells the module the sync settings: automatic sync on or off, and the git remote (none:
@@ -209,6 +284,11 @@ impl SyncModule {
                 .and_then(snapshot)
                 .is_some_and(|snap| snap.last.is_some())
         });
+        // No look will come, so no look will end the wait for the vault either.
+        if !wanted && self.state.waiting_for_vault {
+            self.state.waiting_for_vault = false;
+            cx.notify();
+        }
         self.watcher.set(
             wanted,
             move || dir.as_deref().and_then(snapshot),
@@ -232,9 +312,9 @@ impl SyncModule {
         match self.timing.look(&facts) {
             Next::Run => self.begin(Who::Background, None, Resolutions::new(), cx),
             Next::Wait => {}
-            Next::WaitSaying(text) => {
-                if self.status.as_deref() != Some(text) {
-                    self.status = Some(text.into());
+            Next::WaitForVault => {
+                if !self.state.waiting_for_vault {
+                    self.state.waiting_for_vault = true;
                     cx.notify();
                 }
             }
@@ -277,6 +357,8 @@ impl SyncModule {
         }
         self.busy = true;
         self.ask = None;
+        // A sync that runs has the vault it needs: nothing is waiting for it any more.
+        self.state.waiting_for_vault = false;
         cx.notify();
         let remote = Arc::clone(&self.remote);
         let work = cx.background_spawn(async move {
@@ -328,14 +410,15 @@ impl SyncModule {
             Err(_) => End::Other,
         };
         self.timing.finished(end, Instant::now());
-        self.status = Some(match &result {
-            Ok(Outcome::UpToDate) => "Up to date".into(),
-            Ok(Outcome::Pushed) => "Uploaded this Mac's changes".into(),
-            Ok(Outcome::Pulled) => "Downloaded the remote's changes".into(),
-            Ok(Outcome::Merged) => "Merged this Mac with the remote".into(),
-            Ok(Outcome::Conflict { .. }) => "Waiting for your choice".into(),
-            Err(e) => format!("Last sync failed: {e}"),
-        });
+        self.state.waiting_for_vault = false;
+        self.state.last = match &result {
+            Ok(Outcome::UpToDate) => SyncOutcome::UpToDate,
+            Ok(Outcome::Pushed) => SyncOutcome::Uploaded,
+            Ok(Outcome::Pulled) => SyncOutcome::Downloaded,
+            Ok(Outcome::Merged) => SyncOutcome::Merged,
+            Ok(Outcome::Conflict { .. }) => SyncOutcome::WaitingForChoice,
+            Err(e) => SyncOutcome::Failed(e.clone()),
+        };
         self.report(who, result, reload, cx);
         if reload {
             self.reload(cx);

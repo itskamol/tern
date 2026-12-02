@@ -5,7 +5,7 @@
 use gpui::{Div, ParentElement as _, SharedString, Styled as _, div, px};
 
 use crate::icons::{self, icon};
-use crate::theme::Theme;
+use crate::theme::{Mark, Surface, Text, Theme};
 
 /// What a list shows, given how many items exist and how many survive its filter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,18 +35,22 @@ pub fn picker_is_empty(query: &str, total: usize, shown: usize) -> bool {
     query.trim().is_empty() && listing(total, shown) == Listing::Empty
 }
 
-/// Icon over one muted line, centered. Add the action button as the next child.
-pub fn view(t: &Theme, glyph: &'static str, line: impl Into<SharedString>) -> Div {
+/// Icon over one muted line, centered, on `on`. Add the action button as the next child.
+pub fn view(t: &Theme, on: Surface, glyph: &'static str, line: impl Into<SharedString>) -> Div {
     div()
         .flex()
         .flex_col()
         .items_center()
         .gap(px(8.))
-        .child(icon(glyph).size(px(24.)).text_color(t.faint))
+        .child(
+            icon(glyph)
+                .size(px(24.))
+                .text_color(t.mark_on(Mark::Faint, on)),
+        )
         .child(
             div()
                 .text_size(px(12.))
-                .text_color(t.muted)
+                .text_color(t.text_on(Text::Muted, on))
                 .child(line.into()),
         )
 }

@@ -1,6 +1,8 @@
 //! The shell's side of Command history: opening the overlay entity over the focused session,
 //! putting a chosen line at its prompt, and Settings → Command history.
 
+use crate::theme::surface::{Fill, Ground, Status, Surface, Text};
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
     App, BorrowAppContext as _, Context, Entity, FocusHandle, Focusable as _, IntoElement,
@@ -162,7 +164,7 @@ impl Shell {
                     .mt(px(32.))
                     .px(px(8.))
                     .text_size(px(13.))
-                    .text_color(t.muted)
+                    .text_color(t.text_on(Text::Muted, Surface::WINDOW))
                     .child("No commands kept yet.")
                     .into_any_element()
             } else {
@@ -194,7 +196,12 @@ impl Shell {
         let confirming = self.history.confirm.as_ref() == Some(which);
         let which = which.clone();
         w::button(&t, id, if confirming { "Clear?" } else { "Clear" })
-            .when(confirming, |el| el.text_color(t.danger))
+            .when(confirming, |el| {
+                el.text_color(t.text_on(
+                    Text::Plain(Status::Danger),
+                    Surface::on(Ground::Window, Fill::Button),
+                ))
+            })
             .on_click(cx.listener(move |s, _, _, cx| s.clear_history(&which, cx)))
     }
 
