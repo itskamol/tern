@@ -2,13 +2,18 @@
 """The state of a spec run: one JSON file the coordinator keeps, so a long run survives a lost
 context and a new coordinator can pick it up. How a run goes: docs/agents/spec-run.md.
 
-Every command reads the folder named by SPEC_RUN_DIR (a folder outside the repo, shared with
-the implementers; the state is <folder>/state.json).
+The run's folder is outside the repo and shared with the implementers; the state is
+<folder>/state.json. Every command finds the folder the same way: SPEC_RUN_DIR when it is set,
+otherwise `git config spec-run.<branch>.dir` for the branch checked out where the command runs
+(`init` records that key, so the integration worktree needs no variable).
 
-  state.py init --spec 12 --repo owner/name --branch spec-12 --worktree <path>
-  state.py init --plan <path> --branch <branch> --worktree <path>
+  state.py init --spec 12 --repo owner/name --branch spec-12 --worktree <path> [--dir <folder>]
+  state.py init --plan <path> --branch <branch> --worktree <path> [--dir <folder>]
+  state.py where                     the run's folder, as every command finds it
   state.py add T01 --issue 34 --title "..." [--blockers T02,T03] [--notes area.md] [--model m]
   state.py add T01 --ticket <path> --title "..." [--blockers T02,T03] [--notes area.md] [--model m]
+  state.py add [F01] --fix --title "..." [--brief <path>] [--blockers ...] [--model m]
+                                     a fix round's piece; without a name the next F<nn> is taken
   state.py model <name> '<json>'     what a ticket's model name means to the harness
   state.py set T01 status=running branch=spec-12-t01 hint="..."
   state.py set T01 hint=@<path>       read a value from a file; @@ escapes a leading @
@@ -17,6 +22,9 @@ the implementers; the state is <folder>/state.json).
   state.py list                      every ticket: id, issue, status, branch
   state.py frontier                  tickets that can start: todo, with every blocker merged
   state.py note "<text>"             something the person must hear at the end of the run
+  state.py freeze <path>...          git pathspecs no ticket may change (merge.sh refuses)
+  state.py unfreeze <path>...
+  state.py frozen                    the frozen pathspecs, one per line
 
 A ticket's status is one of: todo, running, reported, merged, blocked, not-red.
 """
@@ -27,16 +35,57 @@ import argparse
 import json
 import os
 import pathlib
+import re
+import subprocess
 import sys
 
 STATUSES = ("todo", "running", "reported", "merged", "blocked", "not-red")
 
 
-def path() -> pathlib.Path:
+def git(*args: str, cwd: str | None = None) -> str | None:
+    """A git command's output, or None when it fails."""
+    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def run_dir() -> pathlib.Path:
+    """The run's folder: SPEC_RUN_DIR, else spec-run.<branch>.dir for the current branch."""
     folder = os.environ.get("SPEC_RUN_DIR")
-    if not folder:
-        sys.exit("state.py: set SPEC_RUN_DIR to the run's folder")
-    return pathlib.Path(folder) / "state.json"
+    if folder:
+        return pathlib.Path(folder)
+    branch = git("branch", "--show-current")
+    if branch:
+        folder = git("config", "--get", f"spec-run.{branch}.dir")
+        if folder:
+            return pathlib.Path(folder)
+    where = f"branch {branch}" if branch else "no branch checked out here"
+    sys.exit(
+        "state.py: no run folder: set SPEC_RUN_DIR, or run from the integration worktree, "
+        f"whose branch has `git config spec-run.<branch>.dir` (state.py init records it; {where})"
+    )
+
+
+def path() -> pathlib.Path:
+    return run_dir() / "state.json"
+
+
+def record_dir(worktree: pathlib.Path, branch: str, folder: pathlib.Path) -> None:
+    """Records spec-run.<branch>.dir in the repo that `worktree` is a checkout of."""
+    top = git("rev-parse", "--show-toplevel", cwd=str(worktree)) if worktree.is_dir() else None
+    if top is None or pathlib.Path(top).resolve() != worktree:
+        print(f"state.py: {worktree} is not a git checkout; recorded no spec-run.{branch}.dir")
+        return
+    key = f"spec-run.{branch}.dir"
+    if git("config", key, str(folder), cwd=str(worktree)) is None:
+        sys.exit(f"state.py: could not write {key} in {worktree}")
+    common = pathlib.Path(git("rev-parse", "--git-common-dir", cwd=str(worktree)) or ".git")
+    config = (worktree / common).resolve() / "config"
+    print(f"state.py: recorded {key}={folder} in {config}")
+
+
+def next_fix(state: dict) -> str:
+    numbers = [int(m.group(1)) for n in state["tickets"] if (m := re.fullmatch(r"F(\d+)", n))]
+    return f"F{max(numbers, default=0) + 1:02d}"
 
 
 def load() -> dict:
@@ -80,11 +129,15 @@ def main() -> None:
     init.add_argument("--plan", type=pathlib.Path)
     for flag in ("--branch", "--worktree"):
         init.add_argument(flag, required=True)
+    init.add_argument("--dir", type=pathlib.Path)
+    sub.add_parser("where")
     add = sub.add_parser("add")
-    add.add_argument("name")
+    add.add_argument("name", nargs="?")
     source = add.add_mutually_exclusive_group(required=True)
     source.add_argument("--issue", type=int)
     source.add_argument("--ticket", type=pathlib.Path)
+    source.add_argument("--fix", action="store_true")
+    add.add_argument("--brief", type=pathlib.Path)
     add.add_argument("--title", required=True)
     add.add_argument("--blockers", default="")
     add.add_argument("--notes", default="")
@@ -102,6 +155,9 @@ def main() -> None:
     sub.add_parser("frontier")
     note = sub.add_parser("note")
     note.add_argument("text")
+    for cmd in ("freeze", "unfreeze"):
+        sub.add_parser(cmd).add_argument("paths", nargs="+")
+    sub.add_parser("frozen")
     args = parser.parse_args()
 
     if args.cmd == "init":
@@ -109,6 +165,11 @@ def main() -> None:
             init.error("provide --plan or both --spec and --repo")
         if (args.spec is None) != (args.repo is None):
             init.error("--spec and --repo must be provided together")
+        if args.dir is not None:
+            os.environ["SPEC_RUN_DIR"] = str(args.dir)
+        if not os.environ.get("SPEC_RUN_DIR"):
+            init.error("name the run's folder with --dir or SPEC_RUN_DIR")
+        folder = run_dir().resolve()
         if path().exists():
             sys.exit(f"state.py: {path()} exists already")
         integration = {}
@@ -125,6 +186,10 @@ def main() -> None:
                 "notes_for_user": [],
             }
         )
+        record_dir(pathlib.Path(args.worktree).resolve(), args.branch, folder)
+        return
+    if args.cmd == "where":
+        print(run_dir().resolve())
         return
 
     state = load()
@@ -134,8 +199,20 @@ def main() -> None:
             add.error("--issue requires a run initialized with --spec and --repo")
         if args.ticket is not None and "plan" not in state["integration"]:
             add.error("--ticket requires a run initialized with --plan")
-        source = {"issue": args.issue} if args.ticket is None else {"ticket": str(args.ticket.resolve())}
-        state["tickets"][args.name] = {
+        if args.brief is not None and not args.fix:
+            add.error("--brief goes with --fix")
+        if args.name is None and not args.fix:
+            add.error("a ticket added with --issue or --ticket needs a name")
+        name = args.name or next_fix(state)
+        if args.fix:
+            source = {"fix": True}
+            if args.brief is not None:
+                source["brief"] = str(args.brief.resolve())
+        elif args.ticket is None:
+            source = {"issue": args.issue}
+        else:
+            source = {"ticket": str(args.ticket.resolve())}
+        state["tickets"][name] = {
             **source,
             "title": args.title,
             "status": "todo",
@@ -143,6 +220,8 @@ def main() -> None:
             "notes": args.notes,
             "model": args.model,
         }
+        if args.name is None:
+            print(name)
     elif args.cmd == "model":
         state["models"][args.name] = json.loads(args.target)
     elif args.cmd == "set":
@@ -169,7 +248,7 @@ def main() -> None:
         return
     elif args.cmd == "list":
         for name, t in sorted(state["tickets"].items()):
-            issue = f"#{t['issue']}" if "issue" in t else ""
+            issue = f"#{t['issue']}" if "issue" in t else "fix" if t.get("fix") else ""
             print(f"{name:5} {issue:6} {t['status']:9} {t.get('branch', ''):18} {t['title']}")
         return
     elif args.cmd == "frontier":
@@ -177,6 +256,19 @@ def main() -> None:
         return
     elif args.cmd == "note":
         state.setdefault("notes_for_user", []).append(args.text)
+    elif args.cmd == "frozen":
+        for frozen in state["integration"].get("frozen", []):
+            print(frozen)
+        return
+    elif args.cmd == "freeze":
+        frozen = state["integration"].setdefault("frozen", [])
+        frozen += [p for p in dict.fromkeys(args.paths) if p not in frozen]
+    elif args.cmd == "unfreeze":
+        frozen = state["integration"].get("frozen", [])
+        missing = [p for p in args.paths if p not in frozen]
+        if missing:
+            print(f"state.py: not frozen: {', '.join(missing)}", file=sys.stderr)
+        state["integration"]["frozen"] = [p for p in frozen if p not in args.paths]
     save(state)
 
 
