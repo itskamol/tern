@@ -140,9 +140,12 @@ impl TerminalView {
 }
 
 /// Cmd+F (macOS) / Ctrl+Shift+F: open the find bar.
+/// Rejects extra modifiers so `⌃⌘F` (Enter Full Screen) and `⇧⌘F` (Search hosts) propagate.
 pub(super) fn is_find_chord(ks: &gpui::Keystroke) -> bool {
     let mods = &ks.modifiers;
-    ks.key == "f" && (mods.platform || (mods.control && mods.shift))
+    ks.key == "f"
+        && ((mods.platform && !mods.control && !mods.alt && !mods.shift)
+            || (mods.control && mods.shift && !mods.platform && !mods.alt))
 }
 
 /// "3/12", "No matches", or "" for an empty query.

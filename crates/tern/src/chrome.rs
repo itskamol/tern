@@ -66,9 +66,17 @@ pub fn init_menus(cx: &mut App) {
     cx.on_action(|_: &ToggleFullScreen, cx| with_active_window(cx, |w| w.toggle_fullscreen()));
     cx.on_action(|_: &BringAllToFront, cx| cx.activate(true));
     cx.on_action(|_: &OpenHelp, cx| cx.open_url(HELP_URL));
+    refresh_menus(cx);
+}
+
+/// Rebuilds the macOS menu bar from the current key bindings so every item carries its live
+/// native `keyEquivalent` (at launch after `keymap::apply`, and after any shortcut edit or sync).
+pub fn refresh_menus(cx: &mut App) {
     // Only macOS has an application menu bar; elsewhere the chords below are all there is.
     #[cfg(target_os = "macos")]
     cx.set_menus(app_menus());
+    #[cfg(not(target_os = "macos"))]
+    let _ = cx;
 }
 
 /// The menus every Mac app has (HIG: Menus), so each shortcut can be found where people look
@@ -462,5 +470,24 @@ mod tests {
         assert_eq!(dragged_width(50.0), SIDEBAR_MIN);
         assert_eq!(dragged_width(300.0), 300.0);
         assert_eq!(dragged_width(1200.0), SIDEBAR_MAX);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn keymap_apply_installs_menus_after_bindings(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::keymap::Keymap::default());
+            crate::keymap::apply(cx);
+            let menus = cx.get_menus().unwrap_or_default();
+            assert!(
+                menus.iter().any(|m| m.name == "View"),
+                "View menu installed by keymap::apply"
+            );
+            let has_fullscreen = cx.key_bindings().borrow().bindings().any(|b| {
+                b.action().name() == "tern::ToggleFullScreen"
+                    && b.keystrokes()[0].unparse() == "ctrl-cmd-f"
+            });
+            assert!(has_fullscreen, "ctrl-cmd-f bound to ToggleFullScreen");
+        });
     }
 }

@@ -158,7 +158,8 @@ impl Keymap {
     }
 }
 
-/// Re-installs every binding: the app's fixed ones, then the keymap's.
+/// Re-installs every binding: the app's fixed ones, then the keymap's, and refreshes the macOS
+/// menu bar so native menu equivalents match the live bindings.
 pub fn apply(cx: &mut App) {
     let keymap = cx.global::<Keymap>().clone();
     cx.clear_key_bindings();
@@ -166,6 +167,7 @@ pub fn apply(cx: &mut App) {
     cx.bind_keys(crate::tabs::bindings());
     cx.bind_keys(crate::text_input::bindings());
     cx.bind_keys(keymap.bindings());
+    crate::chrome::refresh_menus(cx);
 }
 
 /// Outcome of one keystroke while recording.

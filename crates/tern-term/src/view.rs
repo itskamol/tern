@@ -207,7 +207,6 @@ impl TerminalView {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
-        let mods = &ks.modifiers;
         if is_find_chord(ks) {
             let query = self.find.clone().unwrap_or_default();
             self.find(&query, cx);
@@ -220,14 +219,14 @@ impl TerminalView {
             return;
         }
         // Paste: Cmd+V (macOS) / Ctrl+Shift+V.
-        if ks.key == "v" && (mods.platform || (mods.control && mods.shift)) {
+        if is_clipboard_chord(ks, "v") {
             self.paste(cx);
             cx.stop_propagation();
             return;
         }
         // Copy: Cmd+C / Ctrl+Shift+C, only swallowed when something was
         // copied, so plain Ctrl+C always reaches the remote as the interrupt.
-        if ks.key == "c" && (mods.platform || (mods.control && mods.shift)) && self.copy(cx) {
+        if is_clipboard_chord(ks, "c") && self.copy(cx) {
             cx.stop_propagation();
             return;
         }
@@ -759,6 +758,15 @@ mod resize;
 use cursor::{BELL_FLASH_MS, BELL_PEAK_OPACITY};
 use find_links::{find_status, is_find_chord};
 use ime::Ime;
+
+/// Cmd+<key> (macOS) / Ctrl+Shift+<key> without extra modifiers, so chords like `⌃⌘C` or `⇧⌘V`
+/// still propagate to app-level shortcuts.
+fn is_clipboard_chord(ks: &gpui::Keystroke, key: &str) -> bool {
+    let mods = &ks.modifiers;
+    ks.key == key
+        && ((mods.platform && !mods.control && !mods.alt && !mods.shift)
+            || (mods.control && mods.shift && !mods.platform && !mods.alt))
+}
 
 /// Moving through the scrollback from the keyboard, as Terminal.app does.
 #[derive(Debug, PartialEq, Eq)]
