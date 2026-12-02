@@ -1,5 +1,5 @@
-# Cask template: scripts/release.sh fills @REPO@ (from Cargo.toml's repository), @VERSION@ and
-# @SHA256@ and writes the result to target/release/bundle/tern.rb. Copy that into the tap
+# Cask template: scripts/release.sh fills repo (from Cargo.toml's repository), version and sha256
+# and writes the result to target/release/bundle/tern.rb. Copy that into the tap
 # (<owner>/homebrew-tern, Casks/tern.rb); then `brew install --cask <owner>/tern/tern`.
 cask "tern" do
   version "@VERSION@"
