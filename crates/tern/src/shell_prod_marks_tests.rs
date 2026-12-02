@@ -126,13 +126,9 @@ mod tabs {
             assert!(!s.active_host_is_prod(&list), "the status line");
             let prod: Vec<bool> = s.tab_infos(&list, cx).iter().map(|i| i.prod).collect();
             assert_eq!(prod, [false, false], "the Tab strip");
-            let source = s.tabs.get(0).unwrap().id;
-            let rows: Vec<bool> = s
-                .broadcast_rows(source, &list, cx)
-                .iter()
-                .map(|r| r.prod)
-                .collect();
-            assert_eq!(rows, [false], "the broadcast list");
+            let source = s.tabs.get(0).unwrap().focused();
+            let rows = s.broadcast_rows(source, &list, cx);
+            assert!(rows.is_empty(), "a Files tab is not a broadcast target");
         });
     }
 
@@ -183,7 +179,7 @@ mod broadcast {
         let mut shell = open(dir.path(), &["scratch", "web", "staging", "other"]);
         let rows = shell.update(|s, window, cx| {
             let list = s.chrome_list(window, cx);
-            let source = s.tabs[0].id;
+            let source = s.tabs[0].focused();
             s.broadcast_rows(source, &list, cx)
         });
         let seen: Vec<(String, bool, String)> = rows
@@ -210,7 +206,7 @@ mod broadcast {
         });
         let rows = shell.update(|s, window, cx| {
             let list = s.chrome_list(window, cx);
-            let source = s.tabs[0].id;
+            let source = s.tabs[0].focused();
             s.broadcast_rows(source, &list, cx)
         });
         let seen: Vec<String> = rows.iter().map(|r| r.spoken()).collect();
@@ -230,7 +226,7 @@ mod broadcast {
         });
         let rows = shell.update(|s, window, cx| {
             let list = s.chrome_list(window, cx);
-            let source = s.tabs[0].id;
+            let source = s.tabs[0].focused();
             s.broadcast_rows(source, &list, cx)
         });
         let titles: Vec<String> = rows.iter().map(BroadcastRow::title).collect();
@@ -244,7 +240,7 @@ mod broadcast {
         let mut shell = open(dir.path(), &["web", "staging"]);
         let rows = shell.update(|s, window, cx| {
             let list = s.chrome_list(window, cx);
-            let source = s.tabs[1].id;
+            let source = s.tabs[1].focused();
             s.broadcast_rows(source, &list, cx)
         });
         assert_eq!(rows.iter().map(|r| r.ix).collect::<Vec<_>>(), [0]);
@@ -257,7 +253,7 @@ mod broadcast {
         let mut shell = open(dir.path(), &["web", "staging"]);
         let rows = shell.update(|s, window, cx| {
             let list = s.chrome_list(window, cx);
-            let source = s.tabs[1].id;
+            let source = s.tabs[1].focused();
             s.broadcast_rows(source, &list, cx)
         });
         assert_eq!(rows[0].spoken(), "web, production, not connected");
@@ -307,17 +303,76 @@ mod broadcast {
     }
 
     #[test]
-    fn a_split_tab_s_row_is_marked_by_the_host_of_its_focused_pane() {
-        for (focus_web, prod) in [(false, false), (true, true)] {
+    fn a_split_tab_lists_each_pane_with_its_own_prod_mark() {
+        for focus_web in [false, true] {
             let dir = tempfile::tempdir().unwrap();
             let mut shell = split(dir.path(), focus_web);
             let rows = shell.update(|s, window, cx| {
                 let list = s.chrome_list(window, cx);
-                let source = s.tabs[0].id;
+                let source = s.tabs[0].focused();
                 s.broadcast_rows(source, &list, cx)
             });
-            assert_eq!(rows[0].prod, prod, "focus on web: {focus_web}");
+            let seen: Vec<(String, bool)> =
+                rows.iter().map(|r| (r.label.clone(), r.prod)).collect();
+            assert_eq!(
+                seen,
+                [("web".into(), true), ("staging".into(), false)],
+                "focus on web: {focus_web}"
+            );
         }
+    }
+
+    #[test]
+    fn a_lone_split_tab_lists_its_sibling_pane_and_numbers_duplicate_hosts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = open(dir.path(), &["web"]);
+        let first = shell.read(|s, _| s.focused_pane().unwrap());
+        let spec = crate::shell::testing::spec("deploy@10.0.0.2");
+        shell.update(|s, window, cx| {
+            s.split_with(
+                first,
+                crate::split::Direction::Right,
+                crate::session::Launch::SshIdle(spec),
+                "staging",
+                window,
+                cx,
+            );
+            s.focus_pane(first, window, cx);
+        });
+        let rows = shell.update(|s, window, cx| {
+            let list = s.chrome_list(window, cx);
+            s.broadcast_rows(first, &list, cx)
+        });
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.label.clone(), r.prod))
+                .collect::<Vec<_>>(),
+            [("staging".into(), false)]
+        );
+
+        // Adding a second pane on the same host numbers both in reading order.
+        let spec2 = crate::shell::testing::spec("deploy@10.0.0.5");
+        shell.update(|s, window, cx| {
+            s.split_with(
+                first,
+                crate::split::Direction::Down,
+                crate::session::Launch::SshIdle(spec2),
+                "web",
+                window,
+                cx,
+            );
+            s.focus_pane(first, window, cx);
+        });
+        let rows = shell.update(|s, window, cx| {
+            let list = s.chrome_list(window, cx);
+            s.broadcast_rows(first, &list, cx)
+        });
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.label.clone(), r.prod))
+                .collect::<Vec<_>>(),
+            [("web #2".into(), true), ("staging".into(), false)]
+        );
     }
 }
 

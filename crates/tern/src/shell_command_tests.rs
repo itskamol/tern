@@ -160,29 +160,29 @@ fn port_forwards_opens_for_the_active_tab() {
 #[test]
 fn broadcast_input_opens_the_receiver_list_for_the_active_tab() {
     let (mut shell, _dir) = two_tabs();
-    let beta = shell.read(|s, _| s.tabs[1].id);
+    let beta_pane = shell.read(|s, _| s.tabs[1].focused());
 
     dispatch(&mut shell, ToggleBroadcast);
 
     assert!(shell.read(|s, _| s.is_overlay_open(Overlay::Broadcast)));
     assert_eq!(
         shell.read(|s, _| s.broadcast.as_ref().map(|b| b.source)),
-        Some(beta)
+        Some(beta_pane)
     );
 }
 
 #[test]
 fn broadcast_input_while_broadcasting_stops_it() {
     let (mut shell, _dir) = two_tabs();
-    let beta = shell.read(|s, _| s.tabs[1].id);
+    let beta_tab = shell.read(|s, _| s.tabs[1].id);
     dispatch(&mut shell, ToggleBroadcast);
-    let alpha = shell.read(|s, _| s.tabs[0].id);
-    shell.update(|s, _, cx| s.toggle_broadcast_target(alpha, cx));
-    assert!(shell.read(|s, _| s.is_broadcasting(beta)));
+    let alpha_pane = shell.read(|s, _| s.tabs[0].focused());
+    shell.update(|s, _, cx| s.toggle_broadcast_target(alpha_pane, cx));
+    assert!(shell.read(|s, _| s.is_broadcasting(beta_tab)));
 
     dispatch(&mut shell, ToggleBroadcast);
 
-    assert!(!shell.read(|s, _| s.is_broadcasting(beta)));
+    assert!(!shell.read(|s, _| s.is_broadcasting(beta_tab)));
     assert!(!shell.read(|s, _| s.is_overlay_open(Overlay::Broadcast)));
 }
 
@@ -278,13 +278,13 @@ fn rebinding_a_command_with_no_default_chord_dispatches_it() {
 }
 
 #[test]
-fn a_broadcast_row_picks_its_tab_after_the_list_changed_under_it() {
+fn a_broadcast_row_picks_its_pane_after_the_list_changed_under_it() {
     let (mut shell, _dir) = two_tabs();
     shell.update(|s, window, cx| {
         let spec = super::testing::spec("deploy@10.0.0.3");
         s.open_tab(super::Launch::SshIdle(spec), "gamma", window, cx);
     });
-    let (source, gamma) = shell.read(|s, _| (s.tabs[1].id, s.tabs[2].id));
+    let (source, gamma) = shell.read(|s, _| (s.tabs[1].focused(), s.tabs[2].focused()));
     shell.update(|s, _, cx| s.open_broadcast_picker(1, gpui::Point::default(), cx));
     let row = shell.update(|s, window, cx| {
         let list = s.chrome_list(window, cx);
@@ -302,7 +302,7 @@ fn a_broadcast_row_picks_its_tab_after_the_list_changed_under_it() {
 #[test]
 fn a_broadcast_row_whose_tab_closed_picks_nothing() {
     let (mut shell, _dir) = two_tabs();
-    let alpha = shell.read(|s, _| s.tabs[0].id);
+    let alpha = shell.read(|s, _| s.tabs[0].focused());
     shell.update(|s, _, cx| s.open_broadcast_picker(1, gpui::Point::default(), cx));
     // The row's own Tab closes between the frame and the click.
     shell.update(|s, window, cx| s.close_tab_at(0, window, cx));
@@ -310,4 +310,56 @@ fn a_broadcast_row_whose_tab_closed_picks_nothing() {
     shell.update(|s, _, cx| s.toggle_broadcast_target(alpha, cx));
 
     assert!(shell.read(|s, _| s.broadcast.as_ref().unwrap().targets.is_empty()));
+}
+
+#[test]
+fn broadcasting_within_a_single_split_tab_targets_its_sibling_pane_and_stops_when_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    connections::save(dir.path(), &[connection("dev"), connection("alpha")]).unwrap();
+    let mut shell = TestShell::open(dir.path());
+    shell.update(|s, window, cx| {
+        let spec = super::testing::spec("deploy@10.0.0.1");
+        s.open_tab(super::Launch::SshIdle(spec), "dev", window, cx);
+    });
+    let dev_pane = shell.read(|s, _| s.focused_pane().unwrap());
+    let tab_id = shell.read(|s, _| s.tabs[0].id);
+    shell.update(|s, window, cx| {
+        let spec = super::testing::spec("deploy@10.0.0.2");
+        s.split_with(
+            dev_pane,
+            crate::split::Direction::Right,
+            super::Launch::SshIdle(spec),
+            "alpha",
+            window,
+            cx,
+        );
+    });
+    let alpha_pane = shell.read(|s, _| s.focused_pane().unwrap());
+    assert_ne!(dev_pane, alpha_pane);
+    shell.update(|s, window, cx| s.focus_pane(dev_pane, window, cx));
+
+    dispatch(&mut shell, ToggleBroadcast);
+    let rows = shell.update(|s, window, cx| {
+        let list = s.chrome_list(window, cx);
+        s.broadcast_rows(dev_pane, &list, cx)
+    });
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, alpha_pane);
+    assert_eq!(rows[0].label, "alpha");
+
+    shell.update(|s, _, cx| {
+        s.toggle_broadcast_target(alpha_pane, cx);
+        // Close the picker while keeping the chosen target, as Escape or clicking a pane does.
+        assert!(s.on_broadcast_escape(cx));
+    });
+    assert!(shell.read(|s, _| s.is_broadcasting(tab_id)));
+    assert!(!shell.read(|s, _| s.is_overlay_open(Overlay::Broadcast)));
+
+    // Closing the receiver pane ends the broadcast cleanly.
+    shell.update(|s, window, cx| {
+        s.focus_pane(alpha_pane, window, cx);
+        s.close_pane_or_tab(window, cx);
+    });
+    assert!(!shell.read(|s, _| s.is_broadcasting(tab_id)));
+    assert!(shell.read(|s, _| s.broadcast.is_none()));
 }

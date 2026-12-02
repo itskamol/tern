@@ -1,6 +1,7 @@
-//! Broadcast input: what is typed or pasted in one tab is also written to the open sessions
-//! picked from a popover. Every tab that takes part carries a badge; Escape or the tab menu
-//! ends it. Input never goes to a closed session (see `Session::send_if_live`).
+//! Broadcast input: what is typed or pasted in one pane is also written to the open sessions
+//! picked from a popover, whether in another tab or another pane of the same split. Every tab
+//! that takes part carries a badge; Escape or the tab menu ends it. Input never goes to a closed
+//! session (see `Session::send_if_live`).
 
 use crate::theme::surface::{Fill, Ground, Status as TextStatus, Surface, Text};
 
@@ -15,29 +16,31 @@ use crate::chrome_list::ChromeList;
 use crate::host_description::{said, shorten};
 use crate::prod_mark;
 use crate::session::Status;
+use crate::split::PaneId;
+use crate::tab_set::Paned as _;
 
 /// A tab's identity for as long as it is open; unlike its slot it survives reordering, and
 /// unlike its session it survives a change of the focused pane.
 pub(super) use crate::tab_set::TabId;
 
-/// Who is typing and who receives it, by tab.
+/// Who is typing and who receives it, by pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Broadcast {
-    pub source: TabId,
-    pub targets: Vec<TabId>,
+    pub source: PaneId,
+    pub targets: Vec<PaneId>,
 }
 
 impl Broadcast {
-    pub fn new(source: TabId) -> Self {
+    pub fn new(source: PaneId) -> Self {
         Self {
             source,
             targets: Vec::new(),
         }
     }
 
-    /// Adds the session, or removes it when it is already a target. The source is never its
-    /// own target: it would receive every keystroke twice.
-    pub fn toggle(&mut self, id: TabId) {
+    /// Adds the pane, or removes it when it is already a target. The source is never its own
+    /// target: it would receive every keystroke twice.
+    pub fn toggle(&mut self, id: PaneId) {
         if id == self.source {
             return;
         }
@@ -50,29 +53,29 @@ impl Broadcast {
     }
 
     /// Takes part: types here, or receives.
-    pub fn involves(&self, id: TabId) -> bool {
+    pub fn involves(&self, id: PaneId) -> bool {
         self.source == id || self.targets.contains(&id)
     }
 
     /// Drops targets that are no longer open. False once the source is gone, or nothing is
     /// left to receive: the broadcast has ended.
-    pub fn retain_open(&mut self, open: &[TabId]) -> bool {
+    pub fn retain_open(&mut self, open: &[PaneId]) -> bool {
         self.targets.retain(|t| open.contains(t));
         open.contains(&self.source) && !self.targets.is_empty()
     }
 }
 
-/// One row of the receiver list: a Tab, and what is known of the Host its Focused pane is on.
+/// One row of the receiver list: a Session Pane, and what is known of its Host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct BroadcastRow {
-    /// The Tab's identity: what a click toggles, whatever the list has become since.
-    pub id: TabId,
-    /// The Tab's slot when the row was made; it names the row's element.
+    /// The Pane's identity: what a click toggles, whatever the list has become since.
+    pub id: PaneId,
+    /// The row's slot when it was made; it names the row's element.
     pub ix: usize,
     pub label: String,
-    /// The Focused pane's Host is prod.
+    /// The Pane's Host is prod.
     pub prod: bool,
-    /// The Focused pane's Session is connected, so it can take input.
+    /// The Pane's Session is connected, so it can take input.
     pub live: bool,
     /// Already a target.
     pub on: bool,
@@ -106,13 +109,29 @@ impl BroadcastRow {
 
 /// The popover that picks the receivers, and where it sits.
 pub(super) struct BroadcastPicker {
-    pub source: TabId,
+    pub source: PaneId,
     pub position: Point<Pixels>,
 }
 
+/// A pane's name in the broadcast picker: a lone pane uses its tab's heading (so a custom title
+/// stays); a split tab names each pane by its host, adding `#N` in reading order when the same
+/// host appears more than once in the tab.
+fn pane_broadcast_label(tab: &super::Tab, pane: &super::Pane, number: usize) -> String {
+    if tab.panes().len() == 1 {
+        return tab.heading().text;
+    }
+    let host = pane.host();
+    let duplicates = tab.panes().iter().filter(|p| p.host() == host).count();
+    if duplicates > 1 {
+        format!("{host} #{number}")
+    } else {
+        host.to_owned()
+    }
+}
+
 impl Shell {
-    /// Opens the receiver list for the Active tab, or ends the broadcast it is in, or closes the
-    /// list when it is open.
+    /// Opens the receiver list for the Active tab's Focused pane, or ends the broadcast it is in,
+    /// or closes the list when it is open.
     pub(super) fn toggle_active_broadcast(&mut self, cx: &mut Context<Self>) {
         let Some(ix) = self.active_session_tab() else {
             return;
@@ -127,20 +146,29 @@ impl Shell {
     }
 
     pub(crate) fn is_broadcasting(&self, id: TabId) -> bool {
-        self.broadcast
-            .as_ref()
-            .is_some_and(|b| !b.targets.is_empty() && b.involves(id))
+        let Some(broadcast) = self.broadcast.as_ref().filter(|b| !b.targets.is_empty()) else {
+            return false;
+        };
+        self.tabs
+            .iter()
+            .find(|tab| tab.id == id)
+            .is_some_and(|tab| tab.panes().iter().any(|p| broadcast.involves(p.pane_id())))
     }
 
-    /// Opens the receiver list for the tab at `ix`, keeping the choice made earlier from the
-    /// same tab.
+    /// Opens the receiver list for the focused pane of the tab at `ix`, keeping the choice made
+    /// earlier from the same pane.
     pub(crate) fn open_broadcast_picker(
         &mut self,
         ix: usize,
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let Some(source) = self.tabs.get(ix).map(|t| t.id) else {
+        let Some(source) = self
+            .tabs
+            .get(ix)
+            .filter(|t| t.session().is_some())
+            .map(|t| t.focused())
+        else {
             return;
         };
         if !self.open_overlay(crate::main_area::Overlay::Broadcast, cx) {
@@ -165,9 +193,14 @@ impl Shell {
         }
     }
 
-    pub(crate) fn toggle_broadcast_target(&mut self, id: TabId, cx: &mut Context<Self>) {
-        // A row drawn for a Tab that has closed since picks nothing.
-        if !self.tabs.iter().any(|t| t.id == id) {
+    pub(crate) fn toggle_broadcast_target(&mut self, id: PaneId, cx: &mut Context<Self>) {
+        // A row drawn for a Pane that has closed since picks nothing.
+        if !self
+            .tabs
+            .iter()
+            .flat_map(|t| t.panes())
+            .any(|p| p.pane_id() == id && p.session().is_some())
+        {
             return;
         }
         if let Some(broadcast) = self.broadcast.as_mut() {
@@ -184,9 +217,15 @@ impl Shell {
         self.apply_broadcast(cx);
     }
 
-    /// After tabs closed: forget the ones that are gone.
+    /// After tabs or panes closed: forget the ones that are gone.
     pub(crate) fn sync_broadcast(&mut self, cx: &mut Context<Self>) {
-        let open: Vec<TabId> = self.tabs.iter().map(|t| t.id).collect();
+        let open: Vec<PaneId> = self
+            .tabs
+            .iter()
+            .flat_map(|t| t.panes())
+            .filter(|p| p.session().is_some())
+            .map(|p| p.pane_id())
+            .collect();
         let picking = self.is_overlay_open(crate::main_area::Overlay::Broadcast);
         if let Some(broadcast) = self.broadcast.as_mut() {
             // While the list is open an empty selection is still a broadcast in the making.
@@ -202,21 +241,34 @@ impl Shell {
         self.apply_broadcast(cx);
     }
 
-    /// Points the source at its receivers, and every other session at none.
+    /// Points the source pane at its receivers, and every other session at none.
     pub(super) fn apply_broadcast(&mut self, cx: &mut Context<Self>) {
-        for tab in &self.tabs {
-            let id = tab.id;
-            let mirrors = match &self.broadcast {
-                Some(b) if b.source == id => self
-                    .tabs
+        let mirrors: Vec<_> = self
+            .broadcast
+            .as_ref()
+            .map(|b| {
+                self.tabs
                     .iter()
-                    .filter(|t| b.targets.contains(&t.id))
-                    .filter_map(|t| t.session().map(|s| s.downgrade()))
-                    .collect(),
-                _ => Vec::new(),
-            };
-            if let Some(session) = tab.session() {
-                session.update(cx, |s, _| s.set_mirrors(mirrors));
+                    .flat_map(|t| t.panes())
+                    .filter(|p| b.targets.contains(&p.pane_id()))
+                    .filter_map(|p| p.session().map(|s| s.downgrade()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for tab in &self.tabs {
+            for pane in tab.panes() {
+                let is_source = self
+                    .broadcast
+                    .as_ref()
+                    .is_some_and(|b| b.source == pane.pane_id());
+                if let Some(session) = pane.session() {
+                    let list = if is_source {
+                        mirrors.clone()
+                    } else {
+                        Vec::new()
+                    };
+                    session.update(cx, |s, _| s.set_mirrors(list));
+                }
             }
         }
         cx.notify();
@@ -237,32 +289,50 @@ impl Shell {
         false
     }
 
-    /// The receiver list as it is drawn: a row for each Tab but `source`, marked by the Host its
-    /// Focused pane is on.
+    /// The receiver list as it is drawn: a row for each open Session Pane except `source`,
+    /// in tab order and reading order within a split, marked by its Host.
     pub(super) fn broadcast_rows(
         &self,
-        source: TabId,
+        source: PaneId,
         list: &ChromeList,
         cx: &App,
     ) -> Vec<BroadcastRow> {
-        self.tabs
-            .iter()
-            .enumerate()
-            .filter(|(_, tab)| tab.id != source)
-            .map(|(ix, tab)| BroadcastRow {
-                id: tab.id,
-                ix,
-                label: tab.heading().text,
-                prod: list.is_prod(tab.front()),
-                live: tab
-                    .session()
-                    .is_some_and(|s| s.read(cx).status() == Status::Connected),
-                on: self
-                    .broadcast
-                    .as_ref()
-                    .is_some_and(|b| b.targets.contains(&tab.id)),
-            })
-            .collect()
+        let mut rows = Vec::new();
+        for tab in &self.tabs {
+            for (pos, pane) in tab.in_reading_order().into_iter().enumerate() {
+                let Some(session) = pane.session() else {
+                    continue;
+                };
+                let id = pane.pane_id();
+                if id == source {
+                    continue;
+                }
+                let ix = rows.len();
+                rows.push(BroadcastRow {
+                    id,
+                    ix,
+                    label: pane_broadcast_label(tab, pane, pos + 1),
+                    prod: list.is_prod(pane),
+                    live: session.read(cx).status() == Status::Connected,
+                    on: self
+                        .broadcast
+                        .as_ref()
+                        .is_some_and(|b| b.targets.contains(&id)),
+                });
+            }
+        }
+        rows
+    }
+
+    fn broadcast_source_label(&self, source: PaneId) -> String {
+        for tab in &self.tabs {
+            for (pos, pane) in tab.in_reading_order().into_iter().enumerate() {
+                if pane.pane_id() == source {
+                    return pane_broadcast_label(tab, pane, pos + 1);
+                }
+            }
+        }
+        String::new()
     }
 
     pub(super) fn render_broadcast_picker(
@@ -272,12 +342,7 @@ impl Shell {
     ) -> Option<AnyElement> {
         let picker = self.broadcast_picker.as_ref()?;
         let t = self.theme;
-        let source_label = self
-            .tabs
-            .iter()
-            .find(|tab| tab.id == picker.source)
-            .map(|tab| tab.heading().text)
-            .unwrap_or_default();
+        let source_label = self.broadcast_source_label(picker.source);
         let mut card = div()
             .id("broadcast-picker")
             .occlude()
@@ -396,7 +461,7 @@ impl Shell {
                     .px(px(8.))
                     .py(px(6.))
                     .text_color(t.text_on(Text::Muted, Surface::POPUP))
-                    .child("No other tab is open"),
+                    .child("No other session is open"),
             );
         }
         if self
@@ -442,7 +507,7 @@ const POINTED_ROW: [Surface; 2] = [Surface::POPUP, Surface::on(Ground::Popup, Fi
 
 #[cfg(test)]
 mod tests {
-    use super::{Broadcast, BroadcastRow, TabId};
+    use super::{Broadcast, BroadcastRow, PaneId};
     use super::{POINTED_ROW, Text, TextStatus};
     use crate::theme::tests::{every_look, ratio_on};
 
@@ -479,7 +544,7 @@ mod tests {
         }
     }
 
-    fn id(n: u64) -> TabId {
+    fn id(n: u32) -> PaneId {
         n
     }
 

@@ -275,6 +275,7 @@ impl Shell {
     /// the keyboard); a tab with one pane closes.
     pub(crate) fn close_pane_or_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tabs.close_pane().is_some() {
+            self.sync_broadcast(cx);
             self.focus_front_pane(window, cx);
         } else if !self.tabs.is_empty() {
             self.close_tab_at(self.tabs.active(), window, cx);
