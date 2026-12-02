@@ -124,6 +124,7 @@ async fn initialize_ping_tools_list_and_closed_tern_recovery_work_without_restar
         &crate::agents::store::AgentConfig {
             enabled: true,
             paused: false,
+            bypass_permissions: false,
         },
     )
     .unwrap();
@@ -817,6 +818,7 @@ async fn closed_tern_with_local_mcp_access_off_asks_to_enable_it_and_does_not_wa
         &crate::agents::store::AgentConfig {
             enabled: false,
             paused: false,
+            bypass_permissions: false,
         },
     )
     .unwrap();

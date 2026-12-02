@@ -103,6 +103,7 @@ impl Shell {
         let snap = self.agent_snapshot(cx);
         let enabled = snap.enabled;
         let paused = snap.paused;
+        let bypass = snap.bypass_permissions;
         let store_error = snap.store_error;
         let grants = snap.grants;
         let saved_count = Self::saved(cx).list().len();
@@ -153,6 +154,26 @@ impl Shell {
                         }
                     }))
                     .child(w::toggle(&t, paused, "agents-paused")),
+            ))
+            .child(w::row(
+                &t,
+                false,
+                "Bypass approval Decisions",
+                Some(
+                    "Run Agent commands on all Saved connections without asking, including after sleep or screen lock. Pause agents still blocks all requests; Vault-backed Hosts still follow Settings → Vault."
+                        .into(),
+                ),
+                div()
+                    .id("toggle-agents-bypass")
+                    .switch("Bypass approval Decisions", bypass)
+                    .cursor_pointer()
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        let next = !s.agent_snapshot(cx).bypass_permissions;
+                        if let Err(e) = s.set_agents_bypass_permissions(next, cx) {
+                            s.alert_failed(e.to_string(), cx);
+                        }
+                    }))
+                    .child(w::toggle(&t, bypass, "agents-bypass")),
             ));
 
         #[cfg(target_os = "macos")]
@@ -198,14 +219,22 @@ impl Shell {
 
         let mut grants_card = w::card(&t);
         if grants.is_empty() {
+            let (grants_title, grants_desc) = if bypass {
+                (
+                    "Bypass approval Decisions is on",
+                    "Agents can run commands on all Saved connections without per-Host Grants, including after sleep or screen lock",
+                )
+            } else {
+                (
+                    "No active Grants",
+                    "Approving a Decision with Allow host until lock adds an in-memory Grant you can revoke here; Grants clear on sleep, screen lock, or quit",
+                )
+            };
             grants_card = grants_card.child(w::row(
                 &t,
                 true,
-                "No active Grants",
-                Some(
-                    "Approving a Decision with Allow host until lock adds an in-memory Grant you can revoke here; Grants clear on sleep, screen lock, or quit"
-                        .into(),
-                ),
+                grants_title,
+                Some(grants_desc.into()),
                 div(),
             ));
         } else {
@@ -258,15 +287,17 @@ impl Shell {
         } else {
             format!("{saved_count} Saved connections available")
         };
+        let hosts_desc = if bypass {
+            "Agents can list and run commands on all Saved connections in hosts.json without a Decision while Bypass approval Decisions is on."
+        } else {
+            "Agents can list and request commands on all Saved connections in hosts.json. Every Host requires a Decision unless an active Grant exists."
+        };
         let hosts_card = w::card(&t)
             .child(w::row(
                 &t,
                 true,
                 hosts_title,
-                Some(
-                    "Agents can list and request commands on all Saved connections in hosts.json. Every Host requires a Decision unless an active Grant exists."
-                        .into(),
-                ),
+                Some(hosts_desc.into()),
                 w::button(&t, "agents-open-connections", "Connections").on_click(
                     cx.listener(|s, _, _, cx| s.select_section(Section::Connections, cx)),
                 ),

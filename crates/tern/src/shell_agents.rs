@@ -110,6 +110,14 @@ impl Shell {
         AgentCoordinator::global(cx).update(cx, |c, cx| c.set_paused(paused, cx))
     }
 
+    pub(crate) fn set_agents_bypass_permissions(
+        &mut self,
+        bypass: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), StoreError> {
+        AgentCoordinator::global(cx).update(cx, |c, cx| c.set_bypass_permissions(bypass, cx))
+    }
+
     pub(crate) fn revoke_all_agent_grants(&mut self, cx: &mut Context<Self>) -> InvalidationCount {
         AgentCoordinator::global(cx).update(cx, |c, cx| c.revoke_all(cx))
     }

@@ -85,6 +85,7 @@ fn persist_config_refuses_when_store_error_set_and_persists_cleanly_otherwise() 
     let cfg = AgentConfig {
         enabled: true,
         paused: true,
+        bypass_permissions: false,
     };
 
     assert!(matches!(
@@ -199,6 +200,7 @@ fn broker_start_failure_returns_error_rolls_back_enabled_and_surfaces_startup_er
         &AgentConfig {
             enabled: true,
             paused: false,
+            bypass_permissions: false,
         },
     )
     .unwrap();

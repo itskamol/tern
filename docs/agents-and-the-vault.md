@@ -59,7 +59,8 @@ Each way to keep an Agent working unattended trades away a protection:
 
 | Choice | What it does | What it gives up |
 | --- | --- | --- |
-| Raise **Lock vault after idle** (to **30 min**, **60 min**, or **Off**) | Keeps the vault open longer without window input. | Vault secrets stay unlocked in memory for that longer period (or until sleep, screen lock, or quit if **Off**). |
+| Turn on **Bypass approval Decisions** (**Settings → Agents**) | Lets Agents run commands on all Saved connections without approval Decisions, including after sleep or screen lock. Stored locally in `agents.json` (`0o600`, never synced). **Pause agents**, Saved-connections-only scope, host-key checks, and Vault lock rules still apply. | Per-Host click approval and automatic Grant clearing on sleep or screen lock. |
+| Raise **Lock vault after idle** (to **30 min**, **60 min**, or **Off**) and/or turn off **Lock the vault when the Mac sleeps or the screen locks** | Keeps the vault open longer (or across sleep/screen lock) without window input. | Vault secrets stay unlocked in memory for that period. |
 | Log in to the Host without the vault (`ssh-agent`, unencrypted key, or approved password command) | Lets the Agent connect even after the vault locks. | That Host's credential is no longer gated by tern's vault lock; protection depends on `ssh-agent`, the key file, or the external password manager. |
-| Keep the Mac awake and unlocked | Prevents sleep and screen lock from clearing Grants and locking the vault. | Physical and screen-lock protection on the Mac. (Turning off **Lock the vault when the Mac sleeps or the screen locks** alone does not keep Grants alive across sleep or screen lock.) |
+| Keep the Mac awake and unlocked | Prevents sleep and screen lock from clearing Grants and locking the vault. | Physical and screen-lock protection on the Mac. |
 | Leave the defaults on and unlock when notified | Alerts you for 60 seconds when an Agent hits a locked vault. | Unattended runs on vault-backed Hosts stop once the 15-minute idle timer expires. |

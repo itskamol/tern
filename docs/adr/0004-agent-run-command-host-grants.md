@@ -24,7 +24,12 @@ scripts (`.sh`, `.js`, `.ts`, `.py`, etc.) across Linux, macOS, Alpine, and Dock
   per-Host `Allow Agents` allowlist is kept. When **Enable MCP** is on and not paused, all
   **Saved connections** (`hosts.json`) are visible to Agents; `~/.ssh/config` entries still
   require importing as Saved connections first. `agents.json` (`0o600`, off `tern-sync`) stores
-  only `enabled` and `paused`, with no v1 migration layer.
+  `enabled`, `paused`, and the local-only opt-in `bypassPermissions` flag (default `false`), with
+  no v1 migration layer.
+  *Amendment (2026-12-02):* Adding an explicit local-only `Bypass approval Decisions` toggle
+  (`bypassPermissions` in `agents.json`, off by default, never synced) lets unattended Agents keep
+  running across sleep and screen lock without 60 s Decision timeouts while still enforcing
+  `Pause agents`, Saved-connections-only scope, host-key verification, and Vault lock settings.
 - **Compact Decisions and per-Host in-memory Grants.** A `run_command` call without an active
   **Grant** raises a click-only **Decision** (60 s countdown, compact first-line + `(+N lines)`
   preview with control characters stripped, macOS notification + Dock bounce without focus steal)

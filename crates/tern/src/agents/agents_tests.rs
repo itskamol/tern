@@ -2148,3 +2148,162 @@ fn an_agents_request_does_not_push_back_the_idle_lock() {
         "five minutes since the person's last input, whatever the Agent did"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn bypass_permissions_runs_without_decisions_across_lock_while_honoring_pause_and_saved_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    let user_key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let key_path = dir.path().join("id_ed25519");
+    std::fs::write(
+        &key_path,
+        user_key
+            .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+            .unwrap()
+            .as_bytes(),
+    )
+    .unwrap();
+    let server = TestSshServer::start(
+        ServerAuth::PublicKey(user_key.public_key().clone()),
+        |cmd| {
+            let reply = format!("ran:{cmd}\n");
+            ExecReply::ok(&reply)
+        },
+    );
+    let known_hosts = server.write_known_hosts(dir.path());
+    let conn = Connection {
+        name: "staging".into(),
+        host: "127.0.0.1".into(),
+        port: server.port,
+        user: "deploy".into(),
+        identity_file: Some(key_path.to_string_lossy().into_owned()),
+        ..Connection::default()
+    };
+
+    let mut app = TestApp::new();
+    app.update(|cx| SshRuntime::install(cx).unwrap());
+    let rig = CoordinatorRig::install(&mut app, dir.path().to_path_buf(), known_hosts, vec![conn]);
+    app.update(|cx| {
+        rig.coordinator
+            .update(cx, |c, cx| c.set_bypass_permissions(true, cx).unwrap());
+    });
+    assert!(
+        crate::agents::store::load(dir.path())
+            .unwrap()
+            .bypass_permissions
+    );
+
+    let mcp = McpHarness::start(socket_path(dir.path()), &app);
+
+    // 1. list_hosts reports grant_active = true while bypass is on.
+    mcp.send(json!({
+        "jsonrpc": "2.0",
+        "id": "list-1",
+        "method": "tools/call",
+        "params": { "name": "list_hosts", "arguments": {} }
+    }));
+    let list_res = mcp.recv_id("list-1", &app);
+    assert_eq!(list_res["result"]["isError"], false);
+    assert_eq!(
+        list_res["result"]["structuredContent"]["hosts"][0]["grant_active"],
+        true
+    );
+
+    // 2. run_command executes without raising any Decision.
+    mcp.send(json!({
+        "jsonrpc": "2.0",
+        "id": "run-1",
+        "method": "tools/call",
+        "params": {
+            "name": "run_command",
+            "arguments": { "host": "staging", "command": "uptime" }
+        }
+    }));
+    let res1 = mcp.recv_id("run-1", &app);
+    assert_eq!(res1["result"]["isError"], false);
+    assert_eq!(
+        res1["result"]["structuredContent"]["stdout"],
+        "ran:uptime\n"
+    );
+    assert!(app.read(|cx| rig.decisions.read(cx).is_empty()));
+
+    // 3. Screen lock, sleep, and session switch do NOT break bypass mode.
+    for cause in [Cause::ScreenLocked, Cause::Sleep, Cause::SessionSwitched] {
+        app.update(|cx| {
+            rig.coordinator
+                .update(cx, |c, cx| c.on_sleep_or_lock(cause, cx));
+        });
+    }
+    mcp.send(json!({
+        "jsonrpc": "2.0",
+        "id": "run-after-lock",
+        "method": "tools/call",
+        "params": {
+            "name": "run_command",
+            "arguments": { "host": "staging", "command": "whoami" }
+        }
+    }));
+    let res2 = mcp.recv_id("run-after-lock", &app);
+    assert_eq!(res2["result"]["isError"], false);
+    assert_eq!(
+        res2["result"]["structuredContent"]["stdout"],
+        "ran:whoami\n"
+    );
+    assert!(app.read(|cx| rig.decisions.read(cx).is_empty()));
+
+    // 4. Unknown hosts remain denied even with bypass on.
+    mcp.send(json!({
+        "jsonrpc": "2.0",
+        "id": "unknown-host",
+        "method": "tools/call",
+        "params": {
+            "name": "run_command",
+            "arguments": { "host": "not-saved", "command": "id" }
+        }
+    }));
+    let unknown = mcp.recv_id("unknown-host", &app);
+    assert_eq!(unknown["result"]["isError"], true);
+    assert_eq!(unknown["result"]["structuredContent"]["error"], "denied");
+
+    // 5. Pause agents still blocks requests immediately.
+    app.update(|cx| {
+        rig.coordinator
+            .update(cx, |c, cx| c.set_paused(true, cx).unwrap());
+    });
+    mcp.send(json!({
+        "jsonrpc": "2.0",
+        "id": "paused-run",
+        "method": "tools/call",
+        "params": {
+            "name": "run_command",
+            "arguments": { "host": "staging", "command": "id" }
+        }
+    }));
+    let paused = mcp.recv_id("paused-run", &app);
+    assert_eq!(
+        paused["result"]["structuredContent"]["error"],
+        "agents_paused"
+    );
+
+    // 6. Turning bypass off restores the Decision gate immediately.
+    app.update(|cx| {
+        rig.coordinator.update(cx, |c, cx| {
+            c.set_paused(false, cx).unwrap();
+            c.set_bypass_permissions(false, cx).unwrap();
+        });
+    });
+    mcp.send(json!({
+        "jsonrpc": "2.0",
+        "id": "run-gated",
+        "method": "tools/call",
+        "params": {
+            "name": "run_command",
+            "arguments": { "host": "staging", "command": "date" }
+        }
+    }));
+    let (id, _) = rig.wait_for_decision(&mut app);
+    rig.answer(&mut app, id, CHOICE_DENY);
+    let gated = mcp.recv_id("run-gated", &app);
+    assert_eq!(gated["result"]["isError"], true);
+    assert_eq!(gated["result"]["structuredContent"]["error"], "denied");
+}

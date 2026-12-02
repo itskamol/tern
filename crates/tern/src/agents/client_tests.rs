@@ -142,6 +142,7 @@ fn write_agents_json(dir: &std::path::Path, enabled: bool) {
         &store::AgentConfig {
             enabled,
             paused: false,
+            bypass_permissions: false,
         },
     )
     .unwrap();

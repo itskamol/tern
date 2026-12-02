@@ -46,6 +46,7 @@ pub struct InvalidationCount {
 pub struct AgentSnapshot {
     pub enabled: bool,
     pub paused: bool,
+    pub bypass_permissions: bool,
     pub store_error: Option<String>,
     pub grants: Vec<Grant>,
 }
@@ -194,6 +195,7 @@ impl AgentCoordinator {
         AgentSnapshot {
             enabled: self.config.enabled,
             paused: self.config.paused,
+            bypass_permissions: self.config.bypass_permissions,
             store_error: self.store_error.clone(),
             grants: self.grants.active(),
         }
@@ -365,6 +367,26 @@ impl AgentCoordinator {
         } else {
             tracing::info!("agents_resumed");
         }
+        cx.notify();
+        Ok(())
+    }
+
+    /// Toggles local-only approval bypass (`bypass_permissions` in `agents.json`) so Agents can
+    /// run commands on Saved connections without approval Decisions, including after sleep or
+    /// screen lock. `Pause agents` still blocks all requests.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if `agents.json` is unreadable or cannot be saved.
+    pub fn set_bypass_permissions(
+        &mut self,
+        bypass: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), StoreError> {
+        let mut next = self.config.clone();
+        next.bypass_permissions = bypass;
+        persist_config(self.dir.as_deref(), &next, self.store_error.as_deref())?;
+        self.config = next;
+        tracing::info!(bypass, "agent_bypass_permissions_changed");
         cx.notify();
         Ok(())
     }
@@ -555,6 +577,7 @@ impl AgentCoordinator {
                 config: AgentConfig {
                     enabled: start_broker,
                     paused: false,
+                    bypass_permissions: false,
                 },
                 store_error: None,
                 grants: GrantStore::default(),

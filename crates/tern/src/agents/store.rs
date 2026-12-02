@@ -1,6 +1,6 @@
 //! Local-only Agent configuration in `agents.json` (mode `0o600`, strictly excluded from
-//! `tern-sync`, ADR 0004). Stores MCP enablement and pause state only; refuses unreadable or
-//! newer-schema files without overwriting them.
+//! `tern-sync`, ADR 0004). Stores MCP enablement, pause state, and opt-in approval bypass only;
+//! refuses unreadable or newer-schema files without overwriting them.
 
 use std::io::{self, Write as _};
 use std::path::Path;
@@ -12,11 +12,14 @@ pub const FILE_NAME: &str = "agents.json";
 /// Current on-disk schema version.
 pub const VERSION: u32 = 1;
 
-/// Local-only Agent broker settings (`enabled` and `paused`).
+/// Local-only Agent broker settings (`enabled`, `paused`, and `bypass_permissions`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentConfig {
     pub enabled: bool,
     pub paused: bool,
+    /// When true, Agents run commands on any Saved connection without raising an approval
+    /// Decision, including after sleep or screen lock. `paused` still blocks every request.
+    pub bypass_permissions: bool,
 }
 
 /// Why loading or saving `agents.json` failed.
@@ -36,6 +39,8 @@ struct DiskFile {
     enabled: bool,
     #[serde(default)]
     paused: bool,
+    #[serde(default)]
+    bypass_permissions: bool,
 }
 
 /// Reads `agents.json` from `dir`. A missing file yields [`AgentConfig::default`]; a corrupt or
@@ -58,6 +63,7 @@ pub fn load(dir: &Path) -> Result<AgentConfig, StoreError> {
     Ok(AgentConfig {
         enabled: file.enabled,
         paused: file.paused,
+        bypass_permissions: file.bypass_permissions,
     })
 }
 
@@ -79,6 +85,7 @@ pub fn save(dir: &Path, config: &AgentConfig) -> Result<(), StoreError> {
         version: VERSION,
         enabled: config.enabled,
         paused: config.paused,
+        bypass_permissions: config.bypass_permissions,
     })
     .map_err(io::Error::other)?;
 
@@ -116,6 +123,7 @@ mod tests {
         assert_eq!(cfg, AgentConfig::default());
         assert!(!cfg.enabled);
         assert!(!cfg.paused);
+        assert!(!cfg.bypass_permissions);
     }
 
     #[test]
@@ -133,12 +141,14 @@ mod tests {
             AgentConfig {
                 enabled: true,
                 paused: false,
+                bypass_permissions: false,
             }
         );
 
         let updated = AgentConfig {
             enabled: true,
             paused: true,
+            bypass_permissions: true,
         };
         save(dir.path(), &updated).unwrap();
         assert_eq!(load(dir.path()).unwrap(), updated);

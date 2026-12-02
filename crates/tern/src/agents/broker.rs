@@ -255,7 +255,8 @@ fn handle_list_hosts(
             .into_iter()
             .map(|conn| {
                 let fingerprint = GrantFingerprint::for_connection(conn, &snapshot.connections);
-                let grant_active = c.verify_grant(&conn.name, fingerprint, cx);
+                let grant_active = snapshot.config.bypass_permissions
+                    || c.verify_grant(&conn.name, fingerprint, cx);
                 HostSummary {
                     alias: conn.name.clone(),
                     host: conn.host.clone(),
@@ -478,7 +479,9 @@ impl RunCommand<'_> {
                 return Precheck::UnknownHost;
             };
             let fingerprint = GrantFingerprint::for_connection(&conn, &snapshot.connections);
-            if c.verify_grant(&self.target_host, fingerprint, cx) {
+            if snapshot.config.bypass_permissions
+                || c.verify_grant(&self.target_host, fingerprint, cx)
+            {
                 Precheck::Granted { snapshot, conn }
             } else {
                 Precheck::NeedsDecision { conn, fingerprint }
