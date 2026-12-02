@@ -9,9 +9,7 @@ use gpui::{
     Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions, actions, div,
     point, px, size,
 };
-#[cfg(debug_assertions)]
-use tern_ssh::ConnectSpec;
-use tern_ssh::HostEntry;
+use tern_ssh::{ConnectSpec, HostEntry};
 
 use crate::chrome::{self, DragGhost, SidebarResize, WidthTween};
 use crate::main_area::{FocusTarget, MainArea, OpenOverlay, Overlay, Route};
