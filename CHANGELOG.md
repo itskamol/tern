@@ -4,6 +4,22 @@ All notable changes to tern are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-02
+
+### Added
+
+- **Pane-to-pane Broadcast input:** Broadcast now targets individual open Session panes across all tabs and within split tabs (instead of only other tabs' focused panes), so two hosts side by side in one split tab can broadcast to each other; duplicate hosts inside a split are numbered (`#2`, `#3`) in reading order.
+- **Agents `Bypass approval Decisions`** (Settings → Agents, off by default): local-only setting in `agents.json` (`0o600`, never synced) letting Agents run commands on all Saved connections without approval Decisions, including after sleep or screen lock. `Pause agents`, Saved-connections-only scope, host-key checks, and Vault lock settings (`Settings → Vault`) still apply.
+
+### Changed
+
+- Changed the default macOS shortcut for **Split right with host** from `⌥⌘D` (which collides with macOS Dock hiding) to `⌥⇧⌘D`.
+
+### Fixed
+
+- Inline **Rename tab** no longer collapses the text field to 0 px on split tabs (or ~20 px on single tabs): the renaming tab expands to full width with an accent outline, disables tab dragging while editing, scrolls into view, and handles Escape before ending an active broadcast.
+- `⌃⌘F` (Enter / Exit Full Screen), `⌘M` (Minimize), `⌘Q` (Quit confirmation), and `⇧⌘F` (Search hosts) now work reliably from the keyboard: `chrome::with_active_window` and `quit` defer window updates past key-event dispatch so active-window actions are no longer dropped while the window is borrowed, terminal Find/Copy/Paste and Option-as-Meta no longer swallow `⌘` chords with extra modifiers, and `keymap::apply` refreshes the macOS menu bar after installing bindings.
+
 ## [0.6.0] - 2026-12-02
 
 ### Added
@@ -294,7 +310,8 @@ The first release: a daily-driver SSH client for macOS.
 - Secrets are held as zeroizing `SecretString`s and never logged; session output is redacted from `Debug`.
 - RUSTSEC-2023-0071 in `rsa` (via russh) is accepted for now; see [SECURITY.md](SECURITY.md) and #16.
 
-[Unreleased]: https://github.com/itskamol/tern/compare/v0.6.0...main
+[Unreleased]: https://github.com/itskamol/tern/compare/v0.6.1...main
+[0.6.1]: https://github.com/itskamol/tern/releases/tag/v0.6.1
 [0.6.0]: https://github.com/itskamol/tern/releases/tag/v0.6.0
 [0.5.0]: https://github.com/itskamol/tern/releases/tag/v0.5.0
 [0.4.1]: https://github.com/itskamol/tern/releases/tag/v0.4.1

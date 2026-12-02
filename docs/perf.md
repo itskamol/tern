@@ -355,3 +355,16 @@ unlocked, the copy's window in view and nothing over it. Medians of 3 with the r
 Every scene is within its ceiling (80, 85, 100, 400) and matches 0.5.0, with Spec #108, vault idle
 auto-lock, and Agents `run_command` adding no measurable steady-state footprint. No tab and one tab
 stay over their targets (70, 75), with one tab at its 85 MB ceiling.
+
+## 2026-12-02 — 0.6.1 release check
+
+`scripts/measure-memory.sh` on the 0.6.1 bundle (release build of f7a0ddb bumped to 0.6.1), screen
+unlocked, the copy's window in view and nothing over it. Medians of 3 with the range, in MB:
+
+| Build | No tab | One tab | Peak, no vault | Vault peak |
+| --- | --- | --- | --- | --- |
+| 0.6.0 | 74.0 (72.0-74.0) | 85.0 (81.0-85.0) | 82.0 (81.0-85.0) | 340.0 (339.0-340.0) |
+| 0.6.1 | 73.0 (73.0-74.0) | 85.0 (85.0-85.0) | 82.0 (81.0-86.0) | 339.0 (339.0-340.0) |
+
+Every scene is within its ceiling (80, 85, 100, 400) and holds steady with 0.6.0. No tab and one tab
+stay over their targets (70, 75), with one tab at its 85 MB ceiling.
