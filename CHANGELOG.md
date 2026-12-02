@@ -4,6 +4,35 @@ All notable changes to tern are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-02
+
+### Added
+
+- **Start page** when no Tab is open: recent Hosts (newest first) and the four commands that work without a Tab (`⌘T`, `⌘N`, `⌥⌘O`, `⌘,`), every row clickable; offers `New connection` and `Import from ~/.ssh/config…` when nothing is saved, and displays a failed open's reason (wrapped to two lines in the 420 pt column, with the full reason in its tooltip).
+- **`PROD` mark** for Hosts with tag or group `prod` or `production`: shown on sidebar rows, host picker rows, Tabs, the status line, the broadcast list, the Start page, and live beside the connection form's title.
+- **Five commands in the menu bar and Settings → Shortcuts** (no default chord): Shell → `Port Forwards…`, `Start or Stop Broadcasting…`, `Start or Stop Logging`, `Rename Tab…`; View → `Theme…`. Tooltips and the Active tab's context menu show a command's chord; an inactive Tab's menu omits chord chips.
+- **Sync pill status markers** on the sidebar footer: a breathing accent dot while a sync runs, a warning ring while waiting for a choice, and a danger dot after a failure (retained if automatic sync later waits for a locked vault), with wrapped status tooltips.
+- **Vault idle auto-lock** (Settings → Vault → Security): locks the vault automatically after configurable idle time (default 15 min) counting only the person's input, and on Mac sleep or screen lock; syncs, vault creation, or passphrase changes that finish across a lock leave the vault locked.
+- **Agents `run_command` and `tern exec` CLI** (ADR 0004): replaces per-host systemd service allowlists with approved command execution and per-host Grants, streaming `tern exec` over the local broker, `list_hosts` query filtering with `grant_active`, 3-state timeout reporting with partial output, contextual Unlock Vault Decision cards, and MCP protocol version negotiation with `outputSchema`.
+
+### Changed
+
+- **Sidebar rows and connecting follow the Pane's Host:** each sidebar row shows its own Host's state (breathing while connecting, matching the Tab and status line) and is filled when that Host's Pane has focus, including in split Tabs. Clicking a Host switches to the Pane its state comes from instead of opening a second Session; clicking a closed Host whose saved address, port, jump hosts, or proxy command changed opens a fresh Pane with the updated settings.
+- **Tab actions follow the Focused pane's Host:** the Tab menu, Pane terminal theme, Files tab (`⌥⌘O`), tabs overflow menu, port forwards popover, and saved Tabs (`tabs.json`) all follow the Focused pane's Host rather than the Host the Tab was opened on.
+- **Unified Host addresses and middle-truncation:** the status line, Settings → Connections, and Vault list omit `:22` and show `:port` only when non-default; long Host names are cut once in the middle across the sidebar, Tabs, and broadcast list (with a 340 pt broadcast popover so an 18-character `PROD` name fits beside `"not connected"`).
+- **Verified light and dark contrast:** text fields, sidebar rows, Tabs, menus, host picker, Files views, and Settings draw from declared theme surfaces holding ≥4.5:1 for text (≥7:1 main on window) and ≥3:1 for marks across light/dark, Increase contrast, and 1×/2× looks.
+- **Faster SFTP transfers:** dropped an unused `stat` round-trip in `open_read` and opened transfer ends concurrently.
+
+### Fixed
+
+- A Saved connection named `Files` no longer inherits the Files tab's status dot, fill, `PROD` mark, or terminal theme.
+- Disconnected rows in the broadcast list no longer draw a tick box (keeping column alignment and reading as plain text to VoiceOver).
+- A vault refusal stays remembered for the run without overwriting Keychain, and Agent vault waits never read Keychain silently.
+
+### Security
+
+- Updated `curve25519-dalek` to `5.1.0`.
+
 ## [0.5.0] - 2026-11-24
 
 ### Added
@@ -265,7 +294,8 @@ The first release: a daily-driver SSH client for macOS.
 - Secrets are held as zeroizing `SecretString`s and never logged; session output is redacted from `Debug`.
 - RUSTSEC-2023-0071 in `rsa` (via russh) is accepted for now; see [SECURITY.md](SECURITY.md) and #16.
 
-[Unreleased]: https://github.com/itskamol/tern/compare/v0.5.0...main
+[Unreleased]: https://github.com/itskamol/tern/compare/v0.6.0...main
+[0.6.0]: https://github.com/itskamol/tern/releases/tag/v0.6.0
 [0.5.0]: https://github.com/itskamol/tern/releases/tag/v0.5.0
 [0.4.1]: https://github.com/itskamol/tern/releases/tag/v0.4.1
 [0.4.0]: https://github.com/itskamol/tern/releases/tag/v0.4.0

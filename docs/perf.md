@@ -341,3 +341,17 @@ unlocked, the copy's window in view and nothing over it. Medians of 3 with the r
 Every scene is within its ceiling (80, 85, 100, 400). No tab and one tab stay over their targets
 (70, 75), ~2-3 MB above 0.4.1 with the new local MCP broker and Settings Agents code linked in
 (MCP disabled by default; one tab sits right at its 85 MB ceiling).
+
+## 2026-12-02 — 0.6.0 release check
+
+`scripts/measure-memory.sh` on the 0.6.0 bundle (release build of 72c5e36 bumped to 0.6.0), screen
+unlocked, the copy's window in view and nothing over it. Medians of 3 with the range, in MB:
+
+| Build | No tab | One tab | Peak, no vault | Vault peak |
+| --- | --- | --- | --- | --- |
+| 0.5.0 | 74.0 (74.0-74.0) | 85.0 (85.0-86.0) | 81.0 (81.0-87.0) | 340.0 (340.0-340.0) |
+| 0.6.0 | 74.0 (72.0-74.0) | 85.0 (81.0-85.0) | 82.0 (81.0-85.0) | 340.0 (339.0-340.0) |
+
+Every scene is within its ceiling (80, 85, 100, 400) and matches 0.5.0, with Spec #108, vault idle
+auto-lock, and Agents `run_command` adding no measurable steady-state footprint. No tab and one tab
+stay over their targets (70, 75), with one tab at its 85 MB ceiling.
