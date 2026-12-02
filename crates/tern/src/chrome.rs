@@ -499,6 +499,7 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
+    #[allow(clippy::unwrap_used)]
     #[gpui::test]
     fn ctrl_cmd_f_keystroke_toggles_fullscreen_on_the_active_window(cx: &mut gpui::TestAppContext) {
         use gpui::AppContext as _;
