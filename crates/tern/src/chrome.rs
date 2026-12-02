@@ -40,17 +40,19 @@ actions!(
 
 const HELP_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "#readme");
 
-/// Quits, unless copies are running: the window asks first.
+/// Quits, unless copies are running: the window asks first. Deferred so a global `⌘Q` action
+/// dispatched while the window is borrowed by `dispatch_event` still reaches `Shell::request_quit`.
 fn quit(cx: &mut App) {
-    let shell = crate::shell::main_window(cx);
-    match shell {
+    match crate::shell::main_window(cx) {
         Some(window) => {
-            if window
-                .update(cx, |shell, window, cx| shell.request_quit(window, cx))
-                .is_err()
-            {
-                cx.quit();
-            }
+            cx.defer(move |cx| {
+                if window
+                    .update(cx, |shell, window, cx| shell.request_quit(window, cx))
+                    .is_err()
+                {
+                    cx.quit();
+                }
+            });
         }
         None => cx.quit(),
     }
@@ -113,9 +115,14 @@ fn app_menus() -> Vec<Menu> {
         .collect()
 }
 
-fn with_active_window(cx: &mut App, f: impl FnOnce(&mut Window)) {
+/// Runs `f` on the active window after the current event turn finishes: global `cx.on_action`
+/// listeners triggered by a keyboard shortcut (`⌃⌘F`, `⌘M`) execute while `dispatch_event` holds
+/// the window out of `cx.windows`, so an immediate `window.update` would silently fail.
+fn with_active_window(cx: &mut App, f: impl FnOnce(&mut Window) + 'static) {
     if let Some(window) = cx.active_window() {
-        window.update(cx, |_, window, _| f(window)).ok();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, _| f(window));
+        });
     }
 }
 
@@ -489,5 +496,41 @@ mod tests {
             });
             assert!(has_fullscreen, "ctrl-cmd-f bound to ToggleFullScreen");
         });
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn ctrl_cmd_f_keystroke_toggles_fullscreen_on_the_active_window(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        struct Blank;
+        impl Render for Blank {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        cx.update(|cx| {
+            init_menus(cx);
+            cx.set_global(crate::keymap::Keymap::default());
+            crate::keymap::apply(cx);
+        });
+        let window = cx.add_window(|_, _| Blank);
+        let handle: gpui::AnyWindowHandle = window.into();
+        let mut vcx = gpui::VisualTestContext::from_window(handle, cx);
+        vcx.update_window(handle, |_, w, cx| {
+            w.activate_window();
+            w.draw(cx).clear(cx);
+            assert!(!w.is_fullscreen());
+        })
+        .unwrap();
+
+        vcx.simulate_keystrokes("ctrl-cmd-f");
+
+        let is_full = vcx
+            .update_window(handle, |_, w, _| w.is_fullscreen())
+            .unwrap();
+        assert!(
+            is_full,
+            "ctrl-cmd-f dispatched while the window is borrowed must still toggle fullscreen"
+        );
     }
 }

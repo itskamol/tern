@@ -171,8 +171,8 @@ pub fn to_esc_str(
         return Some(Cow::Borrowed(esc_str));
     }
 
-    // Automated bindings applying modifiers
-    if modifiers.any() {
+    // Automated bindings applying modifiers (never Cmd/Super chords, which belong to the app).
+    if modifiers.any() && !keystroke.modifiers.platform {
         let modifier_code = modifier_code(keystroke);
         let modified_esc_str = match keystroke.key.as_ref() {
             "up" => Some(format!("\x1b[1;{}A", modifier_code)),
@@ -211,9 +211,10 @@ pub fn to_esc_str(
         }
     }
 
-    // Handling alt keys. These work for single ASCII characters.
+    // Handling alt keys. These work for single ASCII characters (never Cmd/Super chords).
     if (!cfg!(target_os = "macos") || option_as_meta)
         && keystroke.modifiers.alt
+        && !keystroke.modifiers.platform
         && keystroke.key.is_ascii()
         && keystroke.key.len() == 1
     {
@@ -336,10 +337,23 @@ mod test {
             keystroke_bytes(&alt, Modes::empty(), true),
             Some(b"\x1be".to_vec())
         );
-        // Cmd+letter is the app's, not the remote's.
+        // Cmd+letter (with or without Alt/Shift/Ctrl) is the app's, not the remote's.
         let mut cmd = Keystroke::parse("cmd-a").unwrap();
         cmd.key_char = Some("a".into());
         assert_eq!(keystroke_bytes(&cmd, Modes::empty(), true), None);
+        for chord in [
+            "ctrl-cmd-f",
+            "alt-cmd-h",
+            "alt-shift-cmd-d",
+            "alt-cmd-left",
+            "ctrl-cmd-right",
+        ] {
+            assert_eq!(
+                bytes(chord, Modes::empty()),
+                None,
+                "{chord} must stay with the app"
+            );
+        }
     }
 
     #[test]
