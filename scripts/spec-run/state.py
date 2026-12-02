@@ -73,7 +73,10 @@ def record_dir(worktree: pathlib.Path, branch: str, folder: pathlib.Path) -> Non
     """Records spec-run.<branch>.dir in the repo that `worktree` is a checkout of."""
     top = git("rev-parse", "--show-toplevel", cwd=str(worktree)) if worktree.is_dir() else None
     if top is None or pathlib.Path(top).resolve() != worktree:
-        print(f"state.py: {worktree} is not a git checkout; recorded no spec-run.{branch}.dir")
+        print(
+            f"state.py: {worktree} is not a git checkout; recorded no spec-run.{branch}.dir "
+            f"(later: git -C <checkout> config spec-run.{branch}.dir {folder})"
+        )
         return
     key = f"spec-run.{branch}.dir"
     if git("config", key, str(folder), cwd=str(worktree)) is None:

@@ -140,12 +140,19 @@ check "merge: the branch before it stays merged" [ "$(st get T01 status)" = merg
 out=$("$here/merge.sh" F01 2>&1)
 check "merge: a frozen file changed and changed back merges" has "$out" "merged selftest-run-f01 (F01)"
 check "merge: the message names the fix's id" has "$(git -C "$repo" log -1 --format=%s)" "Merge ticket F01: First fix"
+st unfreeze docs/frozen.txt
+out=$("$here/merge.sh" T02 2>&1)
+code=$?
+check "merge: with no frozen list, the same branch merges" \
+  eval '[ $code = 0 ] && has "$out" "merged selftest-run-t02 (#3)" && [ -z "$(st frozen)" ]'
 
 # 4. reap.sh finds a worktree by its branch.
+echo dirty >"$tmp/wt-t02/src/dirty.txt"
 out=$("$here/reap.sh" T01 T02 2>&1)
 check "reap: finds the worktree by its branch" has "$out" "T01: no worktree recorded; $tmp/wt-t01 has selftest-run-t01 checked out"
 check "reap: removes it" eval 'has "$out" "T01: removed $tmp/wt-t01" && [ ! -d "$tmp/wt-t01" ]'
-check "reap: keeps an unmerged one" eval 'has "$out" "T02: selftest-run-t02 is not fully in selftest-run, kept" && [ -d "$tmp/wt-t02" ]'
+check "reap: keeps a worktree with an uncommitted change" \
+  eval 'has "$out" "T02: uncommitted changes, kept:" && [ -d "$tmp/wt-t02" ]'
 out=$("$here/reap.sh" T01 2>&1)
 check "reap: says when no worktree has the branch" has "$out" "none has its branch 'selftest-run-t01' checked out"
 cd "$tmp" || exit 1
