@@ -51,9 +51,10 @@
 # drawn). Leave full screen, or switch to the desktop, before checking anything;
 # `swift scripts/onscreen-windows.swift` says what holds the screen and where tern's windows are.
 # TERN_DEV_WINDOW=<W>x<H> in the environment sizes the window of any launch (`screen --window`
-# sets it for one run). TERN_DEV_WINDOW, TERN_DEV_WINDOW_AT and TERN_DEV_KEYS work in debug builds only (TERN_DEV_KEYS
-# also in a release built with `--features dev-keys`). A GPUI window takes no keystrokes sent to
-# it in the background: drive it with `keys`, or with input to the screen.
+# sets it for one run). TERN_DEV_WINDOW, TERN_DEV_WINDOW_AT and TERN_DEV_KEYS work in debug
+# builds only (TERN_DEV_KEYS also in a release built with `--features dev-keys`). A GPUI window
+# takes no keystrokes sent to it in the background: drive it with `keys`, or with input to the
+# screen.
 # A debug build keeps its Keychain items apart too ("tern vault (debug)").
 set -euo pipefail
 invoked_from=$PWD

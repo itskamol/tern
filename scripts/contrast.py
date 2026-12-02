@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""WCAG contrast ratio matching crates/tern/src/theme.rs (linear, rel_luminance, contrast_ratio,
-flatten, and rgb_u32 rounding).
+"""The contrast ratio of a text colour on its ground, worked out as crates/tern/src/theme.rs
+does (linear, rel_luminance, contrast_ratio, flatten, and rgb_u32's rounding), so a figure in a
+ticket, a review or a document is the app's figure and not arithmetic done by hand.
 
   scripts/contrast.py <text> <ground> [--over <colour>@<alpha> ...]
   scripts/contrast.py --self-test
 
 Colours accept #rrggbb, rrggbb, or 0xRRGGBB. <text> may carry @<alpha>. Each --over composites
 a colour at that alpha over the ground in the order given (per channel, in sRGB); <text>, when
-translucent, is composited over the result before the ratio is computed.
+translucent, is composited over the result before the ratio is computed. The line printed has
+the ratio, the two colours as drawn, and whether it holds 3:1 (a mark), 4.5:1 (text) and 7:1
+(main text on the window).
+
+The app keeps a flattened colour as HSL in f32 before it rounds, so a channel can differ from
+this script's by one step and the ratio by a hundredth.
 """
 
 from __future__ import annotations
@@ -159,15 +165,10 @@ def self_test() -> None:
         f"strong={r_strong:.2f} base={r_base:.2f}",
     )
 
-    # Pair from crates/tern/src/theme_tests.rs::a_status_colour_as_text_takes_the_fewest_five_percent_steps_toward_main:
-    # Light danger at 5 steps toward main (#b1282a) on a Settings button under the pointer
-    # (light ink #1a1a1a at 0.045 card fill, then 0.09 active fill over light shell #f3f3f5): >= 4.5 (4.53).
+    # Two layers under a text: a danger red (#b1282a) on the light shell (#f3f3f5) under ink
+    # (#1a1a1a) at 0.045 and then at 0.09 comes to 4.53.
     r, _, _ = evaluate("#b1282a", "#f3f3f5", ["#1a1a1a@0.045", "#1a1a1a@0.09"])
-    check(
-        "theme_tests.rs light danger 5 steps on Settings button hover (~4.53)",
-        abs(r - 4.53) <= 0.03 and r >= 4.5,
-        f"{r:.2f}",
-    )
+    check("a text over two layers of ink (4.53)", abs(r - 4.53) <= 0.03 and r >= 4.5, f"{r:.2f}")
 
     print("contrast.py: self-test ok")
 
