@@ -3,12 +3,15 @@
 A spec with tickets is built on one **integration branch**: a coordinator hands each ticket to
 an implementer in its own worktree, merges what comes back, and opens one pull request. The
 `implement-spec` skill gives the shape; this is how it goes in tern, and which scripts do the
-work. Each script's header says how to call it.
+work. Each script's header says how to call it; after changing one, `scripts/spec-run/selftest.sh`
+checks them all in a scratch repo.
 
 ## The run's folder
 
-One folder outside the repo, named by `SPEC_RUN_DIR` and read by the coordinator and every
-implementer:
+One folder outside the repo, read by the coordinator and every implementer. The scripts find
+it from `SPEC_RUN_DIR`, or, run in the integration worktree, from what
+`state.py init --dir <folder>` recorded for the integration branch
+(`git config spec-run.<branch>.dir`). `state.py where` prints it.
 
 - `state.json`: every ticket's status, branch and worktree (`scripts/spec-run/state.py`). It
   is what a coordinator with a lost context starts again from.
@@ -17,6 +20,7 @@ implementer:
 - area notes: one file per subsystem. They name functions and types, not line numbers: lines
   move as tickets merge.
 - `progress/<ticket>.md`: what an implementer has finished so far.
+- `review/`: a review's targets, its reports and `settled.md` (`docs/agents/review-loop.md`).
 
 ## For the coordinator
 
@@ -33,27 +37,54 @@ state. A loop over a pattern such as `t3/*` takes another run's work with it.
    ticket is fixed on the integration branch first.
 3. **State.** `state.py init`, one `state.py add` per ticket with its blockers, and the spec
    saved to `spec.md`. `state.py frontier` names the tickets that can start.
+   `state.py freeze <path>...` for every path the spec puts out of scope: each brief then names
+   them, and `merge.sh` refuses a branch that changed one.
 4. **Hand out.** `scripts/spec-run/brief.py <ticket>` prints the task for an implementer. Put
    what has landed since the ticket was written in the ticket's `hint`; a long one is read
    from a file with `state.py set <ticket> hint=@<path>` (any value can be; `@@text` stores
-   `@text`). Start the whole frontier at once, and record each ticket as it goes out:
-   `state.py set <ticket> status=running branch=<its branch> worktree=<its worktree>`.
-   The frontier, `merge.sh` and `reap.sh` read those three.
+   `@text`). A hint says what landed and where to read it (a function, a type, a test file),
+   and leaves how to build the ticket to its implementer; a name it gives is looked up in the
+   code first. (Four regressions of one run came out of hints that prescribed a fill, a hover
+   and a layout of test files.) Start the whole frontier at once, while no cargo command runs
+   in the integration worktree (an implementer seeds its build from it), and record each
+   ticket as it goes out: `state.py set <ticket> status=running branch=<its branch>`. The
+   frontier and `merge.sh` read those two; `reap.sh` finds the worktree by the branch.
 5. **Merge.** On a report, `scripts/spec-run/merge.sh --gates <ticket>...`. It stops at a
-   conflict; resolve that one by hand. Once the gates pass,
+   conflict; resolve that one by hand. It stops at a branch that changed a frozen path (exit
+   4); that work goes back to its implementer. Once the gates pass,
    `scripts/spec-run/reap.sh <ticket>...` removes the worktree and its build directory. The
    branch stays until the pull request merges.
 6. **A run that died.** Read `progress/<ticket>.md` and `git log <integration>..<branch>`, and
    look at `git status` in its worktree for a file that was never added. Start the next
    implementer on that branch with the list of what is done.
-7. **Review.** The `code-review` skill, against the base. The standards it reads are listed in
+7. **Review.** `docs/agents/review-loop.md`: fresh reviewers by area, in rounds, each
+   followed by a fix round (below). A branch small enough to read in one go takes the
+   `code-review` skill against the base. The standards either reads are listed in
    `CODING_STANDARDS.md`.
 8. **Before the pull request.** `scripts/smoke.sh`, `scripts/mcp-smoke.py --debug --tools-only`,
    and the checks by eye of every screen a ticket changed. `scripts/dev-check.sh can-shot`
-   says whether this session can take them; when it cannot, the pull request stays a draft and
-   lists each screen with its keys script.
+   says whether this session can take them (exit 4: the screen is locked, so wait for the
+   person; exit 3: a permission is missing). When it cannot, the pull request stays a draft
+   and lists each screen with the `scripts/dev-check.sh screen` command that takes it.
 9. **The pull request.** `git push fork <integration>` (the pre-push hook runs the gates), then
    a pull request on the fork against `main` that closes the spec and every ticket.
+
+## A fix round
+
+What a review finds is fixed by fixers, handed out, merged and reaped as tickets are.
+
+- One fix per group of findings whose files no other group touches.
+  `state.py add --fix --title "..." --brief <file>` prints its id (`F01`, `F02`, ...), and
+  `brief.py F01` prints the task, which points at the brief.
+- A brief names its findings by their ids in the round's report, the fixer's files, and the
+  rules to mutation-check. What every fixer needs is one common file each brief points at: the
+  report's path, what the person chose, what is settled and stays as it is.
+- A fixer checks a finding against the code before it changes anything: the reviewers ran
+  nothing. A finding that is wrong is reported with the reason, and nothing changes for it.
+- The last round's fixers also get the rule in `docs/agents/review-loop.md`, "When the loop
+  ends".
+- `scripts/spec-run/save-agent-reports.py <folder> --match '<words of the titles>'` writes the
+  reviewers' and the fixers' reports out of the coordinator's session log, whole.
 
 ## A run from files, and one issue alone
 
@@ -96,16 +127,18 @@ leave something open, decide it in the spirit of the spec and say so in your rep
 - `CRAFT.md` holds for every file you touch. A file stays under 800 lines by being split by
   responsibility. Clippy runs with `-D warnings`, so a new module needs its first real caller
   in the same ticket.
-- `docs/testing.md`, "Conventions", has what a test here must and must not do.
+- `docs/testing.md`, "Conventions", has what a test here must and must not do. One test:
+  `cargo test -q -p tern -- <name>` (`tern` is a binary crate, so `--lib` finds nothing).
 - After each finished criterion, add a line to your progress file: the criterion, the commit,
   and the test you saw fail before the change.
 - A screenshot: `scripts/dev-check.sh can-shot` first. If it says the screen cannot be
-  captured, start nothing; report `screenshot not taken` with the keys script and how to seed
-  any configuration it needs.
+  captured (exit 4: it is locked; exit 3: no permission), start nothing; report
+  `screenshot not taken` with the `scripts/dev-check.sh screen` command that takes it.
 
 ### Before you report
 
-1. `scripts/gates.sh` passes. Run it in the foreground with a ten-minute limit on the command.
+1. `scripts/gates.sh` passes. Run it in the foreground with your shell tool's own time limit
+   set to ten minutes (macOS has no `timeout` command).
    If you changed `crates/tern-vault` or `crates/tern-sync`, run
    `scripts/gates.sh --as-push <integration>` in its place: the same gates, then the mutation
    run on the lines you changed, with nothing missed.
@@ -134,8 +167,9 @@ NOTES
 ## The shell on this Mac
 
 - An agent's shell is zsh. Quote every pattern (`--include='*.rs'`,
-  `git branch --list 'spec-12-*'`): an unquoted one that matches no file stops the command
-  with `no matches found`.
+  `git branch --list 'spec-12-*'`): unquoted, the shell expands it when a file in the current
+  folder matches. A command held in a variable is one word there (`run="python3 x.py"; $run`
+  finds no such file): use a script file.
 - `${PIPESTATUS[0]}` is empty in zsh. To keep a command's exit code, send its output to a
   file and do not pipe it. A step that must run even when the one before it fails is its
   own command, not the tail of an `&&` chain.

@@ -39,6 +39,11 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/doma
 A spec's tickets built on one integration branch, one implementer per ticket: the scripts, the
 brief and the working agreement. See `docs/agents/spec-run.md`.
 
+### Review loop
+
+A large branch read by fresh reviewers, by area, in rounds: the areas, the reviewer's task, what
+the coordinator does with a finding, when the loop ends. See `docs/agents/review-loop.md`.
+
 ### Worktrees
 
 A new worktree builds cold unless `scripts/worktree-build.sh seed` runs in it first; `drop`

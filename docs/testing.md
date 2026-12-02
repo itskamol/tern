@@ -116,6 +116,24 @@ a number matters — not with brittle UI specs. A UI test that asserts which ele
 a change-detector test by another name. Unit, property and Go/Rust tests stay; UI automation
 does not. See `docs/ui.md` and the project memory on verifying by eye.
 
+`scripts/dev-check.sh screen <name> --out <dir> --keys "<script>" --shots "<label>@<seconds>,..."`
+takes a screen's pictures in one command; its header and `scripts/dev-check-screen.py` list the
+options. What a pass over 30 screens (174 pictures) found out:
+
+- **Light and dark are two launches.** The appearance is `appearance` in `settings.json`, and
+  `screen` launches once for each. `"reduceMotion": true` there (`--settings`) stands in for the
+  system's Reduce motion.
+- **A screen gets a configuration of its own**: its hosts, its Tabs, its keymap (`--hosts`,
+  `--tabs`, `--keymap`). A state left by the screen before is a wrong picture nobody notices.
+- **A person's hand is needed for** the menu bar's menus, and for Increase contrast, Reduce
+  transparency and a 1× display, which are system settings with no switch in the app. List
+  them as owed; do not report them as checked.
+- **The window shows what is behind it** through the sidebar. A picture meant for a document
+  is taken over a plain desktop.
+
+`scripts/dev-check.sh can-shot` first: exit 4 is a locked screen (wait for the person; nothing
+needs granting), exit 3 a missing Screen Recording permission.
+
 ## Conventions
 
 - **Where tests live.** Small unit and property tests go inline in the module they cover
@@ -139,8 +157,10 @@ does not. See `docs/ui.md` and the project memory on verifying by eye.
   one place that installs every app global the window needs; a test that installs them by hand
   breaks when the next one is added.
 - **gpui's test API** is not documented beyond its source, which cargo has already fetched:
-  `ls -d ~/.cargo/registry/src/*/gpui-pre-*/src`, then `app/test_app.rs` and
-  `app/test_context.rs`.
+  `scripts/dep-src.sh gpui` prints its folder (the package is `gpui-pre`); then
+  `src/app/test_app.rs` and `src/app/test_context.rs`. The same command finds any dependency.
+- **A contrast ratio** comes from `scripts/contrast.py <text> <ground> [--over <colour>@<alpha>]`,
+  which works it out as the theme does (`theme.rs`), not from arithmetic done by hand.
 - **Sealing is cheap in `tern`'s tests.** `tern`'s dev-dependencies turn on `tern-vault`'s
   `cheap-seals`, so a vault, a PIN's sealed passphrase or a sync bundle that a test or the code
   under test seals asks for scrypt 2^4, not 2^18 (`seal_cost_tests.rs`). A read still accepts at
@@ -169,6 +189,7 @@ cargo clippy --workspace --all-targets       # the craft gates
 scripts/check-deny.sh                        # advisories, licenses, bans and sources without duplicate-crate noise
 cargo mutants -p tern-vault -p tern-sync     # prove the critical tests can fail
 cargo llvm-cov --workspace --branch          # branch coverage of the critical crates
+scripts/spec-run/selftest.sh                 # the spec-run scripts, in a scratch repo (after changing one)
 ```
 
 ## Per-crate priority

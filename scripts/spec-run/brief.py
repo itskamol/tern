@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
 """Prints what to hand an implementer for one ticket of a spec run: a title, the model target,
 a request id, and the task text. The task is a set of pointers, not a copy: the working
-agreement lives in docs/agents/spec-run.md. Tickets can be tracker issues or local files.
+agreement lives in docs/agents/spec-run.md. Tickets can be tracker issues, local files, or a fix
+round's pieces (state.py add --fix). The run's folder is found as state.py finds it.
 
-  SPEC_RUN_DIR=<folder> scripts/spec-run/brief.py T01 [<attempt>]
+  scripts/spec-run/brief.py T01 [<attempt>]
   scripts/spec-run/brief.py --issue <n> --repo <owner/name> --base <branch>
       --seed <worktree> --branch <name> [--notes <folder>]
 
 A ticket's `hint` (state.py set T01 hint="...") is added to the task: what has landed since the
-ticket was written, or what another ticket running beside it owns.
+ticket was written, or what another ticket running beside it owns. The run's frozen paths
+(state.py freeze) are listed in the task as paths not to change.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import pathlib
 import subprocess
 import sys
@@ -34,12 +35,12 @@ INSTRUCTIONS = [
 
 
 def state(*args: str) -> str:
-    return subprocess.run(
-        [sys.executable, str(HERE / "state.py"), "get", *args],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+    done = subprocess.run(
+        [sys.executable, str(HERE / "state.py"), *args], capture_output=True, text=True
+    )
+    if done.returncode != 0:
+        sys.exit(done.stderr.strip() or f"brief.py: state.py {' '.join(args)} failed")
+    return done.stdout.strip()
 
 
 def issue_brief() -> None:
@@ -73,24 +74,38 @@ def main() -> None:
         return
     name = sys.argv[1]
     attempt = f"-{sys.argv[2]}" if len(sys.argv) > 2 else ""
-    ticket = json.loads(state(name))
-    run = json.loads(state("integration"))
-    folder = pathlib.Path(os.environ["SPEC_RUN_DIR"]).resolve()
+    folder = pathlib.Path(state("where"))
+    whole = json.loads((folder / "state.json").read_text())
+    ticket = json.loads(state("get", name))
+    run = whole["integration"]
     branch = run["branch"]
-    models = json.loads((folder / "state.json").read_text()).get("models", {})
+    models = whole.get("models", {})
 
-    if "ticket" in ticket:
+    source = ""
+    if ticket.get("fix"):
+        if "plan" in run:
+            title = f"{name} · {ticket['title']}"
+            request_id = f"{branch}-{name.lower()}{attempt}"
+        else:
+            title = f"Spec {run['spec']} · fix {name} {ticket['title']}"
+            request_id = f"spec{run['spec']}-{name.lower()}-fix{attempt}"
+        opening = f"Carry out fix {name} of the run, in this worktree."
+        if ticket.get("brief"):
+            source = f"- What to fix: {ticket['brief']}"
+    elif "ticket" in ticket:
         title = f"{name} · {ticket['title']}"
         request_id = f"{branch}-{name.lower()}{attempt}"
         opening = f"Implement ticket {name} of the plan, in this worktree."
         source = f"- Ticket: {ticket['ticket']}"
-        plan = f"- Plan: {run['plan']} (read the parts that name your ticket's area)"
     else:
         spec, repo, issue = run["spec"], run["repo"], ticket["issue"]
         title = f"Spec {spec} · #{issue} {ticket['title']}"
         request_id = f"spec{spec}-{name.lower()}-issue{issue}{attempt}"
         opening = f"Implement ticket #{issue} of spec issue {spec} on {repo}, in this worktree."
         source = f"- Ticket: gh issue view {issue} --repo {repo}"
+    if "plan" in run and "issue" not in ticket:
+        plan = f"- Plan: {run['plan']} (read the parts that name your ticket's area)"
+    else:
         plan = f"- Spec: {folder / 'spec.md'} (read the parts that name your ticket's area)"
 
     print("TITLE:", title[:90])
@@ -101,7 +116,7 @@ def main() -> None:
     lines = [
         opening,
         *INSTRUCTIONS,
-        source,
+        *([source] if source else []),
         plan,
         f"- Integration branch (local; base your work on it): {branch}",
         f"- Integration worktree (seed your build from it): {run['worktree']}",
@@ -110,6 +125,9 @@ def main() -> None:
     ]
     if ticket.get("notes"):
         lines.append(f"- Area notes: {folder / ticket['notes']}")
+    if run.get("frozen"):
+        frozen = ", ".join(run["frozen"])
+        lines.append(f"- Do not change (the merge refuses a branch that does): {frozen}")
     if ticket.get("hint"):
         lines += ["", ticket["hint"]]
     print("\n".join(lines))
