@@ -10,7 +10,7 @@ These defaults follow the Commands table in `crates/tern/src/command_rows.rs`. Y
 | New connection | ⌘N | Ctrl+Shift+N |
 | Split right | ⌘D | Ctrl+Shift+D |
 | Split down | ⇧⌘D | Ctrl+Alt+D |
-| Split right with host | ⌥⌘D | Ctrl+Alt+Shift+D |
+| Split right with host | ⌥⇧⌘D | Ctrl+Alt+Shift+D |
 | Focus pane left | ⌥⌘Left | Ctrl+Alt+Left |
 | Focus pane right | ⌥⌘Right | Ctrl+Alt+Right |
 | Focus pane up | ⌥⌘Up | Ctrl+Alt+Up |

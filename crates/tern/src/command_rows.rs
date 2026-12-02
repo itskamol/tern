@@ -82,7 +82,7 @@ pub const COMMANDS: &[Command] = &[
         id: ShortcutId::SplitRightWithHost,
         label: "Split right with host",
         menu_name: Some("Split Right with Host…"),
-        mac_combo: "alt-cmd-d",
+        mac_combo: "alt-shift-cmd-d",
         other_combo: "ctrl-shift-alt-d",
         chord: Chord::Rebindable,
         menu: Some(place(AppMenu::Shell, 0, 2)),

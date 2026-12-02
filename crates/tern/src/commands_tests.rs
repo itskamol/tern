@@ -56,7 +56,7 @@ const EXPECTED_COMMANDS: &[(ShortcutId, &str, &str, &str, bool, &str)] = &[
     (
         ShortcutId::SplitRightWithHost,
         "Split right with host",
-        "alt-cmd-d",
+        "alt-shift-cmd-d",
         "ctrl-shift-alt-d",
         true,
         "tern::SplitRightWithHost",

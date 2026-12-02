@@ -366,7 +366,7 @@ mod tests {
             &[
                 "Split Right | tern::SplitRight | cmd-d | -",
                 "Split Down | tern::SplitDown | cmd-shift-d | -",
-                "Split Right with Host… | tern::SplitRightWithHost | alt-cmd-d | -",
+                "Split Right with Host… | tern::SplitRightWithHost | alt-cmd-shift-d | -",
                 "Split Down with Host… | tern::SplitDownWithHost |  | -",
                 "-",
                 "Focus Pane Left | tern::FocusPaneLeft | alt-cmd-left | -",
