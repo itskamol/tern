@@ -186,10 +186,11 @@ impl Render for Shell {
             .on_action(cx.listener(|s, _: &UndoHosts, w, cx| s.undo_hosts(w, cx)))
             .on_action(cx.listener(|s, _: &RedoHosts, w, cx| s.redo_hosts(w, cx)))
             // Capture phase: the terminal handles Escape itself, and ending a broadcast must
-            // not depend on which pane has focus.
+            // not depend on which pane has focus. An inline tab rename takes Escape first.
             .capture_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
                 // The Activity list too: a focused terminal would take its Escape otherwise.
-                if e.keystroke.key == "escape"
+                if s.renaming.is_none()
+                    && e.keystroke.key == "escape"
                     && e.keystroke.modifiers == gpui::Modifiers::default()
                     && (s.on_broadcast_escape(cx) || s.close_activity_list(cx))
                 {

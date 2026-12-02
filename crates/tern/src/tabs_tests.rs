@@ -9,7 +9,7 @@ use gpui::{
     ScrollWheelEvent, TestAppContext, TouchPhase, VisualTestContext, Window, div, point, px, size,
 };
 
-use super::{StripScroll, frame, pill_box};
+use super::{StripScroll, frame, pill_box, rename_box, renaming_pill_box};
 
 /// The titlebar as `chrome::render_titlebar` lays it out: buttons, tabs, a drag strip.
 struct Bar {
@@ -288,5 +288,82 @@ fn shrinking_the_window_keeps_the_active_tab_in_view(cx: &mut TestAppContext) {
         rig.cx.simulate_resize(size(px(width), px(600.)));
         rig.settle();
         assert!(rig.in_view(12), "tab 12 is out of view at {width} wide");
+    }
+}
+
+#[gpui::test]
+fn renaming_a_tab_keeps_room_for_the_text_field_even_on_a_split_or_crowded_strip(
+    cx: &mut TestAppContext,
+) {
+    struct RenameBar {
+        tabs: usize,
+        input: Entity<crate::text_input::TextInput>,
+        scroll: StripScroll,
+    }
+
+    impl Render for RenameBar {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let t = crate::theme::Theme::zeron_dark();
+            let pills = (0..self.tabs)
+                .map(|ix| {
+                    if ix == 0 {
+                        renaming_pill_box(ix)
+                            // Two pane dots, as on a split tab (`•• dev +1 ×`).
+                            .child(div().flex_none().w(px(16.)).h(px(6.)))
+                            .child(
+                                rename_box(&t)
+                                    .debug_selector(|| "rename-field".into())
+                                    .child(self.input.clone()),
+                            )
+                            .into_any_element()
+                    } else {
+                        pill_box(ix)
+                            .child(div().flex_none().size(px(6.)))
+                            .child(div().flex_1().min_w_0().truncate().child("dev"))
+                            .child(div().flex_none().size(px(18.)))
+                            .into_any_element()
+                    }
+                })
+                .collect();
+            div().size_full().flex().flex_col().child(
+                div()
+                    .h(px(38.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(frame(pills, None, &self.scroll, 0)),
+            )
+        }
+    }
+
+    for tabs in [1, 20] {
+        let t = crate::theme::Theme::zeron_dark();
+        let input = cx.new(|cx| {
+            let mut f = crate::text_input::TextInput::new("dev", false, t.input_colors(), cx);
+            f.set_text("dev", cx);
+            f
+        });
+        let scroll = StripScroll::default();
+        let handle = cx.add_window({
+            let scroll = scroll.clone();
+            move |_, _| RenameBar {
+                tabs,
+                input,
+                scroll,
+            }
+        });
+        let window: AnyWindowHandle = handle.into();
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        vcx.simulate_resize(size(px(900.), px(600.)));
+        vcx.update_window(window, |_, w, cx| {
+            w.draw(cx).clear(cx);
+        })
+        .unwrap();
+        let field = vcx.debug_bounds("rename-field").unwrap();
+        assert!(
+            field.size.width >= px(150.),
+            "rename field collapsed on {tabs}-tab strip: {:?}",
+            field.size.width
+        );
     }
 }

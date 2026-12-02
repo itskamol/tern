@@ -48,6 +48,7 @@ impl Shell {
         window.focus(&gpui::Focusable::focus_handle(input.read(cx), cx), cx);
         self.main_area.start_rename(id);
         self.renaming = Some(Rename { id, input });
+        self.tab_scroll.reveal(ix);
         cx.notify();
     }
 

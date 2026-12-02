@@ -285,6 +285,28 @@ fn pill_box(ix: usize) -> gpui::Stateful<gpui::Div> {
         .gap(px(6.))
 }
 
+/// A tab pill while its title is being edited: holds `MAX_WIDTH` so the inline `TextInput`
+/// (which has no intrinsic width of its own) never collapses to a sliver on a short or split tab.
+fn renaming_pill_box(ix: usize) -> gpui::Stateful<gpui::Div> {
+    pill_box(ix).flex_none().w(px(MAX_WIDTH)).pr(px(6.))
+}
+
+/// The inline title field inside a renaming tab: accent outline on the tab's own surface, so
+/// text and placeholder keep `Surface::TAB_FIELD` / `Surface::WINDOW` contrast without a fill.
+fn rename_box(t: &Theme) -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .h(px(22.))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .rounded(px(5.))
+        .border_1()
+        .border_color(t.accent)
+        .overflow_hidden()
+}
+
 fn tab_pill(
     ix: usize,
     tab: &TabInfo,
@@ -308,6 +330,7 @@ fn tab_pill(
     let drop_fill = t.layer(Fill::DropTarget);
     let on_drop = t.text_on(Text::Main, Surface::on(Ground::Window, Fill::DropTarget));
     let renaming = tab.rename.clone();
+    let is_renaming = renaming.is_some();
     // The close button lays the hover fill over the Tab's under its own pointer.
     let close_under = Surface::on(
         Ground::Window,
@@ -318,16 +341,20 @@ fn tab_pill(
         },
     );
     let close_hover = t.text_on(Text::Main, close_under);
-    pill_box(ix)
-        .role(Role::Tab)
+    let pill = if is_renaming {
+        renaming_pill_box(ix)
+    } else {
+        pill_box(ix)
+    };
+    pill.role(Role::Tab)
         .aria_label(tab_label(tab))
         .aria_selected(active)
         .rounded(px(CONTROL_RADIUS))
-        .cursor_pointer()
+        .when(!is_renaming, |el| el.cursor_pointer())
         .text_sm()
         // The mark is never cut, so a prod tab has its room on top of a Tab's, at the
         // narrowest and at the widest.
-        .when(tab.prod, |el| {
+        .when(!is_renaming && tab.prod, |el| {
             el.min_w(px(MIN_WIDTH + prod_mark::room()))
                 .max_w(px(MAX_WIDTH + prod_mark::room()))
         })
@@ -356,7 +383,10 @@ fn tab_pill(
                 shell.show_tab(ix, window, cx);
             }
         }))
-        .on_drag(dragged, |tab, _, _, cx| cx.new(|_| tab.clone()))
+        // While renaming, leave mouse drags to the text field for selection.
+        .when(!is_renaming, |el| {
+            el.on_drag(dragged, |tab, _, _, cx| cx.new(|_| tab.clone()))
+        })
         .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(drop_fill).text_color(on_drop))
         .on_drop(cx.listener(move |shell, from: &DraggedTab, window, cx| {
             shell.move_tab(from.ix, ix, window, cx)
@@ -366,22 +396,22 @@ fn tab_pill(
         .on_drop(cx.listener(move |shell, rows: &DraggedRows, window, cx| {
             shell.drop_rows_on_tab(ix, rows, window, cx)
         }))
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |shell, e: &gpui::MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                shell.open_tab_menu(ix, e.position, cx);
-            }),
-        )
-        .on_mouse_up(
-            MouseButton::Middle,
-            cx.listener(move |shell, _, window, cx| shell.close_tab_at(ix, window, cx)),
-        )
+        .when(!is_renaming, |el| {
+            el.on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |shell, e: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    shell.open_tab_menu(ix, e.position, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(move |shell, _, window, cx| shell.close_tab_at(ix, window, cx)),
+            )
+        })
         .child(pane_dots(ix, &tab.dots, active, t))
         .child(match renaming {
-            Some(input) => div()
-                .flex_1()
-                .min_w_0()
+            Some(input) => rename_box(t)
                 .child(input)
                 .on_mouse_down_out(cx.listener(|shell, _, window, cx| {
                     shell.commit_rename(window, cx);
@@ -396,48 +426,52 @@ fn tab_pill(
                 .into_any_element(),
         })
         // After the title, which has already given up the room; never cut by the layout.
-        .when(tab.prod, |el| el.child(prod_mark::mark(t)))
-        .when(tab.heading.others > 0, |el| {
+        .when(!is_renaming && tab.prod, |el| el.child(prod_mark::mark(t)))
+        .when(!is_renaming && tab.heading.others > 0, |el| {
             el.child(badge(format!("+{}", tab.heading.others).into(), active, t))
         })
         // The tab's other panes are still there, out of sight.
-        .when(tab.zoomed, |el| el.child(badge("zoomed".into(), active, t)))
-        .when(tab.broadcast, |el| {
+        .when(!is_renaming && tab.zoomed, |el| {
+            el.child(badge("zoomed".into(), active, t))
+        })
+        .when(!is_renaming && tab.broadcast, |el| {
             el.child(state_badge("BCAST", Wash::Broadcast, tab_surface, t))
         })
-        .when(tab.logging, |el| {
+        .when(!is_renaming && tab.logging, |el| {
             el.child(state_badge("LOG", Wash::Log, tab_surface, t))
         })
-        .child(
-            div()
-                .id(("close", ix))
-                // Not a command button: this closes the whole Tab, ⌘W closes one Pane of a split.
-                .icon_button("Close tab", t)
-                .size(px(20.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(5.))
-                .text_color(t.mark_on(Mark::Faint, tab_surface))
-                .invisible()
-                .group_hover("tab", |s| s.visible())
-                .when(active, |el| el.visible())
-                .hover_fade(
-                    format!("tab-close-{ix}"),
-                    gpui::transparent_black(),
-                    t.layer(close_under.fill),
-                )
-                .hover(move |s| s.text_color(close_hover))
-                .group_drag_over::<DraggedTab>("tab", move |s| s.text_color(on_drop))
-                .group_drag_over::<DraggedRows>("tab", move |s| s.text_color(on_drop))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    cx.stop_propagation();
-                    shell.close_tab_at(ix, window, cx);
-                }))
-                .child("×"),
-        )
+        .when(!is_renaming, |el| {
+            el.child(
+                div()
+                    .id(("close", ix))
+                    // Not a command button: this closes the whole Tab, ⌘W closes one Pane of a split.
+                    .icon_button("Close tab", t)
+                    .size(px(20.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(5.))
+                    .text_color(t.mark_on(Mark::Faint, tab_surface))
+                    .invisible()
+                    .group_hover("tab", |s| s.visible())
+                    .when(active, |el| el.visible())
+                    .hover_fade(
+                        format!("tab-close-{ix}"),
+                        gpui::transparent_black(),
+                        t.layer(close_under.fill),
+                    )
+                    .hover(move |s| s.text_color(close_hover))
+                    .group_drag_over::<DraggedTab>("tab", move |s| s.text_color(on_drop))
+                    .group_drag_over::<DraggedRows>("tab", move |s| s.text_color(on_drop))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        cx.stop_propagation();
+                        shell.close_tab_at(ix, window, cx);
+                    }))
+                    .child("×"),
+            )
+        })
 }
 
 /// A Tab's state word (BCAST, LOG) on its wash over the Tab's surface `on`.
