@@ -9,12 +9,26 @@
 #                                           for a state the seed does not have, such as a vault)
 #   scripts/dev-check.sh shot <out.png>     capture the on-screen TernDev window bounds to <out.png>
 #   scripts/dev-check.sh can-shot           say whether the screen can be captured from here at all
-#                                           (exit 3 when it cannot); `shot` and `agent-shot` ask
-#                                           this first, before anything is built or launched
+#                                           (exit 3: no Screen Recording permission; exit 4: the
+#                                           screen is locked, nothing to grant, a person unlocks it);
+#                                           `shot` and `agent-shot` ask this first, before anything
+#                                           is built or launched, and exit with the same code
 #   scripts/dev-check.sh agent-shot <out.png> [host] [command]
 #                                           boot with Agent broker enabled (`demo-prod` tagged
 #                                           `prod`, plus `demo`), trigger a Decision card, capture
 #                                           the window to <out.png>, and stop cleanly
+#   scripts/dev-check.sh screen <name> --out <dir> [--appearance light|dark|both]
+#       [--keys "<script>"] [--shots "<label>@<seconds>,..."] [--hosts <json>] [--tabs <json>]
+#       [--settings <json>] [--keymap <file>] [--config <dir>] [--window <W>x<H>]
+#                                           one command from a seeded configuration to named
+#                                           pictures: builds target/dev-check/screens/<name>-<light|dark>/
+#                                           fresh (the demo hosts and tabs unless given), launches
+#                                           with the keys script, brings the app to the front and
+#                                           writes <dir>/<label>-<appearance>.png at each time after
+#                                           the launch; with the screen not capturable it only builds
+#                                           the folders and prints the `keys` commands (exit as
+#                                           can-shot); exit 1 when a picture was not taken. The full
+#                                           option list is in scripts/dev-check-screen.py
 #   scripts/dev-check.sh stop               quit the app and the servers
 #
 # A keys script is how a check is driven without touching the screen: keystrokes, typing, waits,
@@ -36,11 +50,13 @@
 # (window tools find no window, and the frame stats count almost no frames, since nothing is
 # drawn). Leave full screen, or switch to the desktop, before checking anything;
 # `swift scripts/onscreen-windows.swift` says what holds the screen and where tern's windows are.
-# TERN_DEV_WINDOW, TERN_DEV_WINDOW_AT and TERN_DEV_KEYS work in debug builds only (TERN_DEV_KEYS
+# TERN_DEV_WINDOW=<W>x<H> in the environment sizes the window of any launch (`screen --window`
+# sets it for one run). TERN_DEV_WINDOW, TERN_DEV_WINDOW_AT and TERN_DEV_KEYS work in debug builds only (TERN_DEV_KEYS
 # also in a release built with `--features dev-keys`). A GPUI window takes no keystrokes sent to
 # it in the background: drive it with `keys`, or with input to the screen.
 # A debug build keeps its Keychain items apart too ("tern vault (debug)").
 set -euo pipefail
+invoked_from=$PWD
 cd "$(dirname "$0")/.."
 
 target_dir=${CARGO_TARGET_DIR:-target}
@@ -58,15 +74,30 @@ stop_servers() {
   rm -f "$pids"
 }
 
-# Whether the screen can be captured from here. Without the Screen Recording permission for the
-# app this runs under (the terminal, or an agent's host app), screencapture makes no image, and
-# nothing can be checked by eye from this session: a person has to look, or grant it.
+# Whether the screen is locked: ioreg lists CGSSessionScreenIsLocked only while it is, as
+# `"CGSSessionScreenIsLocked"=Yes` or, in some output forms, `<true/>` on the next line.
+screen_locked() {
+  local session
+  session=$(ioreg -n Root -d1 2>/dev/null | tr '\n' ' ') || true
+  printf '%s' "$session" |
+    grep -Eq 'CGSSessionScreenIsLocked("|</key>)?[[:space:]]*=?[[:space:]]*(Yes|<true/>)'
+}
+
+# Whether the screen can be captured from here: 0 yes, 4 the screen is locked, 3 otherwise. A
+# locked screen and a missing Screen Recording permission (for the app this runs under, the
+# terminal or an agent's host app) both leave screencapture without an image, so the lock is read
+# after the probe fails. Nothing can be checked by eye from this session either way.
 can_shot() {
   local probe="${TMPDIR:-/tmp}/dev-check-probe-$$.png"
   local ok=0
   screencapture -x -R 0,0,60,60 "$probe" >/dev/null 2>&1 && [ -s "$probe" ] || ok=3
   rm -f "$probe"
-  if [ "$ok" != 0 ]; then
+  if [ "$ok" != 0 ] && screen_locked; then
+    ok=4
+    echo "dev-check: the screen is locked, so nothing can be captured until a person unlocks it." >&2
+    echo "  No permission needs granting. Nothing was launched. Save the keys script for a" >&2
+    echo "  person to run, or wait for the screen to be unlocked." >&2
+  elif [ "$ok" != 0 ]; then
     echo "dev-check: the screen cannot be captured from here: the app running this has no" >&2
     echo "  Screen Recording permission (System Settings > Privacy & Security). Nothing was" >&2
     echo "  launched. Save the keys script for a person to run, or have the permission granted." >&2
@@ -76,7 +107,7 @@ can_shot() {
 
 case "${1:-}" in
   can-shot)
-    can_shot || exit 3
+    can_shot || exit $?
     echo "dev-check: the screen can be captured"
     exit 0
     ;;
@@ -88,7 +119,7 @@ case "${1:-}" in
     ;;
   shot)
     out=${2:?usage: scripts/dev-check.sh shot <output.png>}
-    can_shot || exit 3
+    can_shot || exit $?
     mkdir -p "$(dirname "$out")"
     bounds=$(swift scripts/onscreen-windows.swift TernDev \
       | awk '/TernDev at [0-9-]+,[0-9-]+ size [0-9]+x[0-9]+, in view/ {
@@ -105,7 +136,7 @@ case "${1:-}" in
     ;;
   agent-shot)
     out=${2:?usage: scripts/dev-check.sh agent-shot <output.png> [host] [command]}
-    can_shot || exit 3
+    can_shot || exit $?
     host=${3:-demo-prod}
     cmd=${4:-"pm2 status && df -h /var/log"}
     agent_cfg="$PWD/$root/agent-config"
@@ -171,9 +202,19 @@ sys.exit(res.returncode)
 PY
     exit $?
     ;;
+  screen)
+    shift
+    DEV_CHECK_CALLER_DIR=$invoked_from exec python3 scripts/dev-check-screen.py "$@"
+    ;;
   keys)
     keys=${2:?usage: scripts/dev-check.sh keys "<script>" [config directory]}
     if [ -n "${3:-}" ]; then config=$(cd "$3" && pwd); fi
+    ;;
+  ""|--fresh) ;;
+  *)
+    echo "usage:" >&2
+    awk '/^#   scripts\/dev-check.sh/ { on = 1 } on && /^#$/ { exit } on { sub(/^# ?/, ""); print }' "$0" >&2
+    exit 2
     ;;
 esac
 
@@ -228,7 +269,7 @@ serve "$port2" "$PWD/$root/sftp-2" "$root/demo-2.log"
 sleep 1
 
 launch=(--env TERN_CONFIG_DIR="$config" --env TERN_KNOWN_HOSTS="$(dirname "$config")/known_hosts"
-  --env TERN_DEV_WINDOW=1100x700 --env TERN_DEV_WINDOW_AT=80,80)
+  --env TERN_DEV_WINDOW="${TERN_DEV_WINDOW:-1100x700}" --env TERN_DEV_WINDOW_AT=80,80)
 if [ -n "$keys" ]; then launch+=(--env TERN_DEV_KEYS="$keys"); fi
 open -n "${launch[@]}" "$app"
 
