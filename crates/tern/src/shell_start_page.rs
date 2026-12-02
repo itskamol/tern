@@ -144,7 +144,10 @@ impl Shell {
                         el.child(
                             div()
                                 .id("start-detail")
-                                .max_w_full()
+                                // Full column width: shrink-wrapping with `max_w_full()` +
+                                // `text_ellipsis()` rounds the box down below the shaped line and
+                                // truncates short single-line copy that fits inside 420 pt.
+                                .w_full()
                                 .text_sm()
                                 .line_height(px(size::DETAIL_LINE))
                                 .line_clamp(detail_lines)

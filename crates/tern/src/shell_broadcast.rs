@@ -281,7 +281,7 @@ impl Shell {
         let mut card = div()
             .id("broadcast-picker")
             .occlude()
-            .w(px(264.))
+            .w(px(PICKER_WIDTH))
             .p(px(6.))
             .flex()
             .flex_col()
@@ -382,6 +382,7 @@ impl Shell {
                     .when(!live, |el| {
                         el.child(
                             div()
+                                .flex_none()
                                 .text_size(px(11.))
                                 .text_color(t.text_on(Text::Secondary, Surface::POPUP))
                                 .child("not connected"),
@@ -430,6 +431,10 @@ impl Shell {
         )
     }
 }
+
+/// Popover width: room for the 14 pt tick box, an 18-character middle-cut name, the `PROD` mark
+/// and "not connected" without cutting a shortened name a second time.
+const PICKER_WIDTH: f32 = 340.;
 
 /// A row of the picker that can be clicked: on the popup at rest, on the active fill under the
 /// pointer.
